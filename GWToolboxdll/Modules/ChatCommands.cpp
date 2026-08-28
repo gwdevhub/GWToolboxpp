@@ -2262,6 +2262,21 @@ namespace {
         }
     }
 
+    void CHAT_CMD_FUNC(CmdWiki)
+    {
+        std::string page = "Main_Page";
+        if (argc > 1) {
+            page.clear();
+            for (int i = 1; i < argc; i++) {
+                if (i > 1) page += "_";
+                page += TextUtils::WStringToString(argv[i]);
+            }
+        }
+        char url[256];
+        snprintf(url, _countof(url), "https://wiki.guildwars.com/wiki/%s", page.c_str());
+        GW::UI::SendUIMessage(GW::UI::UIMessage::kOpenWikiUrl, url);
+    }
+
     void CHAT_CMD_FUNC(CmdLoad)
     {
         if (argc == 1) return;
@@ -2724,6 +2739,7 @@ void ChatCommands::Initialize()
         {L"xunlai", CmdChest},
         {L"useskill", CmdUseSkill},
         {L"scwiki", CmdSCWiki},
+        {L"wiki", CmdWiki},
         {L"load", CmdLoad},
         {L"pingbuild", CmdPingBuild},
         {L"quest", CmdPingQuest},
