@@ -1059,7 +1059,7 @@ IDirect3DTexture9** Resources::GetGuildWarsWikiImage(const char* filename, size_
     };
     const auto texture = new IDirect3DTexture9*;
     *texture = nullptr;
-    guild_wars_wiki_images[filename] = texture;
+    guild_wars_wiki_images[filename_sanitised] = texture;
     static std::filesystem::path path = GetPath(GUILD_WARS_WIKI_FILES_PATH);
     std::wstring folder_error;
     if (!EnsureFolderExists(path, folder_error)) {
@@ -1457,10 +1457,13 @@ IDirect3DTexture9** Resources::GetItemImage(const std::wstring& item_name)
             sanitized += c;
         }
         std::smatch m;
-        // Find first png image that has an alt tag matching the html encoded title of the page
-        char regex_str[255];
-        snprintf(regex_str, sizeof(regex_str), R"(<img[^>]+alt=['"][^>]*%s[^>]*['"][^>]+src=['"]([^"']+)([.](png)))", sanitized.c_str());
-        if (!std::regex_search(response, m, std::regex(regex_str))) {
+        // Finds the first png <img> whose alt contains the given name. The wiki markup varies: src may come before or after alt
+        const auto find_image = [&m, &response](const std::string& name) {
+            const std::regex alt_then_src(std::format(R"(<img[^>]+alt=['"][^>]*{}[^>]*['"][^>]+src=['"]([^"']+)([.](png)))", name));
+            const std::regex src_then_alt(std::format(R"(<img[^>]+src=['"]([^"']+)([.](png))['"][^>]*alt=['"][^>]*{})", name));
+            return std::regex_search(response, m, alt_then_src) || std::regex_search(response, m, src_then_alt);
+        };
+        if (!find_image(sanitized)) {
             // Failed to find via item name; try via page title
             const std::regex title_finder("<title>(.*) - Guild Wars Wiki.*</title>");
             if (!std::regex_search(response, m, title_finder)) {
@@ -1468,8 +1471,7 @@ IDirect3DTexture9** Resources::GetItemImage(const std::wstring& item_name)
                 return;
             }
             const std::string html_item_name = TextUtils::HtmlEncode(m[1].str());
-            snprintf(regex_str, sizeof(regex_str), R"(<img[^>]+alt=['"][^>]*%s[^>]*['"][^>]+src=['"]([^"']+)([.](png)))", html_item_name.c_str());
-            if (!std::regex_search(response, m, std::regex(regex_str))) {
+            if (!find_image(html_item_name)) {
                 trigger_failure_callback(callback, L"Failed to find image HTML for %ls from wiki", item_name.c_str());
                 return;
             }
