@@ -304,6 +304,8 @@ namespace {
         InfoField("Bag/Slot", "%s", slot);
         InfoField("ModelID", "%d", item->model_id);
         InfoField("Name", "%s", name->string().c_str());
+        InfoField("Dyes", "%d %d %d %d", static_cast<int>(item->dye.dye1), static_cast<int>(item->dye.dye2), static_cast<int>(item->dye.dye3), static_cast<int>(item->dye.dye4));
+        InfoField("Dye tint", "%d", static_cast<int>(item->dye.dye_tint));
         ImGui::Image(*Resources::GetItemImage(item), {48, 48});
         auto draw_advanced = [&, item] {
             InfoField("Addr", "%p", item);
