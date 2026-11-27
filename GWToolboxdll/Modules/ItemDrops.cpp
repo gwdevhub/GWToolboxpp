@@ -991,11 +991,7 @@ IDirect3DTexture9** ItemDrops::PendingDrop::GetIcon()
     if (!model_file_id) {
         return nullptr;
     }
-    const uint32_t dyes = static_cast<uint32_t>(dye.dye1)
-        | (static_cast<uint32_t>(dye.dye2) << 8)
-        | (static_cast<uint32_t>(dye.dye3) << 16)
-        | (static_cast<uint32_t>(dye.dye4) << 24);
-    return Resources::GetItemImage(model_file_id, is_composite_model ? 4u : 0u, dyes, is_female_char);
+    return Resources::GetItemImage(model_file_id, is_composite_model ? 4u : 0u, dye, is_female_char);
 }
 
 void ItemDrops::AddPendingExport(std::string chosen_path)

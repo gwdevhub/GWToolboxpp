@@ -122,9 +122,15 @@ public:
     std::string abbrev;
     std::string& description() { return desc; }
     std::string ini;
+    void SetModelFileId(const uint32_t id, const GW::DyeInfo& dye = {})
+    {
+        model_file_id = id;
+        icon_dye = dye;
+    }
 
 protected:
     uint32_t model_file_id = 0;
+    GW::DyeInfo icon_dye{}; // dye of the item model_file_id's icon is tinted with
     std::string desc;
     // Cycles through character's inventory to find a matching (incomplete) stack, or an empty pane.
     static bool FindVacantStackOrSlotInInventory(const GW::Item* likeItem, GW::Item* result);

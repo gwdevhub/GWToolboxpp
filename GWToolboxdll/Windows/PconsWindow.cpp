@@ -1,5 +1,7 @@
 #include "stdafx.h"
 
+#include <Utils/ItemDye.h>
+
 #include <GWCA/Constants/Constants.h>
 
 #include <GWCA/GameContainers/GamePos.h>
@@ -377,8 +379,10 @@ PconsWindow::PconsWindow()
 
     pcons.push_back(new PconRefiller(L"Scroll of Resurrection", ItemID::ResScrolls, 5));
     pcons.back()->ini = "resscroll";
+    pcons.back()->SetModelFileId(0x38458);
     pcons.push_back(new PconRefiller(L"Lockpick", ItemID::Lockpick, 50));
     pcons.back()->ini = "lockpick";
+    pcons.back()->SetModelFileId(0x458BC);
     pcons.push_back(new PconRefiller(L"Powerstone of Courage", ItemID::Powerstone, 5));
     pcons.back()->ini = "pstone";
     pcons.push_back(new PconRefiller(L"Seal of the Dragon Empire", ItemID::SealOfTheDragonEmpire, 5));
@@ -400,6 +404,7 @@ PconsWindow::PconsWindow()
     pcons.push_back(new PconRefiller(L"Celestial Summoning Stone", 34176));
     pcons.push_back(new PconRefiller(L"Mystical Summoning Stone", 30960));
     pcons.push_back(new PconRefiller(L"Demonic Summoning Stone", 30963));
+    pcons.back()->SetModelFileId(0x54991, ItemDye::FromPacked(10, 38)); // Black dye (dye1 = 10), dye_tint 38
     pcons.push_back(new PconRefiller(L"Gelatinous Summoning Stone", 30964));
     pcons.push_back(new PconRefiller(L"Fossilized Summoning Stone", 30965));
     pcons.push_back(new PconRefiller(L"Jadeite Summoning Stone", 30966));

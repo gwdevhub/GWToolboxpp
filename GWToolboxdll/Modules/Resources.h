@@ -104,7 +104,7 @@ public:
     static GuiUtils::EncString* GetSkillName(const GW::Constants::SkillID skill_id);
 
     static IDirect3DTexture9** GetItemImage(GW::Item* item);
-    static IDirect3DTexture9** GetItemImage(uint32_t model_file_id, uint32_t interaction, uint32_t dyes, bool is_female, bool* failed_out = nullptr);
+    static IDirect3DTexture9** GetItemImage(uint32_t model_file_id, uint32_t interaction, const GW::DyeInfo& dye, bool is_female, bool* failed_out = nullptr);
     static IDirect3DTexture9** GetItemImage(const std::wstring& item_name);
     static bool SaveTextureToFile(IDirect3DTexture9* texture, const std::filesystem::path& file_path);
     static bool SaveBackbufferRectToFile(IDirect3DDevice9* device, const RECT* region, const std::filesystem::path& file_path);

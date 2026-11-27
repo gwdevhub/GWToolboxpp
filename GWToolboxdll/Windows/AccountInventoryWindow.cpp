@@ -18,6 +18,8 @@
 #include <optional>
 #include "stdafx.h"
 
+#include <Utils/ItemDye.h>
+
 #include <GWToolbox.h>
 #include <Logger.h>
 #include <Utils/EncString.h>
@@ -2322,7 +2324,7 @@ void AccountInventoryWindow::Draw(IDirect3DDevice9*)
             // fetch+cache the icon only when drawn; stable pointer, so once per shown item
             if (!it->texture) {
                 const auto player = GW::Agents::GetControlledCharacter();
-                it->texture = Resources::GetItemImage(it->model_file_id, it->interaction, it->dyes, player && player->GetIsFemale());
+                it->texture = Resources::GetItemImage(it->model_file_id, it->interaction, ItemDye::FromPacked(it->dyes), player && player->GetIsFemale());
             }
             if (it->texture && *(it->texture))
                 clicked = ImGui::IconButton(nullptr, *(it->texture), button_size, ImGuiButtonFlags_None, button_size);

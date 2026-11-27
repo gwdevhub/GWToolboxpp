@@ -595,7 +595,7 @@ void TravelWindow::Initialize()
 {
     ToolboxWindow::Initialize();
     SettingsRegistry::Register(this, settings);
-    scroll_texture = Resources::GetItemImage(L"Passage Scroll to the Deep");
+    scroll_texture = Resources::GetItemImage(0x38495, 0, GW::DyeInfo{}, false);
     district = GW::Constants::District::Current;
     district_number = 0;
 

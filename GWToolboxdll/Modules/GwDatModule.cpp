@@ -1,11 +1,14 @@
 #include "stdafx.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <condition_variable>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <tuple>
 #include <utility>
 
 #include <Logger.h>
@@ -13,6 +16,7 @@
 #include "GwDatModule.h"
 
 #include "Resources.h"
+#include <Utils/ItemDye.h>
 #include <GWCA/Context/GameContext.h>
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Utilities/Scanner.h>
@@ -244,25 +248,9 @@ namespace {
         return tex;
     }
 
-    // Per-dye linear recolour (index = GW::DyeColor - Blue): 3x3 matrix m0..m8 (out_c = row.RGB) + neutral bias m9, fitted to the client's dyed icon exports.
-    constexpr float kDyeColorMatrix[12][10] = {
-        {  0.0063f,  1.5704f, -0.8800f,  0.2402f,  0.3491f,  0.1148f,  0.4809f, -0.2126f,  0.4076f, -1.7549f }, // Blue
-        {  0.0400f,  1.5283f, -0.9086f,  0.5069f,  0.2335f, -0.1058f,  0.0880f,  0.4994f,  0.0077f, -2.5436f }, // Green
-        {  0.3772f,  1.1171f, -0.5635f,  0.0830f,  0.7292f,  0.0987f,  0.4554f, -0.3237f,  0.7615f, -1.6173f }, // Purple
-        {  0.7145f,  0.5876f, -0.5985f, -0.0546f,  1.2018f, -0.4863f, -0.0552f,  0.3371f,  0.3935f, -1.9912f }, // Red
-        {  1.0416f, -0.3918f,  0.0173f,  0.6754f,  0.7037f, -0.8175f, -0.0567f,  0.3604f,  0.2142f, -2.3883f }, // Yellow
-        {  0.4120f,  0.9786f, -0.6260f,  0.1970f,  0.7051f, -0.1848f,  0.0856f,  0.2242f,  0.4018f, -1.7041f }, // Brown
-        {  0.8177f,  0.2268f, -0.2246f,  0.3377f,  0.7852f, -0.3681f, -0.1749f,  0.5605f,  0.3787f, -2.0703f }, // Orange
-        {  0.4087f,  0.8914f, -0.1474f,  0.4254f,  0.2711f,  0.4090f,  0.4590f, -0.1482f,  0.7493f, -0.3684f }, // Silver
-        {  0.1580f,  1.5613f, -1.2757f,  0.1257f,  0.9275f, -0.6480f,  0.1152f,  0.4434f, -0.1769f, -5.8428f }, // Black
-        {  0.3537f,  1.0440f, -0.4641f,  0.2955f,  0.4642f,  0.1454f,  0.2728f,  0.0251f,  0.5898f, -1.6518f }, // Gray
-        {  0.7139f, -0.3890f,  0.8050f,  0.6868f, -0.7796f,  1.1579f,  0.6846f, -1.0262f,  1.3027f, 58.4929f }, // White
-        {  1.8355f, -2.6588f,  2.6553f,  0.0835f,  0.6695f,  0.4196f,  0.3850f, -0.8128f,  1.8695f, 36.8231f }, // Pink
-    };
-
-    // Item icon to A8R8G8B8: stream 1 base, stream 0xc dye mask; masked pixels use the averaged dye matrices (`dyes` = up to 4 GW::DyeColor, one per byte).
+    // Item icon to A8R8G8B8: stream 1 base, stream 0xc dye mask. Masked pixels are recoloured with GW's dye colour transform.
     // A few items store their icon at stream 0 instead of stream 1 (standalone, or an ffna model's inline texture); undyeable, no stream 0xc mask for it.
-    bool DecodeItemToArgb(uint32_t file_id, uint32_t dyes, std::vector<uint32_t>& base, Vec2i& dims)
+    bool DecodeItemToArgb(uint32_t file_id, const ItemDye::Transform* transform, std::vector<uint32_t>& base, Vec2i& dims)
     {
         if (!file_id)
             return false;
@@ -274,42 +262,34 @@ namespace {
         if (!has_icon_stream)
             return true;
 
-        // Average the applied dye slots' matrices into one combined transform.
-        float M[10] = {};
-        int applied = 0;
-        for (int slot = 0; slot < 4; ++slot) {
-            const uint32_t d = (dyes >> (slot * 8)) & 0xFF;
-            if (d >= 2 && d <= 13) {
-                const float* const K = kDyeColorMatrix[d - 2];
-                for (int j = 0; j < 10; ++j)
-                    M[j] += K[j];
-                ++applied;
-            }
-        }
+        if (!transform)
+            return true;
+        const ItemDye::Transform& m = *transform;
 
         std::vector<uint32_t> mask;
         Vec2i mask_dims;
-        if (applied && DecodeTextureToArgb(file_id, mask, mask_dims, 0xc) &&
+        if (DecodeTextureToArgb(file_id, mask, mask_dims, 0xc) &&
             mask_dims.x == dims.x && mask_dims.y == dims.y && mask.size() == base.size()) {
-            for (float& v : M)
-                v /= static_cast<float>(applied);
-            const float bias = M[9]; // neutral: added equally to R,G,B
             const auto clamp8 = [](float v) -> uint32_t {
-                return static_cast<uint32_t>(v < 0.0f ? 0.0f : v > 255.0f ? 255.0f : v);
+                return static_cast<uint32_t>(std::clamp(static_cast<int>(std::nearbyint(v)), 0, 255));
             };
             for (size_t i = 0; i < base.size(); ++i) {
-                const float m = (mask[i] & 0xFF) / 255.0f; // DXTA mask is greyscale; any channel is the strength
+                const float m_strength = (mask[i] & 0xFF) / 255.0f; // DXTA mask is greyscale; any channel is the strength
                 const uint32_t c = base[i];
-                const float r = static_cast<float>((c >> 16) & 0xFF);
-                const float g = static_cast<float>((c >> 8) & 0xFF);
-                const float b = static_cast<float>(c & 0xFF);
-                const float nr = M[0] * r + M[1] * g + M[2] * b + bias;
-                const float ng = M[3] * r + M[4] * g + M[5] * b + bias;
-                const float nb = M[6] * r + M[7] * g + M[8] * b + bias;
+                const float r = ((c >> 16) & 0xFF) / 255.0f;
+                const float g = ((c >> 8) & 0xFF) / 255.0f;
+                const float b = (c & 0xFF) / 255.0f;
+                float out[3];
+                for (int k = 0; k < 3; ++k) {
+                    out[k] = std::clamp(m[k][0] * r + m[k][1] * g + m[k][2] * b + m[k][3], 0.0f, 1.0f);
+                }
                 const auto mix = [&](float base_c, float dyed) -> uint32_t {
-                    return clamp8(base_c * (1.0f - m) + dyed * m);
+                    return clamp8(base_c * (1.0f - m_strength) + dyed * m_strength);
                 };
-                base[i] = (c & 0xFF000000) | (mix(r, nr) << 16) | (mix(g, ng) << 8) | mix(b, nb);
+                const uint32_t R = mix(r * 255.0f, out[0] * 255.0f);
+                const uint32_t G = mix(g * 255.0f, out[1] * 255.0f);
+                const uint32_t B = mix(b * 255.0f, out[2] * 255.0f);
+                base[i] = (c & 0xFF000000) | (R << 16) | (G << 8) | B;
             }
         }
         return true;
@@ -404,7 +384,7 @@ namespace {
     // Shared-owned so an in-flight DX-upload task never touches a GwImg freed by Terminate().
     std::map<uint64_t, std::shared_ptr<GwImg>> textures_by_file_id;
     std::map<uint32_t, std::shared_ptr<GwImg>> greyscale_textures_by_file_id;
-    std::map<uint64_t, std::shared_ptr<GwImg>> item_images_by_file_id; // key = dyes << 32 | model_file_id
+    std::map<std::tuple<uint32_t, uint32_t>, std::shared_ptr<GwImg>> item_images_by_file_id; // key = (model_file_id, dye bytes)
 
     template <typename Map, typename Key>
     const std::shared_ptr<GwImg>& GetOrCreate(Map& map, Key key)
@@ -478,13 +458,18 @@ IDirect3DTexture9** GwDatModule::LoadTextureFromFileId(uint32_t file_id, uint32_
     return &img->m_tex;
 }
 
-IDirect3DTexture9** GwDatModule::LoadItemImage(uint32_t model_file_id, uint32_t dyes, bool* failed_out)
+IDirect3DTexture9** GwDatModule::LoadItemImage(uint32_t model_file_id, const GW::DyeInfo& dye, bool* failed_out)
 {
-    const uint64_t key = (static_cast<uint64_t>(dyes) << 32) | model_file_id;
+    static_assert(sizeof(GW::DyeInfo) <= sizeof(uint32_t), "DyeInfo must fit one key word");
+    uint32_t dye_bits = 0;
+    std::memcpy(&dye_bits, &dye, sizeof(dye));
+    const auto key = std::make_tuple(model_file_id, dye_bits);
     const auto& img = GetOrCreate(item_images_by_file_id, key);
     if (WantsDecode(img.get()))
-        QueueDecode(img, [model_file_id, dyes](std::vector<uint32_t>& argb, Vec2i& dims) {
-            return DecodeItemToArgb(model_file_id, dyes, argb, dims);
+        QueueDecode(img, [model_file_id, dye](std::vector<uint32_t>& argb, Vec2i& dims) {
+            ItemDye::Transform transform;
+            const bool has_transform = ItemDye::ComputeTransform(dye, transform);
+            return DecodeItemToArgb(model_file_id, has_transform ? &transform : nullptr, argb, dims);
         }, model_file_id);
     if (failed_out)
         *failed_out = HasFailed(img.get());

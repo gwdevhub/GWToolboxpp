@@ -120,7 +120,7 @@ wchar_t* Pcon::SetPlayerName()
 IDirect3DTexture9** Pcon::GetTexture()
 {
     if (!texture) {
-        texture = model_file_id ? Resources::GetItemImage(model_file_id, 0, 0, false) : Resources::GetItemImage(filename);
+        texture = model_file_id ? Resources::GetItemImage(model_file_id, 0, icon_dye, false) : Resources::GetItemImage(filename);
     }
     return texture;
 }

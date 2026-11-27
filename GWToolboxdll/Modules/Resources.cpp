@@ -1362,19 +1362,7 @@ GuiUtils::EncString* Resources::DecodeStringId(const uint32_t enc_str_id, GW::Co
     return raw;
 }
 
-namespace {
-    // Packs the item's four dye slots one per byte; GwDatModule blends them (as GW
-    // combines up to four dyes) into the icon's colour. 0 when the item is undyed.
-    uint32_t ItemDyes(GW::Item* item)
-    {
-        return static_cast<uint32_t>(item->dye.dye1)
-            | (static_cast<uint32_t>(item->dye.dye2) << 8)
-            | (static_cast<uint32_t>(item->dye.dye3) << 16)
-            | (static_cast<uint32_t>(item->dye.dye4) << 24);
-    }
-}
-
-IDirect3DTexture9** Resources::GetItemImage(uint32_t model_file_id, uint32_t interaction, uint32_t dyes, bool is_female, bool* failed_out)
+IDirect3DTexture9** Resources::GetItemImage(uint32_t model_file_id, uint32_t interaction, const GW::DyeInfo& dye, bool is_female, bool* failed_out)
 {
     if (failed_out)
         *failed_out = false;
@@ -1392,7 +1380,7 @@ IDirect3DTexture9** Resources::GetItemImage(uint32_t model_file_id, uint32_t int
                 if (!slot_id)
                     continue;
                 bool slot_failed = false;
-                result = GwDatModule::LoadItemImage(slot_id, dyes, &slot_failed);
+                result = GwDatModule::LoadItemImage(slot_id, dye, &slot_failed);
                 if (*result || !slot_failed)
                     return result; // succeeded, or still resolving - stop here either way
             }
@@ -1402,7 +1390,7 @@ IDirect3DTexture9** Resources::GetItemImage(uint32_t model_file_id, uint32_t int
         }
     }
 
-    return GwDatModule::LoadItemImage(model_file_id, dyes, failed_out);
+    return GwDatModule::LoadItemImage(model_file_id, dye, failed_out);
 }
 
 IDirect3DTexture9** Resources::GetItemImage(GW::Item* item)
@@ -1411,7 +1399,7 @@ IDirect3DTexture9** Resources::GetItemImage(GW::Item* item)
         return nullptr;
     const auto player = GW::Agents::GetControlledCharacter();
     const bool is_female = player && player->GetIsFemale();
-    return GetItemImage(item->model_file_id, item->interaction, ItemDyes(item), is_female);
+    return GetItemImage(item->model_file_id, item->interaction, item->dye, is_female);
 }
 
 IDirect3DTexture9** Resources::GetItemImage(const std::wstring& item_name)
