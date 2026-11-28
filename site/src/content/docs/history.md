@@ -8,6 +8,25 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
+* [New] Linux: the launcher now runs natively as `GWToolbox.AppImage`, which can inject Toolbox into a Guild Wars client already running in Wine. The [Linux Install Guide](/docs/linux/) is rewritten around it, and the site's download buttons offer the AppImage to Linux visitors.
+* [New] Agent Appearance: rules can draw up to five marker layers, so a range circle or aura can sit alongside an agent's normal marker. Border thickness is now set per rule.
+* [New] Minimap: custom lines, markers, polygons and range circles can be reordered by dragging one row's up/down arrow onto another row.
+* [New] Camera Settings: added a "Camera speed multiplier" (0.5x to 5x) that scales how fast the camera turns when you hold right-click.
+* [New] Item info window: shows the item's dye slots and dye tint, so dye colours can be checked against the game.
+* [New] Missing item and skill images are now downloaded in the background from ArenaNet when your local `Gw.dat` does not have them, so images fill in without running `-image`. Toolbox still reads images from `Gw.dat`; the `-image` option remains for a full download.
+* [Fix] Item icons are tinted with Guild Wars' own dye routine, so drops, Pcons, the Armory and inventory windows show the same colours as the game, including dye tint.
+* [Fix] Wiki item icons now load for pages whose markup puts `src` before `alt`, which were previously missed.
+* [Fix] Wiki: Game_link pages open their article again, as the wiki had started rejecting the redirect with a 403.
+* [Fix] Pcons: the War Supplies icon now shows the correct model.
+* [Fix] Text to Speech requests and other HTTPS and websocket connections that ignore certificate errors now use Windows' Schannel TLS stack, fixing failures under Wine where TTS requests failed with a bare "error code: 0". HTTP error responses from TTS are logged with a description.
+* [Fix] Text to Speech: the settings window no longer crashes Guild Wars when the voice log has entries.
+* [Fix] Fixed a crash when drawing some settings sections.
+* [Fix] Title Tracker: fixed a use-after-free that could be hit when titles were sorted after Toolbox shut down.
+* [Fix] Launcher: `/localdll` lists the DLL beside the exe, `/quiet` opens the launcher window to show a failed injection or missing game instead of exiting silently, and a saved DLL path is kept when that DLL is temporarily missing.
+* [Minor] Launcher: removed the `/uninstall`, `/reinstall`, `/noupdate`, `/noinstall` and `/noexecheck` flags, so scripts that use them need updating. `/install`, `/quiet` and `/localdll` remain. See [Launch Options](/docs/launch_options/).
+* [Minor] Launcher windows (character picker, settings and updates) are now drawn as web pages, using WebView2 on Windows.
+* [Perf] Agent Appearance: friend, guild and party relation lookups are now recalculated only when those lists change, rather than on every agent update.
+* [Developers] Toolbox is now built only with llvm-mingw, on Windows and Linux. The MSVC, clang-cl and xwin builds were removed; run `bootstrap.sh` or `bootstrap.bat`, then `scripts/build.py` (see `bootstrap/README.md`).
 * [Fix] Target Info window shows skills, armor ratings, items dropped and notes again; the Guild Wars Wiki had changed its page layout, so only the infobox was being read.
 * [Developers] Plugins now talk to Toolbox only through a plain C interface (`GWToolboxdll/PluginApi.h`), so a plugin built with MSVC, clang or GCC works with any Toolbox build. Existing plugin dlls will not load until they are rebuilt against the new plugin SDK; plugin source code does not need changing.
 * [New] Download Speed module: uses the maximum supported 32 KiB chunk size for `Gw.dat` downloads instead of adapting to smaller chunks. Enabled by default; can be disabled in the module list.
