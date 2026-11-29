@@ -68,15 +68,14 @@ namespace {
 
     struct SpiritDefault {
         const wchar_t* enc_name;
-        const char* label;
         Color color;
     };
     const SpiritDefault spirit_defaults[] = {
-        {GW::EncStrings::SpiritOfExtinction, "EoE", 0x3200FF00},
-        {GW::EncStrings::SpiritOfQuickeningZephyr, "QZ", 0x320000FF},
-        {GW::EncStrings::SpiritOfWinnowing, "Winnowing", 0x3200FFFF},
-        {GW::EncStrings::SpiritOfFrozenSoil, "Frozen Soil", 0x00FEFFFF},
-        {GW::EncStrings::SpiritOfSymbiosis, "Symbiosis", 0x00FF00FF}
+        {GW::EncStrings::SpiritOfExtinction, 0x3200FF00},
+        {GW::EncStrings::SpiritOfQuickeningZephyr, 0x320000FF},
+        {GW::EncStrings::SpiritOfWinnowing, 0x3200FFFF},
+        {GW::EncStrings::SpiritOfFrozenSoil, 0x00FEFFFF},
+        {GW::EncStrings::SpiritOfSymbiosis, 0x00FF00FF}
     };
 
     enum AgentFlag : uint32_t {
@@ -106,7 +105,8 @@ namespace {
         CheckGuild = 32u,
         CheckMyParty = 64u,
         CheckAnyParty = 128u,
-        CheckName = 256u
+        CheckName = 256u,
+        CheckEncName = 512u
     };
     enum RuleProperty : uint32_t {
         PropShape = 1u,
@@ -206,6 +206,14 @@ namespace {
     uint32_t StateMask(const int state)
     {
         return state >= 0 && state < 2 ? 1u << state : 0;
+    }
+
+    bool StateCombo(const char* label, uint32_t& states, const char* const* items)
+    {
+        int index = states == 1u ? 1 : states == 2u ? 2 : 0;
+        if (!ImGui::Combo(label, &index, items, 3)) return false;
+        states = index == 0 ? 0u : StateMask(index - 1);
+        return true;
     }
 
     bool InputString(const char* label, std::string& value, const char* hint = "")
@@ -370,7 +378,7 @@ namespace {
             return;
         }
         const auto checks = bucket.checks;
-        const auto item_data = item && (checks & (CheckIdentifier | CheckName)) ? GW::Items::GetItemById(item->item_id) : nullptr;
+        const auto item_data = item && (checks & (CheckIdentifier | CheckName | CheckEncName)) ? GW::Items::GetItemById(item->item_id) : nullptr;
         const auto targeted = GW::Agents::GetTargetId() == agent->agent_id || AgentAppearanceWindow::auto_target_id == agent->agent_id;
         MatchKey key;
         key.identifier = item_data ? item_data->model_id : gadget ? gadget->gadget_id : living ? living->player_number : 0;
@@ -413,7 +421,7 @@ namespace {
         cached.key = key;
         cached.valid = true;
         cached.matches.clear();
-        if (checks & CheckName) {
+        if (checks & (CheckName | CheckEncName)) {
             const wchar_t* encoded = item_data ? item_data->single_item_name && *item_data->single_item_name ? item_data->single_item_name : item_data->name_enc : GW::Agents::GetAgentEncName(agent->agent_id);
             if (!encoded) encoded = L"";
             if (wcscmp(cached.encoded_name.c_str(), encoded) != 0) {
@@ -422,7 +430,7 @@ namespace {
                 cached.name.clear();
                 cached.name_requested = false;
             }
-            if (cached.name.empty() && !cached.name_requested && *encoded) {
+            if ((checks & CheckName) && cached.name.empty() && !cached.name_requested && *encoded) {
                 cached.name_requested = true;
                 const auto token = ++next_name_token;
                 pending_names.emplace(token, std::pair{agent->agent_id, cached.generation});
@@ -1036,7 +1044,7 @@ void AgentAppearanceWindow::RebuildRuleMatchers()
         if (rule->player_relation == Other) entry.rejected_relations = relation_flags[relation];
         else entry.required_relations = relation_flags[relation];
 
-        const auto checks = (entry.identifier ? CheckIdentifier : 0u) | ((entry.name_pattern || !rule->enc_name.empty()) ? CheckName : 0u)
+        const auto checks = (entry.identifier ? CheckIdentifier : 0u) | (entry.name_pattern ? CheckName : 0u) | (!rule->enc_name.empty() ? CheckEncName : 0u)
             | (rule->profession != GW::Constants::Profession::None ? CheckProfession : 0u)
             | (rule->gadget_state != AnyGadget ? CheckGadget : 0u) | relation_checks[relation];
         const auto requires_living = rule->allegiance >= 0 || rule->dead_states || rule->quest_states || rule->boss_states
@@ -1056,15 +1064,10 @@ AgentAppearanceWindow::CustomAgent::CustomAgent()
 AgentAppearanceWindow::CustomAgent::CustomAgent(const RuleSettings& settings)
     : RuleSettings(settings), ui_id(++cur_ui_id)
 {
-    for (const auto value : enc_name) {
-        if (!enc_name_text.empty()) enc_name_text += ' ';
-        enc_name_text += std::format("0x{:X}", value);
-    }
     layer = std::clamp(layer, 0, static_cast<int>(LayerCount) - 1);
     if (!std::isfinite(scale) || scale < 0.f) scale = 0.f;
     if (!std::isfinite(border_thickness) || border_thickness < 0.f) border_thickness = 0.f;
 }
-
 const char* AgentAppearanceWindow::CustomAgent::AgentTypeName() const
 {
     const auto option = std::ranges::find_if(agent_type_options, [this](const auto& candidate) { return MatchesTypeOption(*this, candidate); });
@@ -1073,48 +1076,50 @@ const char* AgentAppearanceWindow::CustomAgent::AgentTypeName() const
 
 std::string AgentAppearanceWindow::CustomAgent::DefaultLabel() const
 {
-    std::string label = AgentTypeName();
-    if (agent_type == NPC) {
-        const auto spirit = std::ranges::find_if(spirit_defaults, [this](const SpiritDefault& candidate) { return EncNameIs(enc_name, candidate.enc_name); });
-        if (spirit != std::end(spirit_defaults)) label += std::format(" ({})", spirit->label);
-    }
-    if (agent_type != Any && identifier) label += std::format(" #{}", identifier);
-    constexpr std::string_view target_suffixes[] = {"", " [Target]", " [Not target]", " [Marked]"};
-    const auto target_suffix = static_cast<size_t>(target_state) < std::size(target_suffixes) ? target_suffixes[target_state] : std::string_view{};
-    const auto append_detail = [&](const std::string_view detail) {
-        const auto reserved = target_suffix.size() + (match_name.empty() ? 0 : 11);
-        if (!detail.empty() && label.size() + detail.size() + 1 + reserved <= 64) {
-            label += ' ';
-            label += detail;
-        }
-    };
-    const auto append_states = [&](const uint32_t states, const std::string_view first, const std::string_view second) {
-        if (states == 1u) append_detail(first);
-        else if (states == 2u) append_detail(second);
-        else if (states == 3u) append_detail(std::format("{}/{}", first, second));
-    };
-    if (allegiance > 0 && static_cast<size_t>(allegiance) < std::size(allegiance_names)) append_detail(allegiance_names[allegiance]);
-    if (const auto index = static_cast<size_t>(profession); index > 0 && index < std::size(profession_names)) append_detail(profession_names[index]);
-    append_states(boss_states, "Boss", "Not boss");
-    append_states(dead_states, "Dead", "Alive");
-    append_states(quest_states, "Quest", "No quest");
-    if (outpost_only) append_detail("Outpost");
-    if (override_text_color) append_detail("Name tag");
-    const auto fixed_length = label.size() + target_suffix.size() + 3;
-    const auto match_limit = fixed_length < 64 ? std::min(size_t{24}, 64 - fixed_length) : 0;
-    if (!match_name.empty() && match_limit >= 3) {
-        auto match = match_name;
-        if (match.size() > match_limit) {
-            auto end = match_limit - 3;
-            while (end > 0 && (static_cast<unsigned char>(match[end]) & 0xc0u) == 0x80u) {
+    constexpr size_t max_name_length = 32;
+    const auto shorten = [](std::string text) {
+        if (text.size() > max_name_length) {
+            auto end = max_name_length - 3;
+            while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xc0u) == 0x80u) {
                 --end;
             }
-            match.resize(end);
-            match += "...";
+            text.resize(end);
+            text += "...";
         }
-        label += std::format(" \"{}\"", match);
+        return text;
+    };
+    std::vector<std::string> parts;
+    if (agent_type != Any) {
+        parts.emplace_back(AgentTypeName());
+        if (identifier) parts.back() += std::format(" #{}", identifier);
     }
-    label += target_suffix;
+    if (allegiance > 0 && static_cast<size_t>(allegiance) < std::size(allegiance_names)) parts.emplace_back(allegiance_names[allegiance]);
+    if (const auto index = static_cast<size_t>(profession); index > 0 && index < std::size(profession_names)) parts.emplace_back(profession_names[index]);
+    const auto add_states = [&parts](const uint32_t states, const char* first, const char* second) {
+        if (states == 1u) parts.emplace_back(first);
+        else if (states == 2u) parts.emplace_back(second);
+    };
+    add_states(boss_states, "Boss", "Not boss");
+    add_states(dead_states, "Dead", "Alive");
+    add_states(quest_states, "Quest", "No quest");
+    if (outpost_only) parts.emplace_back("Outpost");
+    if (override_text_color) parts.emplace_back("Name tag");
+    if (!enc_name.empty()) {
+        if (!enc_name_label) enc_name_label = std::make_unique<GuiUtils::EncString>();
+        const std::wstring encoded(enc_name.begin(), enc_name.end());
+        const auto decoded = enc_name_label->reset(encoded.c_str())->string();
+        if (!decoded.empty()) parts.push_back(std::format("\"{}\"", shorten(decoded)));
+    }
+    if (!match_name.empty()) parts.push_back(std::format("\"{}\"", shorten(match_name)));
+    if (target_state == Targeted) parts.emplace_back("[Target]");
+    else if (target_state == NotTargeted) parts.emplace_back("[Not target]");
+    else if (target_state == Marked) parts.emplace_back("[Marked]");
+    if (parts.empty()) return "Any";
+    std::string label;
+    for (const auto& part : parts) {
+        if (label.empty()) label = part;
+        else if (label.size() + part.size() + 2 <= 64) label += ", " + part;
+    }
     return label;
 }
 
@@ -1237,6 +1242,12 @@ bool AgentAppearanceWindow::CustomAgent::DrawSettings()
             ImGui::TextColored(ImVec4(1.f, 0.2f, 0.2f, 1.f), "Invalid regex");
         }
         ImGui::SetCursorPosX(x);
+        if (enc_name_text.empty() && !enc_name.empty()) {
+            for (const auto value : enc_name) {
+                if (!enc_name_text.empty()) enc_name_text += ' ';
+                enc_name_text += std::format("0x{:X}", value);
+            }
+        }
         if (InputString("Encoded name", enc_name_text)) {
             changed = true;
             std::vector<uint16_t> parsed;
@@ -1255,10 +1266,11 @@ bool AgentAppearanceWindow::CustomAgent::DrawSettings()
             profession = static_cast<GW::Constants::Profession>(profession_selection);
             changed = true;
         }
-        static constexpr const char* boss_state_items[] = {"Boss", "Not boss"};
-        changed |= ImGui::MultiSelectCombo("Boss state", &boss_states, boss_state_items);
+        ImGui::SetCursorPosX(x);
+        static constexpr const char* boss_state_items[] = {"Any", "Boss", "Not boss"};
+        changed |= StateCombo("Boss state", boss_states, boss_state_items);
         ImGui::EndDisabled();
-        ImGui::ShowHelp("No states selected disables this filter. Otherwise, only selected states match.");
+        ImGui::ShowHelp("Only bosses or only non-bosses match. Any matches both.");
         ImGui::SetCursorPosX(x);
         changed |= ImGui::Checkbox("Outposts only", &outpost_only);
         ImGui::SetCursorPosX(x);
@@ -1271,13 +1283,13 @@ bool AgentAppearanceWindow::CustomAgent::DrawSettings()
         ImGui::ShowHelp("Optional allegiance filter for NPCs and players.");
         if (agent_type == NPC || agent_type == Player || agent_type == Any) {
             ImGui::SetCursorPosX(x);
-            static constexpr const char* dead_state_items[] = {"Dead", "Alive"};
-            changed |= ImGui::MultiSelectCombo("Dead state", &dead_states, dead_state_items);
-            ImGui::ShowHelp("No states selected disables this filter. Otherwise, only selected states match.");
+            static constexpr const char* dead_state_items[] = {"Any", "Dead", "Alive"};
+            changed |= StateCombo("Dead state", dead_states, dead_state_items);
+            ImGui::ShowHelp("Only dead or only alive agents match. Any matches both.");
             ImGui::SetCursorPosX(x);
-            static constexpr const char* quest_state_items[] = {"Quest giver", "Not quest giver"};
-            changed |= ImGui::MultiSelectCombo("Quest state", &quest_states, quest_state_items);
-            ImGui::ShowHelp("No states selected disables this filter. Otherwise, only selected states match.");
+            static constexpr const char* quest_state_items[] = {"Any", "Quest giver", "Not quest giver"};
+            changed |= StateCombo("Quest state", quest_states, quest_state_items);
+            ImGui::ShowHelp("Only quest givers or only agents that are not quest givers match. Any matches both.");
         }
         ImGui::SetCursorPosX(x);
         changed |= ImGui::MapPicker("Maps", &map_ids);

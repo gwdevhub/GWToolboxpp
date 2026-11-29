@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <memory>
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -12,6 +13,7 @@
 
 #include <ToolboxWindow.h>
 #include <Color.h>
+#include <Utils/EncString.h>
 #include <Utils/TextUtils.h>
 
 
@@ -172,6 +174,7 @@ public:
         bool edit_open = false;
         bool focus_editor = false;
         std::string enc_name_text;
+        mutable std::unique_ptr<GuiUtils::EncString> enc_name_label;
     };
 
     using AppearanceRule = CustomAgent;
