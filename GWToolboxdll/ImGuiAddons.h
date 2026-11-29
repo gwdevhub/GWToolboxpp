@@ -73,6 +73,7 @@ namespace ImGui {
         std::function<bool(GW::Constants::MapID)> filter;
         const char* preview_label = nullptr;
         bool include_unavailable_maps = false;
+        const char* any_label = nullptr;
     };
 
     IMGUI_API bool MapPicker(const char* label, GW::Constants::MapID* selected, const MapPickerOptions& options = {});

@@ -99,7 +99,6 @@ public:
     enum AgentType { Any = 1, Item, Gadget, NPC, Player };
     enum TargetState { EitherTarget, Targeted, NotTargeted, Marked };
     enum PlayerRelation { AnyRelation, Self, Other, Friend, Guild, MyParty, InParty };
-    enum GadgetState { AnyGadget, ClosedChest, OpenedChest, OtherGadget };
 
     struct RuleSettings {
         bool active = true;
@@ -122,11 +121,12 @@ public:
         TargetState target_state = EitherTarget;
         PlayerRelation player_relation = AnyRelation;
         bool outpost_only = false;
-        GadgetState gadget_state = AnyGadget;
+        uint32_t targettable_states = 0;
         GW::Constants::Profession profession = GW::Constants::Profession::None;
         uint32_t boss_states = 0;
         Colors::SettingColor border_color = 0;
         float border_thickness = 0.f;
+        bool override_border_thickness = false;
         bool override_color = false;
         bool override_text_color = false;
         bool override_border_color = false;
@@ -140,24 +140,20 @@ public:
             const char* label;
             AgentType type;
             PlayerRelation relation;
-            GadgetState gadget;
         };
 
         inline static constexpr AgentTypeOption agent_type_options[] = {
-            {"Any", Any, AnyRelation, AnyGadget},
-            {"Item", Item, AnyRelation, AnyGadget},
-            {"Gadget", Gadget, AnyRelation, AnyGadget},
-            {"Gadget (Locked chest, closed)", Gadget, AnyRelation, ClosedChest},
-            {"Gadget (Locked chest, opened)", Gadget, AnyRelation, OpenedChest},
-            {"Gadget (Other)", Gadget, AnyRelation, OtherGadget},
-            {"NPC", NPC, AnyRelation, AnyGadget},
-            {"Player", Player, AnyRelation, AnyGadget},
-            {"Player (Self)", Player, Self, AnyGadget},
-            {"Player (Other player)", Player, Other, AnyGadget},
-            {"Player (Friend)", Player, Friend, AnyGadget},
-            {"Player (Guild member)", Player, Guild, AnyGadget},
-            {"Player (My party)", Player, MyParty, AnyGadget},
-            {"Player (In a party)", Player, InParty, AnyGadget}
+            {"Any", Any, AnyRelation},
+            {"Item", Item, AnyRelation},
+            {"Gadget", Gadget, AnyRelation},
+            {"NPC", NPC, AnyRelation},
+            {"Player", Player, AnyRelation},
+            {"Player (Self)", Player, Self},
+            {"Player (Other player)", Player, Other},
+            {"Player (Friend)", Player, Friend},
+            {"Player (Guild member)", Player, Guild},
+            {"Player (My party)", Player, MyParty},
+            {"Player (In a party)", Player, InParty}
         };
 
         CustomAgent();

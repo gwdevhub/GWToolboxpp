@@ -25,7 +25,7 @@ namespace {
     {
         std::string preview;
         if (selected.empty() || (!multi_select && selected.front() == 0))
-            preview = multi_select ? "None" : options.preview_label ? options.preview_label : options.none_label ? options.none_label : "Select map...";
+            preview = multi_select ? options.any_label ? options.any_label : "None" : options.preview_label ? options.preview_label : options.none_label ? options.none_label : "Select map...";
         else
             preview = selected.size() == 1 ? MapPickerLabel(selected.front()) : std::format("{} maps selected", selected.size());
         ImGui::SetNextWindowSizeConstraints(ImVec2(300.f * ImGui::FontScale(), 0), ImVec2(FLT_MAX, FLT_MAX));
@@ -83,6 +83,13 @@ namespace {
                         selected.assign(1, 0);
                         ImGui::CloseCurrentPopup();
                     }
+                }
+            }
+            if (multi_select && options.any_label && search.PassFilter(options.any_label)) {
+                ++matches;
+                if (ImGui::Selectable(options.any_label, selected.empty(), ImGuiSelectableFlags_NoAutoClosePopups)) {
+                    changed = !selected.empty();
+                    selected.clear();
                 }
             }
             for (const auto& [map_id, map_label] : maps) {

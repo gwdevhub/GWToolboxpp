@@ -8,6 +8,9 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
+* [New] Agent Appearance: gadget rules can require the gadget to be targettable or not, and the locked chest defaults match the chest's encoded name with it. The "Gadget (Locked chest)" and "Gadget (Other)" agent types are replaced by this; saved rules that used them are converted on load.
+* [New] Agent Appearance: border thickness has its own checkbox, so a rule can set it to zero and remove the border.
+* [Minor] Agent Appearance: dead, quest and boss state, combat, weapon, target state and maps start at "Any" and are listed first. Dead, quest and boss state are single choices instead of multi-selects.
 * [New] Agent Appearance: rules can match an encoded name, typed as the info window shows it (for example `0x815 0xAE2`). The five spirit defaults now match on encoded name instead of model ID.
 * [Fix] Agent Appearance: rules carried over from 8.34 keep their colours, map and size after updating, instead of falling back to white.
 * [Perf] The price checker, the update check and wiki lookups keep their answers on disk for a while and ask the server only whether they changed, so repeated fetches download less.

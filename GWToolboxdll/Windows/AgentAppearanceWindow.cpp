@@ -36,6 +36,8 @@ namespace AgentAppearanceLegacy {
         uint32_t mapId = 0;
         float size = 0.f;
         std::optional<bool> override_color;
+        std::optional<bool> override_border_thickness;
+        int gadget_state = 0;
     };
 }
 
@@ -56,7 +58,6 @@ namespace {
     using enum AgentAppearanceWindow::AgentType;
     using enum AgentAppearanceWindow::TargetState;
     using enum AgentAppearanceWindow::PlayerRelation;
-    using enum AgentAppearanceWindow::GadgetState;
     constexpr auto LayerCount = AgentAppearanceWindow::LayerCount;
 
     constexpr const char* profession_names[] = {"Any", "Warrior", "Ranger", "Monk", "Necromancer", "Mesmer", "Elementalist", "Assassin", "Ritualist", "Paragon", "Dervish"};
@@ -84,10 +85,9 @@ namespace {
         FlagCombat = 4u,
         FlagTargeted = 8u,
         FlagWeapon = 16u,
-        FlagClosedChest = 32u,
-        FlagOpenedChest = 64u,
         FlagBoss = 128u,
-        FlagMarked = 256u
+        FlagMarked = 256u,
+        FlagTargettable = 512u
     };
     enum RelationFlag : uint32_t {
         RelationSelf = 1u,
@@ -237,16 +237,6 @@ namespace {
         return npc ? static_cast<GW::Constants::Profession>(npc->primary) : GW::Constants::Profession::None;
     }
 
-    bool IsLockedChest(const GW::Agent* agent)
-    {
-        return agent && agent->GetIsGadgetType() && wcseq(GW::Agents::GetAgentEncName(agent->agent_id), GW::EncStrings::LockedChest);
-    }
-
-    bool IsOpenedLockedChest(const GW::Agent* agent)
-    {
-        return IsLockedChest(agent) && !GW::Agents::GetAgentMatchesFlags(agent, GW::TargetFilter::Gadgets);
-    }
-
     uint32_t MarkIdentifier(const GW::Agent* agent)
     {
         switch (agent->type) {
@@ -332,8 +322,7 @@ namespace {
 
     bool MatchesTypeOption(const CustomAgent& rule, const CustomAgent::AgentTypeOption& option)
     {
-        return option.type == rule.agent_type && (rule.agent_type != Player || option.relation == rule.player_relation)
-            && (rule.agent_type != Gadget || option.gadget == rule.gadget_state);
+        return option.type == rule.agent_type && (rule.agent_type != Player || option.relation == rule.player_relation);
     }
 
     void EnsureRuleMatchers()
@@ -389,8 +378,8 @@ namespace {
         key.flags = (living && living->GetIsDead() ? FlagDead : 0u) | (living && living->GetHasQuest() ? FlagQuest : 0u)
             | (living && living->GetInCombatStance() ? FlagCombat : 0u) | (targeted ? FlagTargeted : 0u)
             | (marked_targets.contains(agent->agent_id) ? FlagMarked : 0u)
+            | ((gadget && (checks & CheckGadget) && GW::Agents::GetAgentMatchesFlags(agent, GW::TargetFilter::Gadgets)) ? FlagTargettable : 0u)
             | (living && living->weapon_type != 0 && living->weapon_type != 512 ? FlagWeapon : 0u)
-            | (gadget && (checks & CheckGadget) && IsLockedChest(agent) ? IsOpenedLockedChest(agent) ? FlagOpenedChest : FlagClosedChest : 0u)
             | (living && living->GetHasBossGlow() ? FlagBoss : 0u);
         if (agent_type == Player) {
             if ((checks & CheckSelf) && agent->agent_id == GW::Agents::GetControlledCharacterId()) key.relations |= RelationSelf;
@@ -482,7 +471,7 @@ namespace {
             if (!(stopped_layers & bit)) {
                 const auto set_properties = (rule->shape != Shape_None ? PropShape : 0u) | (rule->override_color ? PropColor : 0u)
                     | (rule->override_border_color ? PropBorderColor : 0u) | (rule->scale > 0.f ? PropScale : 0u)
-                    | (rule->border_thickness > 0.f ? PropBorderThickness : 0u);
+                    | (rule->override_border_thickness ? PropBorderThickness : 0u);
                 const auto properties = set_properties & ~resolved[layer];
                 CopyProperties(appearance.layers[layer], {rule->shape, rule->color, rule->border_color, rule->border_thickness, BaseMarkerSize() * rule->scale}, properties);
                 if (properties & PropColor) color_rules[layer] = rule;
@@ -600,9 +589,13 @@ namespace {
             AddDefaultRule(NPC, 0xFF99FF99, 1.f, Shape_None, static_cast<int>(allegiance), Alive)->quest_states = 1u << QuestGiver;
         }
         AddDefaultRule(Item, 0xFF0000F0, .25f, Quad);
-        AddDefaultRule(Gadget, 0xFF0000C8, .5f, Quad)->gadget_state = ClosedChest;
-        AddDefaultRule(Gadget, 0xFF0000C8, .5f, Quad)->gadget_state = OpenedChest;
-        AddDefaultRule(Gadget, 0xFF0000C8, .5f, Quad)->gadget_state = OtherGadget;
+        const std::wstring_view locked_chest = GW::EncStrings::LockedChest;
+        for (const uint32_t targettable : {1u, 2u}) {
+            auto* rule = AddDefaultRule(Gadget, 0xFF0000C8, .5f, Quad);
+            rule->enc_name.assign(locked_chest.begin(), locked_chest.end());
+            rule->targettable_states = targettable;
+        }
+        AddDefaultRule(Gadget, 0xFF0000C8, .5f, Quad);
         AddDefaultRule(Player, 0xFFFF8000, 1.f, Shape_None, -1, Alive)->player_relation = Self;
         AddDefaultRule(Player, 0x64FF8000, 1.f, Shape_None, -1, Dead)->player_relation = Self;
         AddDefaultRule(Player, 0xFF00B300, 1.f, Shape_None, -1, Alive)->player_relation = Other;
@@ -729,7 +722,15 @@ void AgentAppearanceWindow::LoadCustomAgents(const SettingsDoc& doc)
     }
     std::vector<AgentAppearanceLegacy::RuleFields> legacy;
     doc.Get("Game Settings", "appearance_rules", legacy);
+    const std::wstring_view locked_chest = GW::EncStrings::LockedChest;
     for (size_t i = 0; i < saved.size() && i < legacy.size(); ++i) {
+        if (legacy[i].gadget_state != 1 && legacy[i].gadget_state != 2) continue;
+        auto& rule = saved[i];
+        if (rule.enc_name.empty()) rule.enc_name.assign(locked_chest.begin(), locked_chest.end());
+        rule.targettable_states = legacy[i].gadget_state == 1 ? 1u : 2u;
+    }
+    for (size_t i = 0; i < saved.size() && i < legacy.size(); ++i) {
+        if (!legacy[i].override_border_thickness) saved[i].override_border_thickness = saved[i].border_thickness > 0.f;
         if (legacy[i].override_color) continue;
         auto& rule = saved[i];
         rule.override_color = Colors::IsVisible(rule.color.value);
@@ -1037,21 +1038,19 @@ void AgentAppearanceWindow::RebuildRuleMatchers()
         if (rule->target_state == Targeted) entry.required_flags |= FlagTargeted;
         else if (rule->target_state == NotTargeted) entry.rejected_flags |= FlagTargeted;
         else if (rule->target_state == Marked) entry.required_flags |= FlagMarked;
-        if (rule->gadget_state == ClosedChest) entry.required_flags |= FlagClosedChest;
-        else if (rule->gadget_state == OpenedChest) entry.required_flags |= FlagOpenedChest;
-        else if (rule->gadget_state == OtherGadget) entry.rejected_flags |= FlagClosedChest | FlagOpenedChest;
+        add_states(rule->targettable_states, FlagTargettable);
         const auto relation = static_cast<size_t>(rule->player_relation) < std::size(relation_flags) ? static_cast<size_t>(rule->player_relation) : 0;
         if (rule->player_relation == Other) entry.rejected_relations = relation_flags[relation];
         else entry.required_relations = relation_flags[relation];
 
         const auto checks = (entry.identifier ? CheckIdentifier : 0u) | (entry.name_pattern ? CheckName : 0u) | (!rule->enc_name.empty() ? CheckEncName : 0u)
             | (rule->profession != GW::Constants::Profession::None ? CheckProfession : 0u)
-            | (rule->gadget_state != AnyGadget ? CheckGadget : 0u) | relation_checks[relation];
+            | (rule->targettable_states ? CheckGadget : 0u) | relation_checks[relation];
         const auto requires_living = rule->allegiance >= 0 || rule->dead_states || rule->quest_states || rule->boss_states
             || rule->profession != GW::Constants::Profession::None || rule->combat_state != EitherCombat || rule->weapon_state != EitherWeapon;
         for (auto type = static_cast<int>(Any); type <= Player; ++type) {
             if ((rule->agent_type != Any && rule->agent_type != type) || (requires_living && type != NPC && type != Player)
-                || (rule->gadget_state != AnyGadget && type != Gadget) || (rule->player_relation != AnyRelation && type != Player)) continue;
+                || (rule->targettable_states && type != Gadget) || (rule->player_relation != AnyRelation && type != Player)) continue;
             rule_buckets[type].rules.push_back(entry);
             rule_buckets[type].checks |= checks;
         }
@@ -1102,6 +1101,7 @@ std::string AgentAppearanceWindow::CustomAgent::DefaultLabel() const
     add_states(boss_states, "Boss", "Not boss");
     add_states(dead_states, "Dead", "Alive");
     add_states(quest_states, "Quest", "No quest");
+    add_states(targettable_states, "Targettable", "Not targettable");
     if (outpost_only) parts.emplace_back("Outpost");
     if (override_text_color) parts.emplace_back("Name tag");
     if (!enc_name.empty()) {
@@ -1214,6 +1214,7 @@ bool AgentAppearanceWindow::CustomAgent::DrawSettings()
                             profession = GW::Constants::Profession::None;
                             boss_states = 0;
                         }
+                        if (agent_type != Gadget) targettable_states = 0;
                         if (agent_type == Item || agent_type == Gadget) {
                             dead_states = 0;
                             quest_states = 0;
@@ -1222,7 +1223,6 @@ bool AgentAppearanceWindow::CustomAgent::DrawSettings()
                         }
                     }
                     player_relation = option.relation;
-                    gadget_state = option.gadget;
                     changed = true;
                 }
                 if (selected) ImGui::SetItemDefaultFocus();
@@ -1257,7 +1257,7 @@ bool AgentAppearanceWindow::CustomAgent::DrawSettings()
         std::vector<uint16_t> check;
         if (!ParseEncName(enc_name_text, check)) ImGui::TextColored(ImVec4(1.f, 0.2f, 0.2f, 1.f), "Invalid encoded name");
         ImGui::SetCursorPosX(x);
-        static constexpr const char* target_states[] = {"Either", "Targeted", "Not targeted", "Marked (/marktarget)"};
+        static constexpr const char* target_states[] = {"Any", "Targeted", "Not targeted", "Marked (/marktarget)"};
         changed |= ImGui::Combo("Target state", reinterpret_cast<int*>(&target_state), target_states, _countof(target_states));
         ImGui::SetCursorPosX(x);
         ImGui::BeginDisabled(agent_type != NPC);
@@ -1291,16 +1291,30 @@ bool AgentAppearanceWindow::CustomAgent::DrawSettings()
             changed |= StateCombo("Quest state", quest_states, quest_state_items);
             ImGui::ShowHelp("Only quest givers or only agents that are not quest givers match. Any matches both.");
         }
+        if (agent_type == Gadget) {
+            ImGui::SetCursorPosX(x);
+            static constexpr const char* targettable_items[] = {"Any", "Targettable", "Not targettable"};
+            changed |= StateCombo("Targettable", targettable_states, targettable_items);
+            ImGui::ShowHelp("Whether the game lets the player target the gadget, for example a closed locked chest. Any matches both.");
+        }
         ImGui::SetCursorPosX(x);
-        changed |= ImGui::MapPicker("Maps", &map_ids);
+        changed |= ImGui::MapPicker("Maps", &map_ids, {.any_label = "Any"});
         ImGui::ShowHelp("Apply this rule in any of the selected maps. An empty selection applies it in every map.");
         ImGui::SetCursorPosX(x);
-        static constexpr const char* combat_state_items[] = {"In combat", "Not in combat", "Either"};
-        changed |= ImGui::Combo("Combat", reinterpret_cast<int*>(&combat_state), combat_state_items, _countof(combat_state_items));
+        static constexpr const char* combat_state_items[] = {"Any", "In combat", "Not in combat"};
+        int combat_index = combat_state == InCombat ? 1 : combat_state == NotInCombat ? 2 : 0;
+        if (ImGui::Combo("Combat", &combat_index, combat_state_items, _countof(combat_state_items))) {
+            combat_state = combat_index == 1 ? InCombat : combat_index == 2 ? NotInCombat : EitherCombat;
+            changed = true;
+        }
         ImGui::ShowHelp("Require the agent to be in a particular combat stance");
         ImGui::SetCursorPosX(x);
-        static constexpr const char* weapon_state_items[] = {"Has weapon", "No weapon", "Either"};
-        changed |= ImGui::Combo("Weapon", reinterpret_cast<int*>(&weapon_state), weapon_state_items, _countof(weapon_state_items));
+        static constexpr const char* weapon_state_items[] = {"Any", "Has weapon", "No weapon"};
+        int weapon_index = weapon_state == HasWeapon ? 1 : weapon_state == NoWeapon ? 2 : 0;
+        if (ImGui::Combo("Weapon", &weapon_index, weapon_state_items, _countof(weapon_state_items))) {
+            weapon_state = weapon_index == 1 ? HasWeapon : weapon_index == 2 ? NoWeapon : EitherWeapon;
+            changed = true;
+        }
         ImGui::ShowHelp("Require the agent to have a weapon");
 
         ImGui::Spacing();
@@ -1319,11 +1333,20 @@ bool AgentAppearanceWindow::CustomAgent::DrawSettings()
         };
         draw_color_override("Color", override_color, color.value, "Override marker colour for this rule");
         draw_color_override("Border color", override_border_color, border_color.value, "Override border colour for this rule");
+        ImGui::PushID("Border thickness");
+        changed |= ImGui::Checkbox("##override", &override_border_thickness);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Override border thickness for this rule");
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!override_border_thickness);
         if (ImGui::SliderFloat("Border thickness", &border_thickness, 0.f, 100.f, "%.0f")) {
             if (!std::isfinite(border_thickness) || border_thickness < 0.f) border_thickness = 0.f;
             changed = true;
         }
-        ImGui::ShowHelp("Border width for this rule. Zero inherits the next matching thickness in this layer, then the Agent or Target Border thickness default.");
+        ImGui::EndDisabled();
+        ImGui::PopID();
+        ImGui::ShowHelp("Border width for this rule when overridden. Zero removes the border.");
         draw_color_override("Text color", override_text_color, color_text.value, "Override name tag colour for this rule");
 
         if (ImGui::DragFloat("Scale", &scale, 0.01f, 0.0f, 0.0f, "%.2fx")) {
