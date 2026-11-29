@@ -45,6 +45,8 @@ namespace GW {
         static const wchar_t* SpiritOfExtinction = L"\xF8E\xA89B\xF683\x12CA";
         static const wchar_t* SpiritOfQuickeningZephyr = L"\xF98\x84F2\xC816\x298E";
         static const wchar_t* SpiritOfWinnowing = L"\xF8D\xFF3F\x91EC\x5753";
+        static const wchar_t* SpiritOfFrozenSoil = L"\xF94\xA43E\xD09D\x1C53";
+        static const wchar_t* SpiritOfSymbiosis = L"\xF91\x8757\xDAC2\x1653";
 
         namespace MapRegion {
 

@@ -8,6 +8,8 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
+* [New] Agent Appearance: rules can match an encoded name, typed as the info window shows it (for example `0x815 0xAE2`). The five spirit defaults now match on encoded name instead of model ID.
+* [Fix] Agent Appearance: rules carried over from 8.34 keep their colours, map and size after updating, instead of falling back to white.
 * [Perf] The price checker, the update check and wiki lookups keep their answers on disk for a while and ask the server only whether they changed, so repeated fetches download less.
 * [Developers] The bootstrap writes CLion's CMake profile state itself, so CLion lists the build presets for a fresh checkout without the first-open wizard.
 * [New] Linux: the launcher now runs natively as `GWToolbox.AppImage`, which can inject Toolbox into a Guild Wars client already running in Wine. The [Linux Install Guide](/docs/linux/) is rewritten around it, and the site's download buttons offer the AppImage to Linux visitors.

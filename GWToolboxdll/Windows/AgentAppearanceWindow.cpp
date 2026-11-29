@@ -31,11 +31,13 @@
 #include <Utils/TextUtils.h>
 #include <Utils/SettingsDoc.h>
 
-struct LegacyRuleFields {
-    uint32_t mapId = 0;
-    float size = 0.f;
-    std::optional<bool> override_color;
-};
+namespace AgentAppearanceLegacy {
+    struct RuleFields {
+        uint32_t mapId = 0;
+        float size = 0.f;
+        std::optional<bool> override_color;
+    };
+}
 
 namespace {
 
@@ -65,16 +67,16 @@ namespace {
                                                    0xFFBB3333, 0xFFAA0088, 0xFF00AAAA, 0xFF996600, 0xFF7777CC};
 
     struct SpiritDefault {
-        uint32_t identifier;
+        const wchar_t* enc_name;
         const char* label;
         Color color;
     };
-    constexpr SpiritDefault spirit_defaults[] = {
-        {GW::Constants::ModelID::EoE, "EoE", 0x3200FF00},
-        {GW::Constants::ModelID::QZ, "QZ", 0x320000FF},
-        {GW::Constants::ModelID::Winnowing, "Winnowing", 0x3200FFFF},
-        {GW::Constants::ModelID::FrozenSoil, "Frozen Soil", 0x00FEFFFF},
-        {GW::Constants::ModelID::Symbiosis, "Symbiosis", 0x00FF00FF}
+    const SpiritDefault spirit_defaults[] = {
+        {GW::EncStrings::SpiritOfExtinction, "EoE", 0x3200FF00},
+        {GW::EncStrings::SpiritOfQuickeningZephyr, "QZ", 0x320000FF},
+        {GW::EncStrings::SpiritOfWinnowing, "Winnowing", 0x3200FFFF},
+        {GW::EncStrings::SpiritOfFrozenSoil, "Frozen Soil", 0x00FEFFFF},
+        {GW::EncStrings::SpiritOfSymbiosis, "Symbiosis", 0x00FF00FF}
     };
 
     enum AgentFlag : uint32_t {
@@ -140,6 +142,29 @@ namespace {
         uint32_t relations = 0;
         bool operator==(const MatchKey&) const = default;
     };
+    bool ParseEncName(const std::string& text, std::vector<uint16_t>& out)
+    {
+        out.clear();
+        const char* cursor = text.c_str();
+        while (*cursor) {
+            if (std::isspace(static_cast<unsigned char>(*cursor))) {
+                ++cursor;
+                continue;
+            }
+            char* end = nullptr;
+            const auto value = std::strtoul(cursor, &end, 16);
+            if (end == cursor || value > 0xFFFF || (*end && !std::isspace(static_cast<unsigned char>(*end)))) return false;
+            out.push_back(static_cast<uint16_t>(value));
+            cursor = end;
+        }
+        return true;
+    }
+
+    bool EncNameIs(const std::vector<uint16_t>& enc_name, const std::wstring_view encoded)
+    {
+        return std::ranges::equal(enc_name, encoded, [](const uint16_t a, const wchar_t b) { return a == b; });
+    }
+
     struct MatchCache {
         const GW::Agent* agent = nullptr;
         uint32_t generation = 0;
@@ -411,6 +436,7 @@ namespace {
             if (rule->profession != GW::Constants::Profession::None && rule->profession != key.profession) continue;
             if ((key.flags & entry.required_flags) != entry.required_flags || (key.flags & entry.rejected_flags)) continue;
             if ((key.relations & entry.required_relations) != entry.required_relations || (key.relations & entry.rejected_relations)) continue;
+            if (!rule->enc_name.empty() && !EncNameIs(rule->enc_name, cached.encoded_name)) continue;
             if (entry.name_pattern) {
                 if (cached.name.empty()) continue;
                 if (!entry.name_pattern->Matches(cached.name)) continue;
@@ -528,7 +554,8 @@ namespace {
         for (const auto& spirit : spirit_defaults) {
             auto* rule = AddDefaultRule(NPC, spirit.color, 0.f, BigCircle, -1, Alive);
             rule->active = Colors::IsVisible(spirit.color);
-            rule->identifier = spirit.identifier;
+            const std::wstring_view enc = spirit.enc_name;
+            rule->enc_name.assign(enc.begin(), enc.end());
             rule->stop_processing_rules = true;
         }
         struct NpcDefault {
@@ -692,7 +719,7 @@ void AgentAppearanceWindow::LoadCustomAgents(const SettingsDoc& doc)
         Log::Error("Failed to parse appearance rules");
         return;
     }
-    std::vector<LegacyRuleFields> legacy;
+    std::vector<AgentAppearanceLegacy::RuleFields> legacy;
     doc.Get("Game Settings", "appearance_rules", legacy);
     for (size_t i = 0; i < saved.size() && i < legacy.size(); ++i) {
         if (legacy[i].override_color) continue;
@@ -1009,7 +1036,7 @@ void AgentAppearanceWindow::RebuildRuleMatchers()
         if (rule->player_relation == Other) entry.rejected_relations = relation_flags[relation];
         else entry.required_relations = relation_flags[relation];
 
-        const auto checks = (entry.identifier ? CheckIdentifier : 0u) | (entry.name_pattern ? CheckName : 0u)
+        const auto checks = (entry.identifier ? CheckIdentifier : 0u) | ((entry.name_pattern || !rule->enc_name.empty()) ? CheckName : 0u)
             | (rule->profession != GW::Constants::Profession::None ? CheckProfession : 0u)
             | (rule->gadget_state != AnyGadget ? CheckGadget : 0u) | relation_checks[relation];
         const auto requires_living = rule->allegiance >= 0 || rule->dead_states || rule->quest_states || rule->boss_states
@@ -1029,6 +1056,10 @@ AgentAppearanceWindow::CustomAgent::CustomAgent()
 AgentAppearanceWindow::CustomAgent::CustomAgent(const RuleSettings& settings)
     : RuleSettings(settings), ui_id(++cur_ui_id)
 {
+    for (const auto value : enc_name) {
+        if (!enc_name_text.empty()) enc_name_text += ' ';
+        enc_name_text += std::format("0x{:X}", value);
+    }
     layer = std::clamp(layer, 0, static_cast<int>(LayerCount) - 1);
     if (!std::isfinite(scale) || scale < 0.f) scale = 0.f;
     if (!std::isfinite(border_thickness) || border_thickness < 0.f) border_thickness = 0.f;
@@ -1044,7 +1075,7 @@ std::string AgentAppearanceWindow::CustomAgent::DefaultLabel() const
 {
     std::string label = AgentTypeName();
     if (agent_type == NPC) {
-        const auto spirit = std::ranges::find(spirit_defaults, identifier, &SpiritDefault::identifier);
+        const auto spirit = std::ranges::find_if(spirit_defaults, [this](const SpiritDefault& candidate) { return EncNameIs(enc_name, candidate.enc_name); });
         if (spirit != std::end(spirit_defaults)) label += std::format(" ({})", spirit->label);
     }
     if (agent_type != Any && identifier) label += std::format(" #{}", identifier);
@@ -1205,6 +1236,15 @@ bool AgentAppearanceWindow::CustomAgent::DrawSettings()
             pattern != compiled_name_patterns.end() && !pattern->second.IsValid()) {
             ImGui::TextColored(ImVec4(1.f, 0.2f, 0.2f, 1.f), "Invalid regex");
         }
+        ImGui::SetCursorPosX(x);
+        if (InputString("Encoded name", enc_name_text)) {
+            changed = true;
+            std::vector<uint16_t> parsed;
+            if (ParseEncName(enc_name_text, parsed)) enc_name = std::move(parsed);
+        }
+        ImGui::ShowHelp("Encoded name as the info window shows it, e.g. 0x815 0xAE2. Matches the agent's encoded name exactly; leave empty to match any name.");
+        std::vector<uint16_t> check;
+        if (!ParseEncName(enc_name_text, check)) ImGui::TextColored(ImVec4(1.f, 0.2f, 0.2f, 1.f), "Invalid encoded name");
         ImGui::SetCursorPosX(x);
         static constexpr const char* target_states[] = {"Either", "Targeted", "Not targeted", "Marked (/marktarget)"};
         changed |= ImGui::Combo("Target state", reinterpret_cast<int*>(&target_state), target_states, _countof(target_states));

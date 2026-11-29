@@ -116,6 +116,7 @@ public:
         AgentType agent_type = NPC;
         uint32_t identifier = 0;
         std::string match_name;
+        std::vector<uint16_t> enc_name;
         TargetState target_state = EitherTarget;
         PlayerRelation player_relation = AnyRelation;
         bool outpost_only = false;
@@ -170,6 +171,7 @@ public:
         size_t index = 0;
         bool edit_open = false;
         bool focus_editor = false;
+        std::string enc_name_text;
     };
 
     using AppearanceRule = CustomAgent;
