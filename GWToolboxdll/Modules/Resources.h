@@ -139,12 +139,12 @@ public:
     static bool ReadFile(const std::filesystem::path& path, std::wstring& response);
     static bool WriteFile(const std::filesystem::path& path_to_file, const std::string& content, bool append = false);
 
-    // download to memory, blocking. If an error occurs, details are held in response string
-    static bool Download(const std::string& url, std::string& response, int& statusCode);
+    // download to memory, blocking. A cache_duration above zero keeps the response on disk: it's reused while fresh, and revalidated with the server's ETag or Last-Modified once stale. Only a response that valid accepts is kept. If an error occurs, details are held in response string
+    static bool Download(const std::string& url, std::string& response, int& statusCode, std::chrono::seconds cache_duration = std::chrono::seconds(0), const std::function<bool(const std::string&)>& valid = {});
     // download to memory, async, calls callback on completion. If an error occurs, details are held in response string
     static void Download(const std::string& url, AsyncLoadMbCallback callback, void* context = nullptr);
-    // download to memory, async, calls callback on completion and caches the response locally for the duration specified. If an error occurs, details are held in response string
-    static void Download(const std::string& url, AsyncLoadMbCallback callback, void* context, std::chrono::seconds cache_duration);
+    // download to memory, async, calls callback on completion; cache_duration and valid behave as in the blocking overload above. If an error occurs, details are held in response string
+    static void Download(const std::string& url, AsyncLoadMbCallback callback, void* context, std::chrono::seconds cache_duration, const std::function<bool(const std::string&)>& valid = {});
 
     // download to memory, blocking. If an error occurs, details are held in response string
     static bool Post(const std::string& url, const std::string& payload, std::string& response);

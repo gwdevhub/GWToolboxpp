@@ -128,11 +128,14 @@ namespace {
     GWToolboxRelease* GetLatestRelease(GWToolboxRelease* release)
     {
         std::string response;
+        int statusCode = 0;
         unsigned int tries = 0;
         const auto url = "https://api.github.com/repos/gwdevhub/GWToolboxpp/releases";
         bool success = false;
         do {
-            success = Resources::Instance().Download(url, response);
+            success = Resources::Download(url, response, statusCode, std::chrono::minutes(10), [](const std::string& body) {
+                return glz::validate_json(body);
+            });
             tries++;
         } while (!success && tries < 5);
         if (!success) {

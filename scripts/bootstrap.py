@@ -11,6 +11,9 @@ builds nothing; the last lines say how. Re-running is cheap: each step is skippe
   6. Configures the relwithdebinfo preset into build/<host>/relwithdebinfo/ and enables the relwithdebinfo, debug and
      release CMake profiles for the JetBrains IDEs.
   7. Windows: writes GWToolbox.slnx for Visual Studio and Rider. Linux: installs the VS Code extensions.
+
+--clean first deletes build/<host>/ (every preset's build folder, and its vcpkg packages), so the configure starts from
+nothing. Nothing else is removed.
 """
 
 import require_python  # noqa: F401  (first: stops an old Python before anything else runs)
@@ -22,7 +25,7 @@ import shutil
 
 import ide_setup
 import toolchain
-from common import IS_WINDOWS, LOG_DIR, PRESET_BUILD_DIRS, REPO_ROOT, Failure, Log, capture, find_tool, main_guard, run, timestamp
+from common import HOST_BUILD_DIR, IS_WINDOWS, LOG_DIR, PRESET_BUILD_DIRS, REPO_ROOT, Failure, Log, capture, find_tool, main_guard, run, timestamp
 
 LOCAL_VCPKG = os.path.join(REPO_ROOT, ".vcpkg")
 
@@ -81,8 +84,18 @@ def open_log(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--log", help="append to this log file (the native bootstrap passes the one it started)")
-    log = open_log(parser.parse_args().log)
+    parser.add_argument("--clean", action="store_true", help="delete build/<host>/ first, so the configure starts from nothing")
+    arguments = parser.parse_args()
+    log = open_log(arguments.log)
     log.line("bootstrap log: " + log.path)
+
+    if arguments.clean and os.path.isdir(HOST_BUILD_DIR):
+        log.step("removing %s" % os.path.relpath(HOST_BUILD_DIR, REPO_ROOT))
+        try:
+            shutil.rmtree(HOST_BUILD_DIR)
+        except OSError as error:
+            raise Failure("could not remove %s: %s (close anything using it, such as Visual Studio, and re-run)"
+                          % (HOST_BUILD_DIR, error))
 
     ensure_submodules(log)
     ide_setup.copy_clion_settings(log)

@@ -560,6 +560,8 @@ const std::unordered_map<std::string, uint32_t>& PriceCheckerModule::FetchPrices
                     }
                     ParsePresearingSheetCsv(tab_name, response);
                     SignalItemDescriptionUpdated();
+                }, nullptr, std::chrono::minutes(5), [](const std::string& body) {
+                    return !body.empty();
                 });
             }
         } else {
@@ -570,6 +572,8 @@ const std::unordered_map<std::string, uint32_t>& PriceCheckerModule::FetchPrices
                 }
                 ParsePriceJson(response);
                 SignalItemDescriptionUpdated();
+            }, nullptr, std::chrono::minutes(5), [](const std::string& body) {
+                return glz::validate_json(body);
             });
         }
     }

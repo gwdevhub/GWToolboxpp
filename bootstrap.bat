@@ -5,7 +5,7 @@ rem writes the CLion settings and GWToolbox.slnx for Visual Studio and Rider. No
 rem
 rem   1. Checks for git and Python 3.9+ (required), CMake 3.29+ and Ninja (installed with winget when missing), and
 rem      Visual Studio with C++ (only for the .slnx). Nothing is changed until the required ones are all present.
-rem   2. Runs scripts\bootstrap.py.
+rem   2. Runs scripts\bootstrap.py. With --clean it first deletes build\Windows\ (every preset's build folder).
 rem
 rem Run it from the repo folder (or double-click it). Close CLion and Rider first: they rewrite their own .idea files
 rem on exit and would overwrite the changes.
@@ -21,6 +21,8 @@ set "BOOTSTRAP_LOG=%REPO_ROOT%\logs\bootstrap-%STAMP%.log"
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 set PROBLEMS=0
 set EXIT_CODE=0
+set "CLEAN_FLAG="
+if /i "%~1"=="--clean" set "CLEAN_FLAG=--clean"
 
 call :say "bootstrap log: %BOOTSTRAP_LOG%"
 call :say "==> checking prerequisites"
@@ -97,7 +99,7 @@ if errorlevel 1 (
     goto finish
 )
 
-"%PYTHON%" "%REPO_ROOT%\scripts\bootstrap.py" --log "%BOOTSTRAP_LOG%"
+"%PYTHON%" "%REPO_ROOT%\scripts\bootstrap.py" --log "%BOOTSTRAP_LOG%" %CLEAN_FLAG%
 set EXIT_CODE=%errorlevel%
 
 rem Keeps a double-clicked window open to read; with input from nul (bootstrap.bat ^<nul) it does not wait.
