@@ -31,6 +31,12 @@
 #include <Utils/TextUtils.h>
 #include <Utils/SettingsDoc.h>
 
+struct LegacyRuleFields {
+    uint32_t mapId = 0;
+    float size = 0.f;
+    std::optional<bool> override_color;
+};
+
 namespace {
 
     using CustomAgent = AgentAppearanceWindow::CustomAgent;
@@ -685,6 +691,17 @@ void AgentAppearanceWindow::LoadCustomAgents(const SettingsDoc& doc)
     else if (!doc.Get("Game Settings", "appearance_rules", saved)) {
         Log::Error("Failed to parse appearance rules");
         return;
+    }
+    std::vector<LegacyRuleFields> legacy;
+    doc.Get("Game Settings", "appearance_rules", legacy);
+    for (size_t i = 0; i < saved.size() && i < legacy.size(); ++i) {
+        if (legacy[i].override_color) continue;
+        auto& rule = saved[i];
+        rule.override_color = Colors::IsVisible(rule.color.value);
+        rule.override_text_color = Colors::IsVisible(rule.color_text.value);
+        rule.override_border_color = Colors::IsVisible(rule.border_color.value);
+        if (legacy[i].mapId) rule.map_ids = {legacy[i].mapId};
+        if (legacy[i].size > 0.f) rule.scale = legacy[i].size / BaseMarkerSize();
     }
     for (const auto& settings : saved) custom_agents.push_back(new CustomAgent(settings));
     custom_agents_loaded = true;
