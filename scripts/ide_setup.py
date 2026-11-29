@@ -141,6 +141,14 @@ def install_vscode_extensions(log):
             log.note("could not install %s (marketplace error); re-run the bootstrap to retry" % extension)
 
 
+CMAKE_STATE_COMPONENTS = {
+    "CMakePresetLoader": '<component name="CMakePresetLoader"><![CDATA[{\n  "useNewFormat": true\n}]]></component>',
+    "CMakeProjectFlavorService": '<component name="CMakeProjectFlavorService">\n    <option name="flavorId" '
+                                 'value="CMakePlainProjectFlavor" />\n  </component>',
+    "CMakeReloadState": '<component name="CMakeReloadState">\n    <option name="reloaded" value="true" />\n  </component>',
+}
+
+
 def set_profiles(log, workspace, label):
     """Enables the MinGW CMake profiles in a JetBrains workspace.xml and selects SELECTED_PROFILE. The IDE keeps the
     profiles (enabled or not) there; ones it has not listed yet are added, retired ones disabled, others left alone."""
@@ -177,6 +185,9 @@ def set_profiles(log, workspace, label):
         for name in RETIRED_PROFILES:
             block = re.sub(r'(PROFILE_NAME="%s"[^>]*?ENABLED=")[a-z]+(")' % re.escape(name), r"\1false\2", block, count=1)
         text = text[:match.start()] + block + text[match.end():]
+    for name, component in CMAKE_STATE_COMPONENTS.items():
+        if not re.search(r'<component name="%s"' % name, text):
+            text = text.replace("</project>", "  %s\n</project>" % component, 1)
     target = '<component name="ExecutionTargetManager" SELECTED_TARGET="CMakeBuildProfile:%s" />' % SELECTED_PROFILE
     text, count = re.subn(r'<component name="ExecutionTargetManager"[^>]*/>', lambda _: target, text, count=1)
     if count == 0:
