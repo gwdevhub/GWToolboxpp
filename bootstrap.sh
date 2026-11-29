@@ -9,7 +9,7 @@
 #      only checked.
 #   3. Runs scripts/bootstrap.py.
 #
-# Run it from anywhere:  bash bootstrap.sh
+# Run it from anywhere:  bash bootstrap.sh            (add --clean to delete build/Linux/ first)
 set -euo pipefail
 
 if [ "$(uname -s)" != "Linux" ]; then
@@ -101,4 +101,4 @@ fi
 python3 "${REPO_ROOT}/scripts/require_python.py" >/dev/null || die "install a newer python3, then re-run"
 
 exec 1>&3 2>&4 3>&- 4>&-
-exec python3 "${REPO_ROOT}/scripts/bootstrap.py" --log "$BOOTSTRAP_LOG"
+exec python3 "${REPO_ROOT}/scripts/bootstrap.py" --log "$BOOTSTRAP_LOG" "$@"

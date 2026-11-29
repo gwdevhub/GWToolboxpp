@@ -22,6 +22,7 @@ COMPILER = os.path.join(LLVM_MINGW_DIR, "bin", "i686-w64-mingw32-clang++" + EXE)
 
 PRESETS = {"relwithdebinfo": "RelWithDebInfo", "debug": "Debug", "release": "Release"}
 PRESET_BUILD_DIRS = {preset: os.path.join("build", CMAKE_HOST, preset) for preset in PRESETS}
+HOST_BUILD_DIR = os.path.join(REPO_ROOT, "build", CMAKE_HOST)
 BIN_DIR = os.path.join(REPO_ROOT, "bin")
 
 
