@@ -8,6 +8,7 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
+* [Developers] The bootstrap writes CLion's CMake profile state itself, so CLion lists the build presets for a fresh checkout without the first-open wizard.
 * [New] Linux: the launcher now runs natively as `GWToolbox.AppImage`, which can inject Toolbox into a Guild Wars client already running in Wine. The [Linux Install Guide](/docs/linux/) is rewritten around it, and the site's download buttons offer the AppImage to Linux visitors.
 * [New] Agent Appearance: rules can draw up to five marker layers, so a range circle or aura can sit alongside an agent's normal marker. Border thickness is now set per rule.
 * [New] Minimap: custom lines, markers, polygons and range circles can be reordered by dragging one row's up/down arrow onto another row.
