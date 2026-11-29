@@ -28,6 +28,7 @@
 #include <GWCA/Constants/Constants.h>
 #include <Modules/Resources.h>
 #include <Utils/GuiUtils.h>
+#include <Utils/HttpCache.h>
 
 #pragma warning(push) // Save current warning state
 #pragma warning(disable : 4189) // local variable is initialized but not referenced
@@ -715,19 +716,42 @@ bool Resources::Download(const std::string& url, std::string& response)
     return Download(url, response, statusCode);
 }
 
-bool Resources::Download(const std::string& url, std::string& response, int& statusCode)
+bool Resources::Download(const std::string& url, std::string& response, int& statusCode, const std::chrono::seconds cache_duration, const std::function<bool(const std::string&)>& valid)
 {
+    const bool cached = cache_duration.count() > 0;
+    const auto cache_folder = GetPath("cache");
+    const auto stored = cached ? HttpCache::Find(cache_folder, url) : std::nullopt;
+    if (stored && HttpCache::IsFresh(*stored, cache_duration)) {
+        response = stored->body;
+        return true;
+    }
+
     RestClient r;
     InitRestClient(&r);
     r.SetUrl(url.c_str());
+    if (stored && !stored->etag.empty()) {
+        r.SetHeader("If-None-Match", stored->etag.c_str());
+    }
+    if (stored && !stored->last_modified.empty()) {
+        r.SetHeader("If-Modified-Since", stored->last_modified.c_str());
+    }
     r.Execute();
     statusCode = r.GetStatusCode();
+    if (stored && statusCode == 304) {
+        HttpCache::Renew(cache_folder, url, cache_duration);
+        response = stored->body;
+        return true;
+    }
+
     response = std::move(r.GetContent());
     if (!r.IsSuccessful()) {
         if (response.empty()) {
             response = std::format("Failed to download {}, curl status {} {}", url, r.GetStatusCode(), r.GetStatusStr());
         }
         return false;
+    }
+    if (cached && (!valid || valid(response))) {
+        HttpCache::Store(cache_folder, url, response, r.GetHeader(), cache_duration);
     }
     return true;
 }
@@ -744,48 +768,12 @@ void Resources::Download(const std::string& url, AsyncLoadMbCallback callback, v
     });
 }
 
-void Resources::Download(const std::string& url, AsyncLoadMbCallback callback, void* context, std::chrono::seconds cache_duration)
+void Resources::Download(const std::string& url, AsyncLoadMbCallback callback, void* context, const std::chrono::seconds cache_duration, const std::function<bool(const std::string&)>& valid)
 {
-    EnqueueWorkerTask([url, callback, context, &cache_duration] {
-        const auto get_cache_modified_time = [](const std::filesystem::path& file_name) -> std::optional<std::filesystem::file_time_type> {
-            if (!std::filesystem::exists(file_name)) {
-                return std::optional<std::filesystem::file_time_type>();
-            }
-
-            const auto file_time = std::filesystem::last_write_time(file_name);
-            return file_time;
-        };
-
-        const auto remove_protocol = [](const std::string& url) -> std::string {
-            const std::string http = "http://";
-            const std::string https = "https://";
-
-            if (url.substr(0, http.size()) == http) {
-                return url.substr(http.size());
-            }
-            if (url.substr(0, https.size()) == https) {
-                return url.substr(https.size());
-            }
-            return url; // Return the original if no match is found
-        };
-        const auto cache_key = remove_protocol(url);
-        const auto cache_path = Resources::GetPath("cache") / TextUtils::Sha256Hex(cache_key.data(), cache_key.size());
-        const auto expiration = get_cache_modified_time(cache_path);
-        if (expiration.has_value() && expiration.value() - std::chrono::file_clock::now() < cache_duration) {
-            std::string response;
-            if (ReadFile(cache_path,response)) {
-                EnqueueMainTask([callback, context, response] {
-                    callback(true, response, context);
-                });
-                return;
-            }
-        }
+    EnqueueWorkerTask([url, callback, context, cache_duration, valid] {
         std::string response;
         int statusCode = 0;
-        bool ok = Download(url, response, statusCode);
-        if (ok || (statusCode >= 300 && statusCode < 500)) {
-            WriteFile(cache_path, response);
-        }
+        bool ok = Download(url, response, statusCode, cache_duration, valid);
         EnqueueMainTask([callback, ok, response, context] {
             callback(ok, response, context);
         });

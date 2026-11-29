@@ -249,7 +249,7 @@ namespace {
                     TextUtils::trim(agent_info->wiki_search_term);
                     std::string wiki_url = "https://wiki.guildwars.com/wiki/?search=";
                     wiki_url.append(TextUtils::UrlEncode(agent_info->wiki_search_term, '_'));
-                    Resources::Download(wiki_url, AgentInfo::OnFetchedWikiPage, agent_info);
+                    Resources::Download(wiki_url, AgentInfo::OnFetchedWikiPage, agent_info, std::chrono::hours(1));
                 }
                 break;
             }

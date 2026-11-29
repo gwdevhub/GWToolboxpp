@@ -2389,7 +2389,7 @@ void GameSettings::OnOpenWiki(GW::HookStatus* status, const GW::UI::UIMessage me
             GW::GameThread::Enqueue([message_id, resolved_url = WikiUrl(redirect_match[1].str())] {
                 SendUIMessage(message_id, (void*)resolved_url.c_str());
             });
-        });
+        }, nullptr, std::chrono::hours(1));
     }
     else if (strstr(url.c_str(), "/wiki/main_page")) {
         status->blocked = true;
