@@ -19,10 +19,13 @@ namespace GW {
     struct GadgetContext;
     struct AccountContext;
     struct EventContext;
+    struct RandomContext;
+    struct TimeContext;
+    struct MsgContext;
 
     struct GameContext {
-        /* +h0000 */ void* h0000;
-        /* +h0004 */ void* h0004;
+        /* +h0000 */ RandomContext* random; // 0x10 bytes: the random number generator's state
+        /* +h0004 */ TimeContext* time; // 0x10 bytes
         /* +h0008 */ AgentContext* agent; // Most functions that access are prefixed with Agent.
         /* +h000C */ EventContext* event;
         /* +h0010 */ void* h0010;
@@ -30,7 +33,7 @@ namespace GW {
         /* +h0018 */ TextParser *text_parser;
         /* +h001C */ void* h001C;
         /* +h0020 */ uint32_t some_number; // 0x30 for me at the moment.
-        /* +h0024 */ void* h0024;
+        /* +h0024 */ MsgContext* msg; // 0x10 bytes: an array of the message layer
         /* +h0028 */ AccountContext* account;
         /* +h002C */ WorldContext* world; // Best name to fit it that I can think of.
         /* +h0030 */ Cinematic *cinematic;

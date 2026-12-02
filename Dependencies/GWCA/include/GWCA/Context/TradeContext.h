@@ -26,7 +26,9 @@ namespace GW {
         };
 
         /* +h0000 */ uint32_t flags; // this is actually a flags
-        /* +h0004 */ uint32_t h0004[3]; // Seemingly 3 null dwords
+        /* +h0004 */ uint32_t pending_request; // The request sent to the server and not answered yet, 0 when none: 2 = accept, 3 = add an item, 5 = remove an item, 7 = submit the offer
+        /* +h0008 */ uint32_t pending_value; // The item of request 3 or 5, the gold of request 7
+        /* +h000C */ uint32_t pending_quantity; // The quantity of request 3 or 5
         /* +h0010 */ TradePlayer player;
         /* +h0024 */ TradePlayer partner;
 
