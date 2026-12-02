@@ -570,8 +570,8 @@ namespace {
         if (!(me && WorldMapWidget::GamePosToWorldMap(me->pos, player_world_map_pos))) return false;
         player_rotation = me->rotation_angle;
 
-        const GW::Vec2f world_map_size_in_coords = {(float)world_map_context->h004c[5], (float)world_map_context->h004c[6]};
-        const GW::Vec2f world_map_zoomed_out_size = {world_map_context->h0030, world_map_context->h0034};
+        const GW::Vec2f world_map_size_in_coords = {(float)world_map_context->map_rect[2], (float)world_map_context->map_rect[3]};
+        const GW::Vec2f world_map_zoomed_out_size = world_map_context->view_size;
 
         world_map_scale = 1.f;
         if (world_map_context->zoom != 1.0f) {
