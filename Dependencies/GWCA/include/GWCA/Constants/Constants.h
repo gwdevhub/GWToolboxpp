@@ -132,6 +132,33 @@ namespace GW {
             NonCombatant2 = 0x6E6F6E6E  // 'nonn'
         };
 
+        // Texts the server sends alone as a chat message, each by the one word of its encoded text: the text's id plus 0x100. The red ones come on Chat::CHANNEL_WARNING.
+        enum ErrorTextID : wchar_t {
+            NoOneHearsYou = 0x87B,                // In an outpost
+            NoOneHearsYouExplorable = 0x87C,      // In an explorable area
+            PlayerMightNotReply = 0x87D,          // The player is away
+            WhisperFailedDoNotDisturb = 0x87F,
+            PlayerNameIsInvalid = 0x880,
+            PlayerIsNotOnline = 0x881,
+            InvalidAttackTarget = 0x88E,
+            ItemCannotBeUsedInTown = 0x89B,       // Item cannot be used in towns or outposts
+            ChestIsBeingUsed = 0x89C,
+            ChestIsEmpty = 0x89D,
+            ChestIsLocked = 0x89E,                // You must have the correct key or a lockpick
+            ChestAlreadyUsed = 0x8A0,
+            TargetImmuneToBleeding = 0x8A5,
+            TargetImmuneToDisease = 0x8A6,
+            TargetImmuneToPoison = 0x8A7,
+            NotEnoughAdrenaline = 0x8A8,
+            NotEnoughEnergy = 0x8A9,
+            InventoryIsFull = 0x8AA,
+            ViewOfTargetObstructed = 0x8AB,
+            SkillRequiresDifferentWeapon = 0x8C1,
+            InvalidSpellTarget = 0x8C2,
+            TargetOutOfRange = 0x8C3,
+            SkillStillRecharging = 0x8C4
+        };
+
         enum class ItemType : uint8_t {
             Salvage, Axe = 2, Bag, Boots, Bow, Bundle, Chestpiece, Rune_Mod, Usable, Dye,
             Materials_Zcoins, Offhand, Gloves, Hammer = 15, Headpiece, CC_Shards,

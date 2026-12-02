@@ -373,8 +373,8 @@ namespace GW {
 			kMessage_0x100000e8,                     // 0x100000e8
 			kWeaponSetSwapComplete,                  // 0x100000e9, wparam = UIPacket::kWeaponSwap*
 			kWeaponSetSwapCancel,                    // 0x100000ea
-			kWeaponSetUpdated,                       // 0x100000eb
-			kUpdateGoldCharacter,                    // 0x100000ec, wparam = { uint32_t unk, uint32_t gold_character }
+			kWeaponSetUpdated,                       // 0x100000eb, wparam = { uint32_t inventory_id, uint32_t weapon_set_id }
+			kUpdateGoldCharacter,                    // 0x100000ec, wparam = { uint32_t inventory_id, uint32_t gold_character }
 			kUpdateGoldStorage,                      // 0x100000ed, wparam = { uint32_t unk, uint32_t gold_storage }
 			kInventorySlotUpdated,                   // 0x100000ee, Triggered when an item is moved into a slot
 			kEquipmentSlotUpdated,                   // 0x100000ef, Triggered when an item is moved into a slot
@@ -659,13 +659,13 @@ namespace GW {
 			};
 			struct kAgentOverheadNumber {
 				uint32_t agent_id;
-				uint32_t h0004;
+				uint32_t type; // 0 or 1 for a number, 2 for a text of its own (experience, faction)
 				wchar_t* encoded_str;
-				uint32_t style;
-				uint32_t h0010;
-				uint32_t h0014;
-				uint32_t h0018;
-				uint32_t h001c;
+				Chat::Color color;
+				uint32_t text_style;
+				uint32_t h0014; // Set by kAgentOverheadFloat's sender only
+				GW::Constants::SkillID skill_id; // Set when the number is a skill's
+				uint32_t h001c; // 1 or 2, set with skill_id only
 				uint32_t agent_id_dupe;
 				int amount;
 			};
@@ -677,6 +677,7 @@ namespace GW {
 				uint32_t duration;
 				uint32_t is_dialogue_1_or_2;
 			};
+			// Sent by the party client when the server refuses a travel or a battle's registration: error_id is the server's code, message its text
 			struct kErrorMessage {
 				uint32_t error_id;
 				wchar_t* message;
@@ -689,15 +690,15 @@ namespace GW {
 				uint32_t agent_id;
 				GW::Constants::SkillID skill_id;
 				float duration;
-				float h000c;
+				float activation; // From Skill::activation
 			};
 			struct kLoadMapContext {
 				const wchar_t* file_name;
 				Constants::MapID map_id;
 				Constants::InstanceType map_type;
 				Vec2f spawn_point;
-				uint32_t h0014;
-				uint32_t h0018;
+				float spawn_facing; // Radians, from InstanceLoadFile::spawn_facing
+				uint32_t h0018; // InstanceLoadFile::h0014
 				bool* success;
 			};
 			static_assert(sizeof(kLoadMapContext) == 0x20);
@@ -738,8 +739,8 @@ namespace GW {
 			};
 			struct kTomeSkillSelection {
 				uint32_t item_id;
-				uint32_t h0004;
-				uint32_t h0008;
+				uint32_t h0004; // byte. The second field of the server's message
+				uint32_t h0008; // byte. The third field of the server's message
 			};
 			// A handler that leaves both entries at 0 falls through to the engine's
 			// own default sizing (GetMinSize()-based) rather than being treated as "wants zero size".
@@ -799,8 +800,8 @@ namespace GW {
 			};
 			struct kVendorWindow {
 				Merchant::TransactionType transaction_type;
-				uint32_t unk;
-				uint32_t merchant_agent_id;
+				uint32_t owner_agent_id; // The agent the server named as the window's owner
+				uint32_t merchant_agent_id; // From OpenMerchantWindow: its second field as the server sent it
 				uint32_t is_pending;
 			};
 			struct kVendorQuote {
@@ -825,8 +826,8 @@ namespace GW {
 			struct kAgentSpeechBubble {
 				uint32_t agent_id;
 				wchar_t* message;
-				uint32_t h0008;
-				uint32_t h000c;
+				uint32_t h0008; // 0 from the client's sender
+				uint32_t h000c; // 0 from the client's sender
 			};
 			struct kPreStartSalvage {
 				uint32_t item_id;
@@ -835,7 +836,7 @@ namespace GW {
 			struct kServerActiveQuestChanged {
 				GW::Constants::QuestID quest_id;
 				GW::GamePos marker;
-				uint32_t h0024;
+				uint32_t h0024; // The fourth dword of the marker's point, as Quest::h0024
 				GW::Constants::MapID map_id;
 				uint32_t log_state;
 			};
@@ -875,7 +876,7 @@ namespace GW {
 				float amount;
 			};
 			struct kLogout {
-				uint32_t unknown;
+				uint32_t unknown; // 1 from the log-out dialog's answer
 				uint32_t character_select;
 			};
 			static_assert(sizeof(kLogout) == 0x8);
@@ -1006,25 +1007,12 @@ namespace GW {
 			struct kObjectiveUpdated {
 				uint32_t objective_id;
 			};
-			// Straight passthru of GW::Packets::StoC::ItemGeneral
+			// The client sends the item's id alone
 			struct kItemUpdated {
 				uint32_t item_id;
-				uint32_t model_file_id;
-				uint32_t type;
-				uint32_t unk1;
-				uint32_t extra_id; // Dye color
-				uint32_t materials;
-				uint32_t unk2;
-				uint32_t interaction; // Flags
-				uint32_t price;
-				uint32_t model_id;
-				uint32_t quantity;
-				wchar_t* enc_name;
-				uint32_t mod_struct_size;
-				uint32_t* mod_struct;
 			};
 			struct kInventorySlotUpdated {
-				uint32_t unk;
+				uint32_t inventory_id;
 				uint32_t item_id;
 				uint32_t bag_index;
 				uint32_t slot_id;

@@ -2,6 +2,8 @@
 
 #include <Defines.h>
 
+#include <GWCA/Constants/Constants.h>
+
 #include <GWCA/GameEntities/Friendslist.h>
 #include <GWCA/GameEntities/Map.h>
 
@@ -377,51 +379,51 @@ namespace {
                 return settings.skill_points; // player x gained a skill point
             case 0x846:
                 return false; // 'Screenshot saved as <path>'.
-            case 0x87B:
+            case GW::Constants::ErrorTextID::NoOneHearsYou:
                 return settings.noonehearsyou; // 'no one hears you.' (outpost)
-            case 0x87C:
+            case GW::Constants::ErrorTextID::NoOneHearsYouExplorable:
                 return settings.noonehearsyou; // 'no one hears you... ' (explorable)
-            case 0x87D:
+            case GW::Constants::ErrorTextID::PlayerMightNotReply:
                 return settings.away; // 'Player <name> might not reply...' (Away)
-            case 0x87F:
+            case GW::Constants::ErrorTextID::WhisperFailedDoNotDisturb:
                 return false; // 'Failed to send whisper to player <name>...' (Do not disturb)
-            case 0x880:
+            case GW::Constants::ErrorTextID::PlayerNameIsInvalid:
                 return false; // 'Player name <name> is invalid.'. (Anyone actually saw it ig ?)
-            case 0x881:
+            case GW::Constants::ErrorTextID::PlayerIsNotOnline:
                 return false; // 'Player <name> is not online.' (Offline)
-            case 0x88E:
+            case GW::Constants::ErrorTextID::InvalidAttackTarget:
                 return settings.invalid_target; // Invalid attack target.
-            case 0x89B:
+            case GW::Constants::ErrorTextID::ItemCannotBeUsedInTown:
                 return settings.item_cannot_be_used; // Item cannot be used in towns or outposts.
-            case 0x89C:
+            case GW::Constants::ErrorTextID::ChestIsBeingUsed:
                 return settings.opening_chest_messages; // Chest is being used.
-            case 0x89D:
+            case GW::Constants::ErrorTextID::ChestIsEmpty:
                 return settings.opening_chest_messages; // The chest is empty.
-            case 0x89E:
+            case GW::Constants::ErrorTextID::ChestIsLocked:
                 return settings.opening_chest_messages; // The chest is locked. You must have the correct key or a lockpick.
-            case 0x8A0:
+            case GW::Constants::ErrorTextID::ChestAlreadyUsed:
                 return settings.opening_chest_messages; // Already used that chest
-            case 0x8A5:
+            case GW::Constants::ErrorTextID::TargetImmuneToBleeding:
                 return settings.invalid_target; // Target is immune to bleeding (no flesh.)
-            case 0x8A6:
+            case GW::Constants::ErrorTextID::TargetImmuneToDisease:
                 return settings.invalid_target; // Target is immune to disease (no flesh.)
-            case 0x8A7:
+            case GW::Constants::ErrorTextID::TargetImmuneToPoison:
                 return settings.invalid_target; // Target is immune to poison (no flesh.)
-            case 0x8A8:
+            case GW::Constants::ErrorTextID::NotEnoughAdrenaline:
                 return settings.not_enough_energy; // Not enough adrenaline
-            case 0x8A9:
+            case GW::Constants::ErrorTextID::NotEnoughEnergy:
                 return settings.not_enough_energy; // Not enough energy.
-            case 0x8AA:
+            case GW::Constants::ErrorTextID::InventoryIsFull:
                 return settings.inventory_is_full; // Inventory is full.
-            case 0x8AB:
+            case GW::Constants::ErrorTextID::ViewOfTargetObstructed:
                 return settings.invalid_target; // Your view of the target is obstructed.
-            case 0x8C1:
+            case GW::Constants::ErrorTextID::SkillRequiresDifferentWeapon:
                 return settings.invalid_target; // That skill requires a different weapon type.
-            case 0x8C2:
+            case GW::Constants::ErrorTextID::InvalidSpellTarget:
                 return settings.invalid_target; // Invalid spell target.
-            case 0x8C3:
+            case GW::Constants::ErrorTextID::TargetOutOfRange:
                 return settings.invalid_target; // Target is out of range.
-            case 0x8C4:
+            case GW::Constants::ErrorTextID::SkillStillRecharging:
                 return settings.invalid_target; // That skill is still recharging
             case 0x52C3:               // 0x52C3 0xDE9C 0xCD2F 0x78E4 0x101 0x100 - Hold-out bonus: +(message[5] - 0x100) points
                 return FullMatch(&message[1], {0xDE9C, 0xCD2F, 0x78E4, 0x101}) && settings.challenge_mission_messages;
