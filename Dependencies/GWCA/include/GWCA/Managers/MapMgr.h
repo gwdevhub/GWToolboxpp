@@ -4,7 +4,9 @@
 #include <GWCA/GameContainers/GamePos.h>
 
 #include <GWCA/Utilities/Export.h>
+#include <GWCA/Utilities/Scanner.h>
 #include <GWCA/GameContainers/Array.h>
+#include <GWCA/Context/MapContext.h>
 
 namespace GW {
 
@@ -109,6 +111,10 @@ namespace GW {
         bool DestroyMapContext(MapContext*);
 
         float QueryAltitude(const GamePos* pos, float radius = 5.f, GW::MapContext* context = 0);
+
+        // Whether the map's sight data (MapContext::sight) blocks the segment between two points. hit_fraction gets how far
+        // along the segment the first hit is, 1 when there is none. The terrain is not tested. Call it on the game thread.
+        bool SightIntersect(const Vec3f& from, const Vec3f& to, float* hit_fraction = nullptr, float radius = 0.f, uint32_t flags = 0);
 
         bool GetIsMapLoaded();
 
@@ -230,6 +236,19 @@ namespace GW::Map {
     inline float QueryAltitude(const GamePos* pos, float radius, GW::MapContext* context)
     {
         return GWCA_CALL_C(GW_Map_QueryAltitude, pos, radius, context);
+    }
+
+    // Not an export of gwca.dll yet: the client's function is found by its assertion on first use.
+    inline bool SightIntersect(const Vec3f& from, const Vec3f& to, float* hit_fraction, float radius, uint32_t flags)
+    {
+        typedef int(__cdecl* SightIntersect_pt)(MapSightContext* sight, const Vec3f* from, const Vec3f* to, uint32_t flags, float* hit_fraction, float radius);
+        static const auto func = reinterpret_cast<SightIntersect_pt>(Scanner::ToFunctionStart(Scanner::FindAssertion("StApi.cpp", "sight", 0x9a, 0)));
+        const auto map = GetMapContext();
+        auto fraction = 1.f;
+        const auto same_point = from.x == to.x && from.y == to.y && from.z == to.z;
+        const auto hit = func && map && map->sight && !same_point && func(map->sight, &from, &to, flags, &fraction, radius) != 0;
+        if (hit_fraction) *hit_fraction = fraction;
+        return hit;
     }
 
     inline bool GetIsMapLoaded()
