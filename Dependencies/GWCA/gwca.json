@@ -1,16 +1,16 @@
 {
   "_": "Written by tools/update_gwca.py. The pinned GWCA release this repo builds against: native gwca.dll and SDK headers from one release. Runtime binding validates ABI and export schema.",
   "repo": "gwdevhub/GWCA",
-  "tag": "v4.13.1.0",
-  "abi": "0x040D0100",
+  "tag": "v4.13.2.0",
+  "abi": "0x040D0200",
   "assets": {
     "gwca.dll": {
       "size": 535054,
-      "sha256": "791fe6a66430161b8e24b0038f0bba74cdc421885467f35e16d4b915ca5f967c"
+      "sha256": "570d6049b1f98b1f06934a9245f5a29e95f377d15b6da4329e9023fa6985fa1c"
     },
     "GWCA-headers.zip": {
-      "size": 213990,
-      "sha256": "74953ae12949d8f26e42f722b1338e43a345c32ebea43d31eee90121984dadb0"
+      "size": 229252,
+      "sha256": "fdd3ca1876ce331074cf0bad822db64f7bb67d0a3d5e004f62e4d781ca2db9de"
     }
   }
 }
