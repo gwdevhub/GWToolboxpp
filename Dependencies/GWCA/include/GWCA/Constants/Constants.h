@@ -125,6 +125,13 @@ namespace GW {
             Ally_NonAttackable = 0x1, Neutral = 0x2, Enemy = 0x3, Spirit_Pet = 0x4, Minion = 0x5, Npc_Minipet = 0x6
         };
 
+        // The team tokens the client tests an agent's against, beside WorldContext::playerTeamToken. Any other token is an enemy's.
+        enum class TeamToken : uint32_t {
+            Neutral = 0x616E696D,       // 'anim'
+            NonCombatant = 0x6E6F6E63,  // 'nonc'
+            NonCombatant2 = 0x6E6F6E6E  // 'nonn'
+        };
+
         enum class ItemType : uint8_t {
             Salvage, Axe = 2, Bag, Boots, Bow, Bundle, Chestpiece, Rune_Mod, Usable, Dye,
             Materials_Zcoins, Offhand, Gloves, Hammer = 15, Headpiece, CC_Shards,
