@@ -43,9 +43,9 @@ namespace Carto {
     {
         const auto* world = GW::GetWorldContext();
         if (!world) return false;
-        out.width = world->h05B4[0];
-        out.height = world->h05B4[1];
-        out.bits = reinterpret_cast<const uint32_t*>(world->cartographed_areas.m_buffer);
+        out.width = world->cartographed_width;
+        out.height = world->cartographed_height;
+        out.bits = world->cartographed_areas.m_buffer;
         out.dword_count = world->cartographed_areas.size();
         return out.width && out.height;
     }

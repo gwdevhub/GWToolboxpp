@@ -25,7 +25,7 @@
 #endif
 
 namespace Carto {
-    // WorldContext::cartographed_areas (+0x5A4), dims in h05B4 (+0x5B4): one bit per 32x32 wm-unit cell.
+    // WorldContext::cartographed_areas (+0x5A4), dims in cartographed_width and cartographed_height (+0x5B4): one bit per 32x32 wm-unit cell.
     constexpr float kWorldMapUnitsPerCell = 32.f;
     // Chebyshev: a tile credits the ring around it, three rings with a Bird's Eye Compass.
     constexpr int kRevealRadius = 1;
