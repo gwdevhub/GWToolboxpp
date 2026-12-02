@@ -17,11 +17,12 @@ namespace GW {
         /* +h0010 */ wchar_t* npc; //
         /* +h0014 */ GW::Constants::MapID map_from;
         /* +h0018 */ GamePos    marker;
-        /* +h0024 */ uint32_t h0024;
+        /* +h0024 */ uint32_t h0024; // The fourth dword of the marker's point, as the server sent it
         /* +h0028 */ GW::Constants::MapID map_to;
         /* +h002C */ wchar_t* description; // namestring reward
         /* +h0030 */ wchar_t* objectives; // namestring objective
 
+        inline bool HasDescription() { return (log_state & 0x1) != 0; } // The client asks the server for it otherwise
         inline bool IsCompleted() { return (log_state & 0x2) != 0; }
         inline bool IsCurrentMissionQuest() { return (log_state & 0x10) != 0; }
         inline bool IsAreaPrimary() { return (log_state & 0x40) != 0; } // e.g. "Primary Echovald Forest Quests"

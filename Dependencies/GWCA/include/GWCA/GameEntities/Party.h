@@ -33,7 +33,7 @@ namespace GW {
 
     struct HenchmanPartyMember { // total: 0x34/52
         /* +h0000 */ AgentID agent_id;
-        /* +h0004 */ uint32_t h0004[10];
+        /* +h0004 */ wchar_t name[20];
         /* +h002C */ Profession profession;
         /* +h0030 */ uint32_t level;
     };
