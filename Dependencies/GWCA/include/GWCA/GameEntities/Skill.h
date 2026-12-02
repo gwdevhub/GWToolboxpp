@@ -41,7 +41,8 @@ namespace GW {
         /* +h0044 */ uint32_t duration0;
         /* +h0048 */ uint32_t duration15;
         /* +h004C */ uint32_t recharge;
-        /* +h0050 */ uint16_t h0050[4];
+        /* +h0050 */ uint32_t animation_code; // As AgentLiving::animation_code: what the caster plays, if its model has it
+        /* +h0054 */ uint32_t animation_code_alt; // Played when the model lacks animation_code; failing both, the animation of the skill's type
         /* +h0058 */ uint32_t skill_arguments; // 1 - duration set, 2 - scale set, 4 - bonus scale set (3 would mean duration and scale is set/used by the skill)
         /* +h005C */ uint32_t scale0;
         /* +h0060 */ uint32_t scale15;
@@ -98,11 +99,13 @@ namespace GW {
     };
     static_assert(sizeof(SkillbarSkill) == 20, "struct SkillbarSkill has incorrect size");
 
-    struct SkillbarCast {
-        /* +h0000 */ uint16_t h0000;
-        /* +h0004 */ Constants::SkillID skill_id;
-        /* +h0008 */ uint32_t h0008;
+    // A skill whose use the server has not answered yet, in Skillbar::cast_array, which is sorted by skill and copy.
+    struct SkillbarCast { // total: 0x8/8
+        /* +h0000 */ uint16_t copy; // SkillbarSkill::event of the skill's slot
+        /* +h0002 */ uint16_t skill_id;
+        /* +h0004 */ uint32_t count; // The uses pending
     };
+    static_assert(sizeof(SkillbarCast) == 8, "struct SkillbarCast has incorrect size");
 
     typedef Array<SkillbarCast> SkillbarCastArray;
 
@@ -111,7 +114,7 @@ namespace GW {
         /* +h0004 */ SkillbarSkill skills[8];
         /* +h00A4 */ uint32_t disabled;
         /* +h00A8 */ SkillbarCastArray cast_array;
-        /* +h00B8 */ uint32_t h00B8;
+        /* +h00B8 */ uint32_t prioritized_slot; // The slot told to be used first, 8 = none
 
         bool IsValid() const { return agent_id > 0; }
 

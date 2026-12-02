@@ -144,7 +144,7 @@ namespace {
     GW::Item* GetItemFromPacket(const GW::Packet::StoC::AgentAdd& packet)
     {
         // filter non-item-agents
-        if (packet.type != 4 || packet.unk3 != 0) {
+        if (packet.type != 4 || packet.flags != 0) {
             return nullptr;
         }
         return GW::Items::GetItemById(packet.agent_type);

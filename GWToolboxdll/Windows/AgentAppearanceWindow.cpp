@@ -379,7 +379,7 @@ namespace {
             | (living && living->GetInCombatStance() ? FlagCombat : 0u) | (targeted ? FlagTargeted : 0u)
             | (marked_targets.contains(agent->agent_id) ? FlagMarked : 0u)
             | ((gadget && (checks & CheckGadget) && GW::Agents::GetAgentMatchesFlags(agent, GW::TargetFilter::Gadgets)) ? FlagTargettable : 0u)
-            | (living && living->weapon_type != 0 && living->weapon_type != 512 ? FlagWeapon : 0u)
+            | (living && living->weapon_type != 0 ? FlagWeapon : 0u)
             | (living && living->GetHasBossGlow() ? FlagBoss : 0u);
         if (agent_type == Player) {
             if ((checks & CheckSelf) && agent->agent_id == GW::Agents::GetControlledCharacterId()) key.relations |= RelationSelf;

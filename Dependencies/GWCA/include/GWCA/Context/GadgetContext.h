@@ -4,9 +4,9 @@
 
 namespace GW {
     struct GadgetInfo {
-        /* +h0000 */ uint32_t h0000;
-        /* +h0004 */ uint32_t h0004;
-        /* +h0008 */ uint32_t h0008;
+        /* +h0000 */ uint32_t model_file_id;
+        /* +h0004 */ uint32_t flags;
+        /* +h0008 */ uint32_t scale; // Low byte
         /* +h000C */ wchar_t *name_enc;
     };
 

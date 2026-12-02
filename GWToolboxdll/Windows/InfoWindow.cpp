@@ -462,8 +462,8 @@ namespace {
                 InfoField("Skill", "%d", living->skill);
                 InfoField("Animation code", "0x%X", living->animation_code);
                 InfoField("Animation id", "0x%X", living->animation_id);
-                InfoField("Animation type", "0x%X", living->animation_type);
-                InfoField("Animation speed", "%.3f", living->animation_speed);
+                InfoField("Animation scale", "%.3f", living->animation_scale);
+                InfoField("Animation length", "%.3f", living->animation_length);
             }
             if (npc) {
                 ImGui::PushID("npc_info");

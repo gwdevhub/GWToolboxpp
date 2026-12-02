@@ -13,6 +13,7 @@ namespace GW {
     struct MapProp;
     struct PropByType;
     struct PropModelInfo;
+    struct MapOverlay;
     namespace Constants {
         enum class MapID : uint32_t;
     }
@@ -30,12 +31,9 @@ namespace GW {
     static_assert(sizeof(PropsContext) == 0x1A4, "struct PropsContext has incorrect size");
 
     struct MapStaticData {
-        /* +h0000 */ uint32_t h0000;
+        /* +h0000 */ void* vtable;
         /* +h0004 */ uint32_t h0004;
-        /* +h0008 */ uint32_t h0008;
-        /* +h000C */ uint32_t h000C;
-        /* +h0010 */ uint32_t h0010;
-        /* +h0014 */ uint32_t trapezoidCount;
+        /* +h0008 */ uint32_t map_guid[4]; // MapContext::map_guid
         /* +h0018 */ PathingMapArray map;
         /* +h0028 */ uint32_t h0028;
         /* +h002C */ uint32_t h002C;
@@ -112,8 +110,7 @@ namespace GW {
         /* +h001C */ NodeCache nodeCache;
         /* +h0030 */ PrioQ<PathNode> openList;
         /* +h0044 */ ObjectPool freeIPathNode;
-        /* +h0050 */ PathNodeArray allocatedPathNodes; // This is just an array of all allocated path nodes used to cleanup. The order is the allocation order.
-        /* +h005C */ uint32_t h005C;
+        /* +h0050 */ Array<PathNode*> allocatedPathNodes; // This is just an array of all allocated path nodes used to cleanup. The order is the allocation order.
         /* +h0060 */ uint32_t h0060;
         /* +h0064 */ Array<PathWaypoint> waypoints;
         /* +h0074 */ Array<struct Node*> nodeStack;
@@ -126,10 +123,10 @@ namespace GW {
 
     // The game can optionally load "PathEngine.dll" for path finding; unclear if third party or their own dev name.
     struct PathEngineContext {
-        /* +h0000 */ void **vtable;
+        /* +h0000 */ void *engine; // the interface object the dll's create function returns
         /* +h0004 */ uint32_t h0004;
-        /* +h0008 */ uint32_t h0008;
-        /* +h000C */ void *user_data;
+        /* +h0008 */ uint32_t h0008; // what the engine's method at vtable +0x20 returns for 6 and a table of constants
+        /* +h000C */ void *error_handler; // a 4 byte object (one vtable) handed to the dll's create function
         /* +h0010 */ HMODULE hDll;
         /* +h0014 */ uint32_t pfnCreateInterface;
     };
@@ -158,8 +155,7 @@ namespace GW {
     };
     static_assert(sizeof(MapLightContext) == 0x20, "struct MapLightContext has incorrect size");
 
-    // Only the fields below are confirmed; the real object is at least 0x1A0 bytes, so no size assert.
-    // Only present when MapContext::flags bit 1 is set.
+    // The map's "Water" chunk (IMap::CWater). Only the fields below are confirmed.
     struct MapWaterContext {
         /* +h0000 */ uint32_t h0000[0x2b];
         /* +h00AC */ uint32_t scene_program; // the single handle water contributes to the scene program list
@@ -170,6 +166,7 @@ namespace GW {
         /* +h00F0 */ uint32_t h00F0[0x2a];
         /* +h0198 */ uint32_t shader_programs2[2]; // the other two quality variants
     };
+    static_assert(sizeof(MapWaterContext) == 0x1A0, "struct MapWaterContext has incorrect size");
 
     // === terrain textures / baked terrain shadows ===
     //
@@ -212,9 +209,22 @@ namespace GW {
         /* +h017C */ TerrainTexTile* tile; // tagged pointer: null, or bit 0 set, means no tile
     };
 
-    // The map-wide terrain texture context (`TrnTex`). Partially mapped, so no size assert.
+    // The map's "Terrain" chunk, MapContext::terrain: the height field, then the terrain texture context (`TrnTex`).
+    // 0xB3C8 bytes, mapped as far as the baked shadows.
     struct TerrainTexContext {
-        /* +h0000 */ uint32_t h0000[0x2a];
+        /* +h0000 */ uint32_t h0000;
+        /* +h0004 */ uint32_t dim_x; // tiles, a multiple of 32, at most 4096
+        /* +h0008 */ uint32_t dim_y;
+        /* +h000C */ uint32_t chunks_x; // dim_x / 32
+        /* +h0010 */ uint32_t chunks_y;
+        /* +h0014 */ uint32_t flags; // MapContext::param_flags
+        /* +h0018 */ Vec2f min_pos; // the map's bounds grown to whole chunks; the grid starts at (min_pos.x, max_pos.y)
+        /* +h0020 */ Vec2f max_pos;
+        /* +h0028 */ uint32_t h0028[4];
+        /* +h0038 */ uint32_t height_chunks_per_row; // the create fills all but the last column and the last row
+        /* +h003C */ uint32_t height_chunk_rows;
+        /* +h0040 */ BaseArray<float*> height_chunks; // height_chunks_per_row * height_chunk_rows of them, 32x32 values each
+        /* +h004C */ uint32_t h004C[0x17];
         // The bound tested by the game itself before indexing, so a tile outside the grid is
         // simply "no baked shadow" rather than a read off the end.
         /* +h00A8 */ BaseArray<TerrainShadowRecord> shadow_records;
@@ -231,21 +241,157 @@ namespace GW {
     // Self-check on the padding above; the real object is at least this big, not exactly.
     static_assert(sizeof(TerrainTexContext) == 0x2904, "struct TerrainTexContext has incorrect layout");
 
+    // A row of the map's "Locations" chunk. The client loads them and never reads them back.
+    struct MapLocation {
+        /* +h0000 */ Vec2f position;
+        /* +h0008 */ float h0008;
+        /* +h000C */ float h000C;
+    };
+    static_assert(sizeof(MapLocation) == 0x10, "struct MapLocation has incorrect size");
+
+    struct MapLocationsContext {
+        /* +h0000 */ Array<MapLocation> locations[2]; // by the type of the sub chunk they came in
+    };
+    static_assert(sizeof(MapLocationsContext) == 0x20, "struct MapLocationsContext has incorrect size");
+
+    // A row of the first two lists of the map's "Mission" chunk.
+    struct MapSpawnPoint {
+        /* +h0000 */ Vec2f position;
+        /* +h0008 */ float angle; // radians: a signed byte of the file times pi / 127
+        /* +h000C */ uint32_t h000C;
+    };
+    static_assert(sizeof(MapSpawnPoint) == 0x10, "struct MapSpawnPoint has incorrect size");
+
+    // A row of the "Mission" chunk's third list: two dwords kept as the file holds them.
+    struct MapMissionEntry {
+        /* +h0000 */ uint32_t h0000;
+        /* +h0004 */ uint32_t h0004;
+        /* +h0008 */ uint32_t h0008[2]; // always 0
+    };
+    static_assert(sizeof(MapMissionEntry) == 0x10, "struct MapMissionEntry has incorrect size");
+
+    struct MapSightData; // 0x84 bytes, not mapped: the map's guid and bounds, the sight models (0x38 bytes each), a hash of their ids
+
+    // The map's "Sight" chunk: what blocks a line of sight.
+    struct MapSightContext {
+        /* +h0000 */ MapSightData* data;
+        /* +h0004 */ BaseArray<uint32_t> h0004; // one per model
+        /* +h0010 */ BaseArray<uint32_t> model_states; // one per model: the gadget client stores a state for the model an id names
+        /* +h001C */ uint32_t h001C;
+    };
+    static_assert(sizeof(MapSightContext) == 0x20, "struct MapSightContext has incorrect size");
+
+    struct MapCollisionPoint {
+        /* +h0000 */ Vec2f position;
+        /* +h0008 */ float h0008; // a byte of the file
+    };
+    static_assert(sizeof(MapCollisionPoint) == 0xC, "struct MapCollisionPoint has incorrect size");
+
+    struct MapCollisionObject {
+        /* +h0000 */ uint32_t index;
+        /* +h0004 */ uint32_t point_count;
+        /* +h0008 */ MapCollisionPoint* points; // into MapCollisionContext::points
+        /* +h000C */ uint32_t h000C;
+    };
+    static_assert(sizeof(MapCollisionObject) == 0x10, "struct MapCollisionObject has incorrect size");
+
+    // The map's "Collision" chunk.
+    struct MapCollisionContext {
+        /* +h0000 */ Array<MapCollisionObject*> objects;
+        /* +h0010 */ Array<MapCollisionPoint> points;
+    };
+    static_assert(sizeof(MapCollisionContext) == 0x20, "struct MapCollisionContext has incorrect size");
+
+    struct MapCubeMapSample {
+        /* +h0000 */ Vec3f position;
+        /* +h000C */ uint32_t texture; // HGrTexture handle of the cube texture
+        /* +h0010 */ uint32_t flags;
+    };
+    static_assert(sizeof(MapCubeMapSample) == 0x14, "struct MapCubeMapSample has incorrect size");
+
+    // The map's "CubeMap" chunk: cube textures sampled at points of the map.
+    struct MapCubeMapContext {
+        /* +h0000 */ Array<MapCubeMapSample> samples; // the one nearest to a point gives its texture
+        /* +h0010 */ uint32_t default_texture; // HGrTexture handle used when the map has no sample; made on first use
+    };
+    static_assert(sizeof(MapCubeMapContext) == 0x14, "struct MapCubeMapContext has incorrect size");
+
+    struct MapEnvironmentContext; // "Environment" chunk: 0x48C bytes, not mapped
+
+    struct MapOccluder {
+        /* +h0000 */ uint32_t h0000;
+        /* +h0004 */ Array<Vec3f> points;
+        /* +h0014 */ Vec3f center; // the mean of the points
+        /* +h0020 */ uint32_t h0020; // a handle, closed with the occluder
+    };
+    static_assert(sizeof(MapOccluder) == 0x24, "struct MapOccluder has incorrect size");
+
+    // The map's "Occluders" chunk.
+    struct MapOccludersContext {
+        /* +h0000 */ Array<MapOccluder*> occluders;
+        /* +h0010 */ uint32_t h0010[6]; // the root of a tree of the occluders
+        /* +h0028 */ uint32_t h0028; // set to 1 by each occluder added
+        /* +h002C */ uint32_t h002C;
+    };
+    static_assert(sizeof(MapOccludersContext) == 0x30, "struct MapOccludersContext has incorrect size");
+
+    struct MapShoreChain; // 0x38 bytes, not mapped
+
+    // The map's "Shore" chunk.
+    struct MapShoreContext {
+        /* +h0000 */ Array<MapShoreChain*> chains;
+        /* +h0010 */ uint32_t h0010[0x2a];
+    };
+    static_assert(sizeof(MapShoreContext) == 0xB8, "struct MapShoreContext has incorrect size");
+
+    struct MapSoundEmitter {
+        /* +h0000 */ wchar_t* sound; // heard at full volume inside the inner range, fading out to the outer one
+        /* +h0004 */ wchar_t* sound2; // one emitter's alone is heard: full inside the inner range, fading out to the middle one
+        /* +h0008 */ Vec2f position;
+        /* +h0010 */ float inner_range_sq; // squared distances
+        /* +h0014 */ float mid_range_sq;
+        /* +h0018 */ float outer_range_sq;
+    };
+    static_assert(sizeof(MapSoundEmitter) == 0x1C, "struct MapSoundEmitter has incorrect size");
+
+    // The map's "Sound" chunk: the sounds placed on the map.
+    struct MapSoundContext {
+        /* +h0000 */ MapSoundEmitter ambient; // the map's own two sounds, heard where the emitters leave room; only its two names are read
+        /* +h001C */ Array<MapSoundEmitter> emitters;
+        /* +h002C */ uint32_t h002C[0xc]; // two 0x18 byte sets, each with an array of handles
+    };
+    static_assert(sizeof(MapSoundContext) == 0x5C, "struct MapSoundContext has incorrect size");
+
+    // The map's "VisData" chunk: heights on a grid.
+    struct MapVisDataContext {
+        /* +h0000 */ uint32_t width;
+        /* +h0004 */ uint32_t height;
+        // First width * height dword offsets into the array itself (0xFFFFFFFF: none); at an offset, a base and a
+        // step (two floats), then 0x100 run-length coded heights.
+        /* +h0008 */ BaseArray<uint8_t> heights;
+    };
+    static_assert(sizeof(MapVisDataContext) == 0x14, "struct MapVisDataContext has incorrect size");
+
+    struct MapZonesContext; // "Zones" chunk: 0x438 bytes, not mapped
+
+    // The loaded map. The loader runs one stage per chunk of the map file; a stage stores what it builds here.
     struct MapContext {
         /* +h0000 */ uint32_t map_type; // less than 4
-        /* +h0004 */ Vec2f start_pos;
+        /* +h0004 */ Vec2f start_pos; // "Map Parameters" map chunk, down to map_guid
         /* +h000c */ Vec2f end_pos;
-        /* +h0014 */ uint32_t h0014[6];
-        /* +h002C */ Array<void*> spawns1; // Seem to be arena spawns. struct is X,Y,unk 4 byte value,unk 4 byte value.
-        /* +h003C */ Array<void*> spawns2; // Same as above
-        /* +h004C */ Array<void*> spawns3; // Same as above
-        /* +h005C */ float h005C[6]; // Some trapezoid i think.
+        /* +h0014 */ uint32_t param_flags; // top byte: above 2 turns on the models' 2x lighting
+        /* +h0018 */ uint32_t map_guid[4];
+        /* +h0028 */ MapLocationsContext* locations; // "Locations" map chunk
+        /* +h002C */ Array<MapSpawnPoint> spawns1; // "Mission" map chunk, down to snapshot_camera
+        /* +h003C */ Array<MapSpawnPoint> spawns2;
+        /* +h004C */ Array<MapMissionEntry> spawns3;
+        /* +h005C */ Vec3f snapshot_camera[2]; // the two points the loading screen asks for
         /* +h0074 */ PathContext* path;
         /* +h0078 */ PathEngineContext* path_engine;
         /* +h007C */ PropsContext* props;
-        /* +h0080 */ uint32_t h0080;
-        /* +h0084 */ void* terrain; // relationship to TerrainTexContext is unconfirmed
-        /* +h0088 */ void* collision; // "Collision" map chunk (Engine\Map\Collision\CollApi.cpp)
+        /* +h0080 */ MapSightContext* sight; // "Sight" map chunk
+        /* +h0084 */ TerrainTexContext* terrain; // "Terrain" map chunk
+        /* +h0088 */ MapCollisionContext* collision; // "Collision" map chunk (Engine\Map\Collision\CollApi.cpp)
         /* +h008C */ GW::Constants::MapID map_id;
         /* +h0090 */ uint32_t h0090;
         /* +h0094 */ uint32_t h0094;
@@ -255,33 +401,27 @@ namespace GW {
         /* +h00A4 */ uint32_t h00A4;
         /* +h00A8 */ uint32_t h00A8;
         /* +h00AC */ uint32_t h00AC;
-        /* +h00B0 */ uint32_t h00B0;
+        /* +h00B0 */ uint32_t update_count; // one more at each update of the map; the props' and the zones' animation is given it
         /* +h00B4 */ Vec3f view_eye;    // cached by GmWorldUpdateView
         /* +h00C0 */ Vec3f view_target;
         /* +h00CC */ Vec3f view_up;
-        /* +h00D8 */ uint32_t h00D8;
+        /* +h00D8 */ uint32_t in_cinematic; // 1 from a cinematic's start to its end
         /* +h00DC */ uint32_t view_flags; // bit 0: view has been updated this frame
-        /* +h00E0 */ uint32_t h00E0;
-        /* +h00E4 */ uint32_t h00E4;
-        /* +h00E8 */ uint32_t h00E8;
+        /* +h00E0 */ MapCubeMapContext* cube_map; // "CubeMap" map chunk
+        /* +h00E4 */ uint32_t display_mode; // 1 while the path overlay is shown on the terrain
+        /* +h00E8 */ MapEnvironmentContext* environment; // "Environment" map chunk
         /* +h00EC */ MapLightContext* lights; // "Light" map chunk
-        /* +h00F0 */ uint32_t h00F0;
-        /* +h00F4 */ uint32_t h00F4;
-        /* +h00F8 */ uint32_t h00F8;
-        /* +h00FC */ uint32_t h00FC;
-        /* +h0100 */ uint32_t h0100;
-        /* +h0104 */ uint32_t h0104;
-        /* +h0108 */ uint32_t flags; // bit 1: map has water
-        /* +h010C */ uint32_t h010C;
-        /* +h0110 */ uint32_t h0110;
-        /* +h0114 */ uint32_t h0114;
-        /* +h0118 */ uint32_t h0118;
-        /* +h011C */ uint32_t h011C;
-        /* +h0120 */ void* shore; // "Shore" map chunk, only loaded when flags bit 1 is set
-        /* +h0124 */ uint32_t h0124;
-        /* +h0128 */ uint32_t h0128;
-        /* +h012C */ MapWaterContext* water;
-        /* +h0130 */ void* zones;
+        /* +h00F0 */ double overlay_time; // the overlays' clock: each render of the world adds its time, back to 0 when there is none
+        /* +h00F8 */ TList<MapOverlay> overlays; // a MapOverlay is 0xA0 bytes, not mapped
+        /* +h0104 */ uint32_t overlays_dirty; // set when the view moves: the overlays fetch the terrain under them again
+        /* +h0108 */ uint32_t flags; // bit 0: the overlays are drawn; bit 1: the shore and the water are drawn, decided at each update
+        /* +h010C */ Array<uint32_t> render_models; // HGrModel handles: scratch list of the map's own renders (the water's reflection, the snapshot)
+        /* +h011C */ MapOccludersContext* occluders; // "Occluders" map chunk
+        /* +h0120 */ MapShoreContext* shore; // "Shore" map chunk
+        /* +h0124 */ MapSoundContext* sound; // "Sound" map chunk
+        /* +h0128 */ MapVisDataContext* vis_data; // "VisData" map chunk
+        /* +h012C */ MapWaterContext* water; // "Water" map chunk
+        /* +h0130 */ MapZonesContext* zones; // "Zones" map chunk
         /* +h0134 */ uint32_t h0134;
     };
     static_assert(sizeof(MapContext) == 0x138, "struct MapContext has incorrect size");

@@ -20,9 +20,18 @@ namespace GW {
         uint32_t flags;
     };
 
-    struct PartyContext { // total: 0x58/88
+    // A battle the party can register for, as the server lists it.
+    struct PartyBattle {
+        /* +h0000 */ uint32_t battle_id;
+        /* +h0004 */ uint32_t type;
+        /* +h0008 */ wchar_t name[32];
+        /* +h0048 */ uint32_t h0048[3];
+    };
+    static_assert(sizeof(PartyBattle) == 0x54, "struct PartyBattle has incorrect size");
+
+    struct PartyContext { // total: 0xD0/208
         /* +h0000 */ uint32_t h0000;
-        /* +h0004 */ Array<void*> h0004;
+        /* +h0004 */ Array<PartyBattle*> battles; // By battle_id
         /* +h0014 */ uint32_t flag;
         /* +h0018 */ uint32_t h0018;
         /* +h001C */ TList<PartyInfo> requests;
@@ -31,7 +40,7 @@ namespace GW {
         /* +h0038 */ uint32_t sending_count;
         /* +h003C */ uint32_t h003C;
         /* +h0040 */ Array<PartyInfo*> parties;
-        /* +h0050 */ uint32_t h0050;
+        /* +h0050 */ PartyInfo* party_building; // The party the server is listing the members of, until the list ends
         /* +h0054 */ PartyInfo* player_party; // Players party
         /* +h0058 */ uint32_t h0058[17];
         /* +h009C */ uint32_t my_party_search_id;

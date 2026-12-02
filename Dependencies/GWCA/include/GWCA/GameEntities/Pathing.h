@@ -93,7 +93,7 @@ namespace GW {
 	//   radius = MapProp::scale * bounding_radius
 	//   z      = MapProp::position.z - bounds_z_offsets[n] * MapProp::scale
 	struct PropModelInfo {
-		/* +h0000 */ uint32_t h0000;
+		/* +h0000 */ void* vtable;
 		/* +h0004 */ const wchar_t* model_file_name; // hash-encoded; FileHashToFileId() turns it into a file id
 		/* +h0008 */ float bounding_radius;    // model space; scale by MapProp::scale for world units
 		/* +h000C */ float bounds_z_offsets[2];
@@ -115,7 +115,9 @@ namespace GW {
 	static_assert(sizeof(RecObject) == 0x24, "struct RecObject has incorrect size");
 
 	struct MapProp { // total: 0x90/144
-		/* +h0000 */ uint32_t h0000[5];
+		/* +h0000 */ uint16_t color_index; // which row of the props context's array at +0xA4 adjusts the colours of the prop's texture; 0: none
+		/* +h0002 */ uint16_t h0002;
+		/* +h0004 */ uint32_t h0004[4];
 		/* +h0014 */ uint32_t uptime_seconds; // time since spawned
 		/* +h0018 */ uint32_t h0018;
 		/* +h001C */ uint32_t prop_index;
@@ -132,7 +134,8 @@ namespace GW {
 		/* +h005C */ uint32_t h005C[4];
 		/* +h006C */ uint32_t appearance_bitmap; // Modified when animation changes
 		/* +h0070 */ uint32_t animation_bits;
-		/* +h0074 */ uint32_t h0074[5];
+		/* +h0074 */ uint32_t flags; // 0x2: kept in a list of its own instead of the props' space partition; 0x1, 0x80: read when the prop's visibility is set
+		/* +h0078 */ uint32_t h0078[4];
 		/* +h0088 */ PropByType* prop_object_info;
 		/* +h008C */ uint32_t h008C;
 	};

@@ -54,7 +54,7 @@ namespace {
             return GW::Hook::LeaveHook();
         }
         uint32_t old_mode = cam->camera_mode;
-        if (cam->h00D8 && cam->camera_mode != camera_mode) {
+        if (cam->controller && cam->camera_mode != camera_mode) {
             auto cpy = new GW::Camera();
             memcpy(cpy, cam, sizeof(*cam));
             if (last_camera_by_mode[cam->camera_mode]) {

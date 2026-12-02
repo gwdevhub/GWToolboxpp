@@ -131,8 +131,8 @@ namespace {
         valid = false;
 
         const auto* mm_ctx = GW::Map::GetMissionMapContext();
-        if (!mm_ctx || !mm_ctx->h003c) return;
-        const GW::Vec2f mm_pos = mm_ctx->h003c->player_mission_map_pos;
+        if (!mm_ctx || !mm_ctx->viewport) return;
+        const GW::Vec2f mm_pos = mm_ctx->viewport->player_mission_map_pos;
 
         float px, py;
         const auto* player = GW::Agents::GetControlledCharacter();
@@ -215,7 +215,7 @@ namespace {
         mission_map_zoom = gameplay_context->mission_map_zoom;
         mission_map_center_pos = mission_map_context->player_mission_map_pos;
         mission_map_last_click_location = mission_map_context->last_mouse_location;
-        current_pan_offset = mission_map_context->h003c->mission_map_pan_offset;
+        current_pan_offset = mission_map_context->viewport->mission_map_pan_offset;
         mission_map_screen_pos = GetMissionMapScreenCenterPos();
         return true;
     }

@@ -2,7 +2,6 @@
 
 #include <cfloat>
 #include <cmath>
-#include <cstddef>
 
 #include <GWCA/GameContainers/GamePos.h>
 #include <GWCA/GameEntities/Pathing.h>
@@ -13,54 +12,25 @@
 #include <Utils/TerrainDrape.h>
 
 namespace {
-    // GW's terrain heightfield object (MapContext+0x84); layout RE'd from Terrain_QueryAltitude (Gw.exe FUN_0074eb10). See memory reference-gw-terrain-altitude-internals.
-    struct GwTerrain {
-        uint32_t type;           // +0x00
-        uint32_t dim_x;          // +0x04 tiles in x (multiple of 32)
-        uint32_t dim_y;          // +0x08 tiles in y
-        uint32_t chunks_x;       // +0x0C dim_x >> 5
-        uint32_t chunks_y;       // +0x10 dim_y >> 5
-        uint32_t flags;          // +0x14 bit0: clamp z>0 result to 0
-        float min_x;             // +0x18
-        float min_y;             // +0x1C
-        float max_x;             // +0x20
-        float max_y;             // +0x24 grid anchored at (min_x, max_y)
-        uint32_t pad0[2];        // +0x28
-        uint32_t grid_dim_x;     // +0x30
-        uint32_t grid_dim_y;     // +0x34
-        uint32_t chunks_per_row; // +0x38 (dim_x >> 5) + 1  (the +1 is a border chunk column)
-        uint32_t chunk_rows;     // +0x3C (dim_y >> 5) + 1
-        float** chunk_ptrs;      // +0x40 chunks_per_row * chunk_rows entries -> 32x32 float32
-        uint32_t chunk_count;    // +0x44
-        uint32_t chunk_capacity; // +0x48
-    };
-    static_assert(offsetof(GwTerrain, dim_x) == 0x04);
-    static_assert(offsetof(GwTerrain, flags) == 0x14);
-    static_assert(offsetof(GwTerrain, min_x) == 0x18);
-    static_assert(offsetof(GwTerrain, max_y) == 0x24);
-    static_assert(offsetof(GwTerrain, chunks_per_row) == 0x38);
-    static_assert(offsetof(GwTerrain, chunk_ptrs) == 0x40);
-    static_assert(offsetof(GwTerrain, chunk_capacity) == 0x48);
-
     constexpr float kTile = 96.0f;
     constexpr float kNoData = FLT_MAX; // internal "no surface" sentinel; mapped to GW's 0.f at the API edge
 
-    const GwTerrain* GetTerrain()
+    const GW::TerrainTexContext* GetTerrain()
     {
         const GW::MapContext* mc = GW::GetMapContext();
         if (!mc || !mc->terrain) return nullptr;
-        const auto* t = static_cast<const GwTerrain*>(mc->terrain);
+        const auto* t = mc->terrain;
         // Cheap sanity gate against a torn-down / mid-load terrain object.
         if (t->dim_x == 0 || t->dim_x > 0x8000 || t->dim_y == 0 || t->dim_y > 0x8000) return nullptr;
-        if (t->chunks_per_row == 0 || !t->chunk_ptrs) return nullptr;
+        if (t->height_chunks_per_row == 0 || !t->height_chunks.m_buffer) return nullptr;
         return t;
     }
 
-    float SampleGrid(const GwTerrain* t, const uint32_t gx, const uint32_t gy)
+    float SampleGrid(const GW::TerrainTexContext* t, const uint32_t gx, const uint32_t gy)
     {
-        const uint32_t ci = (gy >> 5) * t->chunks_per_row + (gx >> 5);
-        if (ci >= t->chunk_capacity) return kNoData;
-        const float* chunk = t->chunk_ptrs[ci];
+        const uint32_t ci = (gy >> 5) * t->height_chunks_per_row + (gx >> 5);
+        if (ci >= t->height_chunks.size()) return kNoData;
+        const float* chunk = t->height_chunks[ci];
         if (!chunk) return kNoData;
         return chunk[(gy & 31) * 32 + (gx & 31)];
     }
@@ -124,11 +94,11 @@ namespace {
 
 float TerrainDrape::NativeTerrainZ(const float x, const float y)
 {
-    const GwTerrain* t = GetTerrain();
+    const auto t = GetTerrain();
     if (!t) return 0.f;
 
-    const float gxf = (x - t->min_x) / kTile;
-    const float gyf = (t->max_y - y) / kTile; // grid rows grow toward -y
+    const float gxf = (x - t->min_pos.x) / kTile;
+    const float gyf = (t->max_pos.y - y) / kTile; // grid rows grow toward -y
     if (gxf < 0.f || gyf < 0.f) return 0.f;
 
     const auto gxi = static_cast<uint32_t>(gxf);

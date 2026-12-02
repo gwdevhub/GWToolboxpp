@@ -28,7 +28,7 @@ namespace {
         for (const auto bag : check_bags) {
             if (!bag) continue;
             for (const auto item : bag->items) {
-                ui_message.unk = item_tally++;
+                ui_message.inventory_id = item_tally++;
                 if (!item) continue;
                 ui_message.item_id = item->item_id;
                 ui_message.slot_id = item->slot;

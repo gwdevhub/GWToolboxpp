@@ -10,13 +10,13 @@ namespace GW {
         /* +h0000 */ uint32_t index;
         /* +h0004 */ float X;
         /* +h0008 */ float Y;
-        /* +h000C */ uint32_t h000C; // = 0
+        /* +h000C */ uint32_t plane; // The plane of X and Y
         /* +h0010 */ uint32_t h0010; // = 0
         /* +h0014 */ uint32_t option; // Affilitation/color. gray = 0, blue, red, yellow, teal, purple, green, gray
         /* +h0018 */ uint32_t h0018; // = 0
         /* +h001C */ uint32_t model_id; // Model of the displayed icon in the Minimap
         /* +h0020 */ uint32_t h0020; // = 0
-        /* +h0024 */ uint32_t h0024; // May concern the name
+        /* +h0024 */ wchar_t* name; // The client's copy of the name the server gave
     };
     static_assert(sizeof(MissionMapIcon) == 40, "struct MissionMapIcon has incorrect size");
 

@@ -4,7 +4,9 @@
 #include <GWCA/GameContainers/GamePos.h>
 
 #include <GWCA/Utilities/Export.h>
+#include <GWCA/Utilities/Scanner.h>
 #include <GWCA/GameContainers/Array.h>
+#include <GWCA/Context/MapContext.h>
 
 namespace GW {
 
@@ -34,33 +36,39 @@ namespace GW {
     };
     struct Module;
     extern Module MapModule;
+    struct MissionMapSubContext2;
+    // A layer of the mission map (the map itself, the agents' dots, the markers): 0x20, 0x38, 0x3C or 0x19C bytes by its kind.
     struct MissionMapSubContext {
-        uint32_t h0000[0xe]; // Could be 0x38, 0x3C or 0x68 depending on if observing etc.
+        void* vtable;
+        MissionMapSubContext2* viewport; // MissionMapContext::viewport
+        uint32_t h0008[0xc];
     };
     struct MissionMapSubContext2 {
-        uint32_t h0000;
+        void* vtable;
         Vec2f player_mission_map_pos;
-        uint32_t h000c;
+        uint32_t frame_id;
         GW::Vec2f mission_map_size;
         float unk;
         GW::Vec2f mission_map_pan_offset;
         GW::Vec2f mission_map_pan_offset2;
         float unk2[2];
-        uint32_t unk3[9];
+        uint32_t map_rect[4]; // left, top, right, bottom of the continent's map, or of the area when it lies outside it
+        GW::Continent continent;
+        uint32_t area_rect[4]; // the area's own rect on the continent's map: game positions are turned into map positions with it
     };
     static_assert(sizeof(MissionMapSubContext2) == 0x58);
 
     struct MissionMapContext {
         GW::Vec2f size; // Dimensions of the drawable area inside the mission map frame
-        uint32_t h0008;
+        uint32_t dragging; // 1 while the mouse pans the map: set by a click with last_mouse_location and a cursor, cleared by the frame's message 0x2E
         GW::Vec2f last_mouse_location; // Percentage offset (-1.f to 1.f) relative to player_mission_map_pos
         uint32_t frame_id;
         GW::Vec2f player_mission_map_pos; // Position of player on the top down view of mission map (not in gwinches). Mission map centers on this point
-        GW::Array<MissionMapSubContext*> h0020;
+        GW::Array<MissionMapSubContext*> layers;
         uint32_t h0030;
-        uint32_t h0034;
+        uint32_t model; // HGrModel handle the window renders, closed with it
         uint32_t h0038;
-        MissionMapSubContext2* h003c;
+        MissionMapSubContext2* viewport;
         uint32_t h0040;
         uint32_t h0044;
     };
@@ -69,24 +77,22 @@ namespace GW {
     struct WorldMapContext {
         uint32_t frame_id;
         GW::Continent continent;
-        uint32_t h0008;
-        float h000c;
-        float h0010;
+        uint32_t zoomable; // 0 when the continent's map is at most 2048 on both sides: it is then always shown zoomed in
+        GW::Vec2f mouse_down_pos; // the mouse at the last click: a drag starts once it has moved away from there
         uint32_t h0014;
-        float h0018;
-        float h001c;
+        GW::Vec2f center; // the point of the world map the zoomed in view is centred on
         float h0020;
         float h0024;
         float h0028;
         float h002c;
-        float h0030;
-        float h0034;
+        GW::Vec2f view_size; // the viewport's size on the world map at zoom 1; zoomed out, it is scaled up until the whole map fits
         float zoom; // 1.0f if zoomed in, 0.0f if zoomed out
         GW::Vec2f top_left; // Viewport position relative to world map, start
         GW::Vec2f bottom_right; // Viewport position relative to world map, end
-        uint32_t h004c[7];
-        float h0068;
-        float h006c;
+        uint32_t viewport_valid; // 0: top_left and bottom_right are computed again when next asked for
+        uint32_t h0050[2];
+        uint32_t map_rect[4]; // left, top, right, bottom of the continent's map
+        GW::Vec2f last_mouse_pos; // the mouse at the frame's last message 0x2C: a drag pans by its change
         uint32_t params[0x6d];
     };
     static_assert(sizeof(WorldMapContext) == 0x224);
@@ -105,6 +111,10 @@ namespace GW {
         bool DestroyMapContext(MapContext*);
 
         float QueryAltitude(const GamePos* pos, float radius = 5.f, GW::MapContext* context = 0);
+
+        // Whether the map's sight data (MapContext::sight) blocks the segment between two points. hit_fraction gets how far
+        // along the segment the first hit is, 1 when there is none. The terrain is not tested. Call it on the game thread.
+        bool SightIntersect(const Vec3f& from, const Vec3f& to, float* hit_fraction = nullptr, float radius = 0.f, uint32_t flags = 0);
 
         bool GetIsMapLoaded();
 
@@ -226,6 +236,19 @@ namespace GW::Map {
     inline float QueryAltitude(const GamePos* pos, float radius, GW::MapContext* context)
     {
         return GWCA_CALL_C(GW_Map_QueryAltitude, pos, radius, context);
+    }
+
+    // Not an export of gwca.dll yet: the client's function is found by its assertion on first use.
+    inline bool SightIntersect(const Vec3f& from, const Vec3f& to, float* hit_fraction, float radius, uint32_t flags)
+    {
+        typedef int(__cdecl* SightIntersect_pt)(MapSightContext* sight, const Vec3f* from, const Vec3f* to, uint32_t flags, float* hit_fraction, float radius);
+        static const auto func = reinterpret_cast<SightIntersect_pt>(Scanner::ToFunctionStart(Scanner::FindAssertion("StApi.cpp", "sight", 0x9a, 0)));
+        const auto map = GetMapContext();
+        auto fraction = 1.f;
+        const auto same_point = from.x == to.x && from.y == to.y && from.z == to.z;
+        const auto hit = func && map && map->sight && !same_point && func(map->sight, &from, &to, flags, &fraction, radius) != 0;
+        if (hit_fraction) *hit_fraction = fraction;
+        return hit;
     }
 
     inline bool GetIsMapLoaded()

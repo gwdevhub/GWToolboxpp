@@ -106,21 +106,26 @@ namespace GW {
                 /* +h0000 */ uint32_t agent_id;
                 /* +h0004 */ uint32_t agent_type; // Bitwise field. 0x20000000 = NPC | PlayerNumber, 0x30000000 = Player | PlayerNumber, 0x00000000 = Signpost
                 /* +h0008 */ uint32_t type; // byte, agent_type > 0 ? 1 : 4
-                /* +h000C */ uint32_t unk3; // byte
+                /* +h000C */ uint32_t flags; // byte. 0x1 = solid, 0x4 = keeps a turn made while moving, 0x8 = paths around obstacles
                 /* +h0010 */ Vec2f position;
-                /* +h0018 */ uint32_t unk4; // word
-                /* +h001C */ Vec2f unk5;
-                /* +h0020 */ uint32_t unk6; // word
-                /* +h0024 */ float speed; // default 288.0
-                /* +h0028 */ float unk7; // default 1.0
-                /* +h002C */ uint32_t unknown_bitwise_1;
-                /* +h0030 */ uint32_t allegiance_bits;
-                /* +h0034 */ uint32_t unk8[5];
-                /* +h0048 */ Vec2f unk9;
-                /* +h0050 */ Vec2f unk10; // inf, inf
-                /* +h0058 */ uint32_t unk11[2];
-                /* +h0060 */ Vec2f unk12; // inf, inf
-                /* +h0064 */ uint32_t unk13;
+                /* +h0018 */ uint32_t plane; // word
+                /* +h001C */ Vec2f direction; // Unit vector
+                /* +h0024 */ uint32_t facing_type; // byte. How the agent turns; 1 = it faces where it moves
+                /* +h0028 */ float speed; // default 288.0
+                /* +h002C */ float speed_modifier; // default 1.0. The agent moves at speed * speed_modifier
+                /* +h0030 */ float bounding_radius;
+                /* +h0034 */ uint32_t allegiance_bits; // Team token of four characters: 'play' players' side, 'mon1' monsters, 'nonc' non-combatants, 'anim' animals
+                /* +h0038 */ float team_radius;
+                /* +h003C */ uint32_t stop_time; // Server clock in ms at which the current segment ends; 0 when standing
+                /* +h0040 */ uint32_t rotation_stop_time;
+                /* +h0044 */ uint32_t time;
+                /* +h0048 */ uint32_t detours;
+                /* +h004C */ Vec2f velocity; // Units per second; its length is speed * speed_modifier
+                /* +h0054 */ Vec2f destination; // Where the whole path ends; inf, inf when standing
+                /* +h005C */ uint32_t destination_plane; // word
+                /* +h0060 */ uint32_t target_agent_id; // The agent it moves to, if any
+                /* +h0064 */ Vec2f segment_end; // End of the straight part of the path being walked; inf, inf when standing
+                /* +h006C */ uint32_t segment_end_plane; // word
             };
             template<> constexpr uint32_t Packet<AgentAdd>::STATIC_HEADER = GAME_SMSG_AGENT_SPAWNED;
 
@@ -131,8 +136,8 @@ namespace GW {
             template<> constexpr uint32_t Packet<AgentRemove>::STATIC_HEADER = GAME_SMSG_AGENT_DESPAWNED;
 
             struct AgentSetPlayer : Packet<AgentSetPlayer> {
-                uint32_t unk1;
-                uint32_t unk2;
+                uint32_t agent_id;
+                uint32_t flags; // 3 = this client controls the agent
             };
             template<> constexpr uint32_t Packet<AgentSetPlayer>::STATIC_HEADER = GAME_SMSG_AGENT_SET_PLAYER;
 
@@ -176,7 +181,7 @@ namespace GW {
             // Display Cape (?)
             struct DisplayCape : Packet<DisplayCape> {
                 uint32_t agent_id;
-                uint8_t unk0;
+                uint32_t visible; // byte. 0 hides the cape
             };
             template<> constexpr uint32_t Packet<DisplayCape>::STATIC_HEADER = GAME_SMSG_AGENT_DISPLAY_CAPE;
 
@@ -218,10 +223,10 @@ namespace GW {
             struct PlayerJoinInstance : Packet<PlayerJoinInstance> {
                 uint32_t player_number;
                 uint32_t agent_id;
-                uint32_t file_id1; // dword
+                uint32_t file_id1; // dword. The appearance, kept as Player::appearance_bitmap
                 uint32_t secondary_profession; // byte
-                uint32_t unk3; // dword
-                uint32_t file_id2; // dword
+                uint32_t flags; // dword. Kept as Player::flags
+                uint32_t file_id2; // dword. The handler does not read it
                 wchar_t player_name[32];
             };
             template<> constexpr uint32_t Packet<PlayerJoinInstance>::STATIC_HEADER = GAME_SMSG_AGENT_CREATE_PLAYER;
@@ -288,20 +293,27 @@ namespace GW {
             };
             template<> constexpr uint32_t Packet<ScreenShake>::STATIC_HEADER = GAME_SMSG_SCREEN_SHAKE;
 
-            struct AgentUnk2 : Packet<AgentUnk2> {
+            // The items an NPC holds changed
+            struct NpcUpdateWeapons : Packet<NpcUpdateWeapons> {
                 uint32_t agent_id;
-                uint32_t unk1; // 1 = minipet, 2 = Ally?, 3 = summon
-                uint32_t unk2; // always 0
+                uint32_t weapon_item_id; // 0 = empty hand
+                uint32_t offhand_item_id; // 0 = empty hand
             };
-            template<> constexpr uint32_t Packet<AgentUnk2>::STATIC_HEADER = GAME_SMSG_NPC_UPDATE_WEAPONS;
+            template<> constexpr uint32_t Packet<NpcUpdateWeapons>::STATIC_HEADER = GAME_SMSG_NPC_UPDATE_WEAPONS;
 
             struct MercenaryHeroInfo : Packet<MercenaryHeroInfo> {
-                uint32_t hero_id;
-                uint32_t level;
-                uint32_t primary;
-                uint32_t secondary;
-                uint32_t unknown[15]; // Appearance etc
-                wchar_t name[20];
+                uint32_t hero_id; // word
+                uint32_t level; // byte
+                uint32_t primary; // byte
+                uint32_t secondary; // byte
+                uint32_t hero_file_id;
+                uint32_t model_file_id;
+                uint32_t h0018; // byte. Kept as HeroInfo::h001C
+                uint32_t h001c; // byte. Not 0 sets bit 0x1 of HeroInfo::flags
+                uint32_t appearance_bitmap; // As Player::appearance_bitmap; 0 when the hero is no mercenary
+                uint32_t composites[5]; // Chestpiece, leggings, headpiece, boots, gloves, each as a CompositeModel
+                uint32_t composite_dyes[5]; // One per composite, each as a CompositeDye
+                wchar_t name[32]; // The client keeps 20 characters; empty when appearance_bitmap is 0
             };
             template<> constexpr uint32_t Packet<MercenaryHeroInfo>::STATIC_HEADER = GAME_SMSG_MERCENARY_INFO;
 
@@ -337,12 +349,12 @@ namespace GW {
             template<> constexpr uint32_t Packet<WindowItems>::STATIC_HEADER = GAME_SMSG_WINDOW_ADD_ITEMS;
 
             struct WindowItemsEnd : Packet<WindowItemsEnd> {
-                uint32_t unk1;
+                uint32_t type; // byte, GW::Merchant::TransactionType
             };
             template<> constexpr uint32_t Packet<WindowItemsEnd>::STATIC_HEADER = GAME_SMSG_WINDOW_ITEMS_END;
 
             struct ItemStreamEnd : Packet<ItemStreamEnd> { // AKA ItemPricesEnd
-                uint32_t unk1;
+                uint32_t type; // byte, GW::Merchant::TransactionType
             };
             template<> constexpr uint32_t Packet<ItemStreamEnd>::STATIC_HEADER = GAME_SMSG_WINDOW_ITEM_STREAM_END;
 
@@ -350,12 +362,11 @@ namespace GW {
             struct CompassEvent : Packet<CompassEvent> {
                 uint32_t Player;    // player who sent the ping (PlayerNumber)
                 uint32_t SessionID; // Changes for different pings/lines/curves
-                uint32_t NumberPts; // Number of points in the data, between 1 and 8
+                uint32_t NumberPts; // Number of points in the data, at most 16
                 struct {
                     short x;     // world coordinates divided by 10
                     short y;     // same
-                } points[8];
-                // there *might* be another 8 uint32_ts, but they look like noise and they are not relayed by the server to other players
+                } points[16];
             };
             template<> constexpr uint32_t Packet<CompassEvent>::STATIC_HEADER = GAME_SMSG_COMPASS_DRAWING;
 
@@ -448,10 +459,10 @@ namespace GW {
             struct AgentProjectileLaunched : Packet<AgentProjectileLaunched> {
                 uint32_t agent_id;
                 Vec2f destination;
-                uint32_t unk1;          // word : 0 ?
-                uint32_t unk2;          // dword: changes with projectile animation model
-                uint32_t unk3;          // dword: value (143) for all martial weapons (?), n values for n skills (?)
-                uint32_t unk4;          // dword: 1 ?
+                uint32_t destination_plane; // word
+                float flight_time; // seconds
+                uint32_t projectile_id;
+                uint32_t projectile_number; // 1 for the agent's first projectile in the air, 2 for the next
                 uint32_t is_attack;     // byte
             };
             template<> constexpr uint32_t Packet<AgentProjectileLaunched>::STATIC_HEADER = GAME_SMSG_AGENT_PROJECTILE_LAUNCHED;
@@ -503,8 +514,8 @@ namespace GW {
             template<> constexpr uint32_t Packet<ObjectiveUpdateName>::STATIC_HEADER = GAME_SMSG_MISSION_OBJECTIVE_UPDATE_STRING;
 
             struct OpenMerchantWindow : Packet<OpenMerchantWindow> {
-                uint32_t type;
-                uint32_t unk;
+                uint32_t type; // byte, GW::Merchant::TransactionType
+                uint32_t unk; // Passed on as UIPacket::kVendorWindow's third field
             };
             template<> constexpr uint32_t Packet<OpenMerchantWindow>::STATIC_HEADER = GAME_SMSG_WINDOW_MERCHANT;
 
@@ -514,7 +525,7 @@ namespace GW {
             template<> constexpr uint32_t Packet<WindowOwner>::STATIC_HEADER = GAME_SMSG_WINDOW_OWNER;
 
             struct TransactionDone : Packet<TransactionDone> {
-                uint32_t unk1;
+                uint32_t type; // byte, GW::Merchant::TransactionType
             };
             template<> constexpr uint32_t Packet<TransactionDone>::STATIC_HEADER = GAME_SMSG_TRANSACTION_DONE;
             struct UpdateSkillbarSkill : Packet<UpdateSkillbarSkill> {
@@ -562,7 +573,7 @@ namespace GW {
             template<> constexpr uint32_t Packet<AgentState>::STATIC_HEADER = GAME_SMSG_AGENT_UPDATE_EFFECTS;
 
             struct MapLoaded : Packet<MapLoaded> {
-                // uint32_t
+                uint32_t team_token; // Kept as WorldContext::playerTeamToken
             };
             template<> constexpr uint32_t Packet<MapLoaded>::STATIC_HEADER = GAME_SMSG_INSTANCE_LOADED;
 
@@ -607,8 +618,8 @@ namespace GW {
             // e.g. map doors stop opening or closing. "update object state"
             struct ManipulateMapObject2 : Packet<ManipulateMapObject2> {
                 uint32_t object_id; // Door ID
-                uint32_t unk1; //
-                uint32_t state; // Open = 1, Closed = 0
+                uint32_t layers_closed; // Bit per layer of the object: set closes the layer's path, clear opens it
+                uint32_t state; // Bit per layer to change, lowest first; 1 with layers_closed 0 opens layer 0, 0 changes nothing
             };
             template<> constexpr uint32_t Packet<ManipulateMapObject2>::STATIC_HEADER = GAME_SMSG_MANIPULATE_MAP_OBJECT2;
 
@@ -634,22 +645,22 @@ namespace GW {
                 uint32_t local_id;
                 uint32_t ghkey[4]; // blob[16]
                 wchar_t name[32];
-                wchar_t tag[5];
-                uint32_t cape_bg_color;
-                uint32_t cape_detail_color;
-                uint32_t cape_emblem_color;
-                uint32_t cape_shape;
-                uint32_t cape_detail;
-                uint32_t cape_emblem;
-                uint32_t cape_trim;
-                uint32_t unk1; // Word
-                uint32_t unk2; // byte
-                uint32_t unk3; // byte
-                uint32_t faction;
-                uint32_t unk4; // dword
+                wchar_t tag[6];
+                uint32_t features; // byte
+                uint32_t territory; // byte
+                uint32_t cape_bg_color; // byte
+                uint32_t cape_detail_color; // byte
+                uint32_t cape_emblem_color; // byte
+                uint32_t cape_shape; // byte
+                uint32_t cape_detail; // byte
+                uint32_t cape_emblem; // word
+                uint32_t cape_trim; // byte
+                uint32_t faction; // byte
+                uint32_t faction_points;
+                uint32_t qualifier_points;
+                uint32_t rating;
                 uint32_t rank;
-                uint32_t allegiance;
-                uint32_t unk5; // byte
+                uint32_t flags; // byte. 0x1 and 0x2 set bits 0x4 and 0x8 of the guild's flags; with 0x2 the guild context's first field becomes local_id
             };
             template<> constexpr uint32_t Packet<GuildGeneral>::STATIC_HEADER = GAME_SMSG_GUILD_GENERAL_INFO;
 
@@ -658,7 +669,7 @@ namespace GW {
                 wchar_t current_name[20];
                 wchar_t invited_by[20];
                 wchar_t context_info[64];
-                uint32_t unk; // Something to do with promoted date?
+                uint32_t unk; // The handler does not read it
                 uint32_t minutes_since_login;
                 uint32_t join_date; // This is seconds, but since when? 1471089600 ?
                 uint32_t status;
@@ -681,7 +692,7 @@ namespace GW {
 
             // Gold added to inventory
             struct CharacterAddGold : Packet<CharacterAddGold> {
-                uint32_t unk;
+                uint32_t inventory_id; // word
                 uint32_t gold;
             };
             template<> constexpr uint32_t Packet<CharacterAddGold>::STATIC_HEADER = GAME_SMSG_GOLD_CHARACTER_ADD;
@@ -694,7 +705,7 @@ namespace GW {
 
             // Gold removed from inventory
             struct CharacterRemoveGold : Packet<CharacterRemoveGold> {
-                uint32_t unk; // some kind of id? but neither agentid nor playerid
+                uint32_t inventory_id; // word
                 uint32_t gold;
             };
             template<> constexpr uint32_t Packet<CharacterRemoveGold>::STATIC_HEADER = GAME_SMSG_GOLD_CHARACTER_REMOVE;
@@ -703,10 +714,10 @@ namespace GW {
                 uint32_t item_id;
                 uint32_t model_file_id;
                 uint32_t type;
-                uint32_t unk1;
+                uint32_t dye_tint; // byte
                 uint32_t extra_id; // Dye color
-                uint32_t materials;
-                uint32_t unk2;
+                uint32_t materials; // word. Item::item_formula plus 1; 0 when the item has none
+                uint32_t formula_multiplier; // byte. Kept at Item +0x4A when materials is not 0
                 uint32_t interaction; // Flags
                 uint32_t price;
                 uint32_t model_id;
@@ -752,10 +763,10 @@ namespace GW {
             struct InstanceLoadFile : Packet<InstanceLoadFile> {
                 uint32_t map_fileID;
                 Vec2f spawn_point;
-                uint16_t spawn_plane;
-                uint8_t unk1;
-                uint8_t unk2;
-                uint8_t unk3[8];
+                uint32_t spawn_plane; // word
+                uint32_t spawn_facing; // byte. 255 is a full turn; UIPacket::kLoadMapContext carries it in radians
+                uint32_t h0014; // byte. Not 0: the client answers the server once the map is loaded
+                uint8_t server_time[8]; // The server's clock, 64 bits; the client keeps its difference to its own
             };
             template<> constexpr uint32_t Packet<InstanceLoadFile>::STATIC_HEADER = GAME_SMSG_INSTANCE_LOAD_SPAWN_POINT;
 
@@ -770,24 +781,24 @@ namespace GW {
             template<> constexpr uint32_t Packet<InstanceLoadInfo>::STATIC_HEADER = GAME_SMSG_INSTANCE_LOAD_INFO;
 
             struct CreateMissionProgress : Packet<CreateMissionProgress> {
-                uint8_t id;
+                uint32_t id;          // byte, below 32
                 wchar_t unk1[122];
                 wchar_t unk2[122];
-                uint8_t unk3;
-                int32_t pips;         // probably only signed char used
+                int32_t pips;         // signed byte
                 float   regeneration; // 0 ... 1
                 float   filled;       // 0 ... 1
                 uint8_t color[4];     // RGBA, not including border
+                uint32_t h01fc;       // Given to the bar's control beside color
             };
             template<> constexpr uint32_t Packet<CreateMissionProgress>::STATIC_HEADER = GAME_SMSG_CREATE_MISSION_PROGRESS;
 
             struct UpdateMissionProgress : Packet<UpdateMissionProgress> {
-                uint8_t id;
-                uint8_t unk1;
-                int32_t pips;         // only signed char used
+                uint32_t id;          // byte
+                int32_t pips;         // signed byte
                 float   regeneration; // 0 ... 1
                 float   filled;       // 0 ... 1
                 uint8_t color[4];     // RGBA, not including border
+                uint32_t h0014;       // Given to the bar's control beside color
             };
             template<> constexpr uint32_t Packet<UpdateMissionProgress>::STATIC_HEADER = GAME_SMSG_UPDATE_MISSION_PROGRESS;
 
@@ -807,15 +818,15 @@ namespace GW {
             template<> constexpr uint32_t Packet<DoACompleteZone>::STATIC_HEADER = GAME_SMSG_DOA_COMPLETE_ZONE;
 
             struct ErrorMessage : Packet<ErrorMessage> {
-                uint32_t message_id;
+                uint32_t message_id; // byte. The server's code, sent on as UIPacket::kErrorMessage::error_id
             };
-            template<> constexpr uint32_t Packet<ErrorMessage>::STATIC_HEADER = GAME_SMSG_INSTANCE_TRAVEL_TIMER;
+            template<> constexpr uint32_t Packet<ErrorMessage>::STATIC_HEADER = GAME_SMSG_INSTANCE_CANT_ENTER;
 
             /* Party Invites */
             struct PartyHenchmanAdd : Packet<PartyHenchmanAdd> {
                 uint32_t party_id;
                 uint32_t agent_id;
-                wchar_t name_enc[8];
+                wchar_t name_enc[20];
                 uint32_t profession;
                 uint32_t level;
             };
@@ -915,9 +926,9 @@ namespace GW {
             template<> constexpr uint32_t Packet<PartyDefeated>::STATIC_HEADER = GAME_SMSG_PARTY_DEFEATED;
 
             struct PartyLock : Packet<PartyLock> { // Sent when party window is locked/unlocked e.g. pending mission entry
-                uint32_t unk1; // 2 = locked?
-                uint32_t unk2; // 1 = locked?
-                wchar_t unk3[8];
+                uint32_t locked; // byte. 0 unlocks, any other value locks
+                uint32_t unk2; // byte. Not 0 with locked sets bit 0x8 of PartyContext::flag
+                wchar_t message[122]; // Not empty: given to UIMessage::kShowCancelEnterMissionBtn
             };
             template<> constexpr uint32_t Packet<PartyLock>::STATIC_HEADER = GAME_SMSG_PARTY_LOCK;
 
@@ -928,10 +939,10 @@ namespace GW {
             template<> constexpr uint32_t Packet<CapeVisibility>::STATIC_HEADER = GAME_SMSG_AGENT_DISPLAY_CAPE;
 
             struct InstanceLoadStart : Packet<InstanceLoadStart> {
-                uint32_t unk1;
-                uint32_t unk2;
-                uint32_t unk3;
-                uint32_t unk4;
+                uint32_t campaigns; // byte. Bit per campaign the account may use, bit 0 when any is; their count gives the account storage its pages
+                uint32_t unk2; // byte. Read in place of campaigns for a prebuilt character
+                uint32_t unk3; // byte. Or'd with campaigns where a skill's or a new character's campaign is checked
+                uint32_t unk4; // byte
             };
             template<> constexpr uint32_t Packet<InstanceLoadStart>::STATIC_HEADER = GAME_SMSG_INSTANCE_LOAD_HEAD;
 
@@ -939,10 +950,10 @@ namespace GW {
                 uint32_t item_id;
                 uint32_t model_file_id;
                 uint32_t type;
-                uint32_t unk1;
+                uint32_t dye_tint; // byte
                 uint32_t extra_id;
-                uint32_t materials;
-                uint32_t unk2;
+                uint32_t materials; // word. Item::item_formula plus 1; 0 when the item has none
+                uint32_t formula_multiplier; // byte. Kept at Item +0x4A when materials is not 0
                 uint32_t interaction;
                 uint32_t price;
                 uint32_t model_id;
@@ -994,7 +1005,7 @@ namespace GW {
                 uint32_t qualifier_points;
                 uint32_t rating;
                 uint32_t rank;
-                uint32_t unk;
+                uint32_t flags; // byte. 0x1 and 0x2 set bits 0x4 and 0x8 of the guild's flags; with 0x2 the guild context's first field becomes guild_id
             };
             template<> constexpr uint32_t Packet<UpdateGuildInfo>::STATIC_HEADER = GAME_SMSG_GUILD_GENERAL_INFO;
 
@@ -1006,18 +1017,172 @@ namespace GW {
 
             struct TitleInfo : Packet<TitleInfo> {
                 uint32_t title_id;
-                uint32_t unk_flags;
+                uint32_t props; // Kept as Title::props
                 uint32_t value;
-                uint32_t h000c; // Maybe an id for current rank
+                uint32_t current_title_tier_index; // Index into WorldContext::title_tiers
                 uint32_t current_rank_minimum_value;
-                uint32_t h0014; // Maybe an id for next rank
-                uint32_t next_rank_minimum_value;
+                uint32_t h0014; // Kept as Title::h0010
+                uint32_t next_title_tier_index;
+                uint32_t next_rank_minimum_value; // 0xFFFFFFFF when there is no next rank
                 uint32_t num_ranks;
-                uint32_t h0020; // Maybe an id for e.g. base rank?  Matches h000c for wisdom on my r1 wisdom alt acc
+                uint32_t first_title_tier_index; // The tier of rank 1: the current rank is current_title_tier_index less this, plus 1
                 wchar_t progress_display_enc_string[8];
                 wchar_t mouseover_hint_enc_string[8];
             };
             template<> constexpr uint32_t Packet<TitleInfo>::STATIC_HEADER = GAME_SMSG_TITLE_TRACK_INFO;
+
+            // The agents' clock moves on
+            struct AgentMovementTick : Packet<AgentMovementTick> {
+                uint32_t milliseconds;
+            };
+            template<> constexpr uint32_t Packet<AgentMovementTick>::STATIC_HEADER = GAME_SMSG_AGENT_MOVEMENT_TICK;
+
+            struct AgentUpdateDirection : Packet<AgentUpdateDirection> {
+                uint32_t agent_id;
+                Vec2f direction; // Unit vector
+                uint32_t code; // byte
+            };
+            template<> constexpr uint32_t Packet<AgentUpdateDirection>::STATIC_HEADER = GAME_SMSG_AGENT_UPDATE_DIRECTION;
+
+            struct AgentUpdateFlags : Packet<AgentUpdateFlags> {
+                uint32_t agent_id;
+                uint32_t flags; // byte. As AgentAdd::flags
+            };
+            template<> constexpr uint32_t Packet<AgentUpdateFlags>::STATIC_HEADER = GAME_SMSG_AGENT_UPDATE_FLAGS;
+
+            struct AgentUpdateSpeedBase : Packet<AgentUpdateSpeedBase> {
+                uint32_t agent_id;
+                float speed; // As AgentAdd::speed
+            };
+            template<> constexpr uint32_t Packet<AgentUpdateSpeedBase>::STATIC_HEADER = GAME_SMSG_AGENT_UPDATE_SPEED_BASE;
+
+            struct AgentStopMoving : Packet<AgentStopMoving> {
+                uint32_t agent_id;
+            };
+            template<> constexpr uint32_t Packet<AgentStopMoving>::STATIC_HEADER = GAME_SMSG_AGENT_STOP_MOVING;
+
+            struct AgentMoveToPoint : Packet<AgentMoveToPoint> {
+                uint32_t agent_id;
+                Vec2f point;
+                uint32_t point_plane; // word
+                uint32_t current_plane; // word
+            };
+            template<> constexpr uint32_t Packet<AgentMoveToPoint>::STATIC_HEADER = GAME_SMSG_AGENT_MOVE_TO_POINT;
+
+            struct AgentUpdateDestination : Packet<AgentUpdateDestination> {
+                uint32_t agent_id;
+                Vec2f target;
+                uint32_t target_plane; // word
+                uint32_t current_plane; // word
+                uint32_t target_agent_id;
+            };
+            template<> constexpr uint32_t Packet<AgentUpdateDestination>::STATIC_HEADER = GAME_SMSG_AGENT_UPDATE_DESTINATION;
+
+            struct AgentUpdateSpeed : Packet<AgentUpdateSpeed> {
+                uint32_t agent_id;
+                float speed_modifier; // As AgentAdd::speed_modifier
+                uint32_t facing_type; // byte. As AgentAdd::facing_type
+            };
+            template<> constexpr uint32_t Packet<AgentUpdateSpeed>::STATIC_HEADER = GAME_SMSG_AGENT_UPDATE_SPEED;
+
+            struct AgentUpdateRotation : Packet<AgentUpdateRotation> {
+                uint32_t agent_id;
+                float angle; // Radians
+                float rate; // Radians a second
+            };
+            template<> constexpr uint32_t Packet<AgentUpdateRotation>::STATIC_HEADER = GAME_SMSG_AGENT_UPDATE_ROTATION;
+
+            struct AgentAttackInterval : Packet<AgentAttackInterval> {
+                uint32_t agent_id;
+                float interval; // Seconds
+                float factor;
+            };
+            template<> constexpr uint32_t Packet<AgentAttackInterval>::STATIC_HEADER = GAME_SMSG_AGENT_ATTACK_INTERVAL;
+
+            struct AgentUpdateAttribute : Packet<AgentUpdateAttribute> {
+                uint32_t agent_id;
+                uint32_t attribute; // byte
+                uint32_t base; // byte
+                uint32_t value; // byte
+            };
+            template<> constexpr uint32_t Packet<AgentUpdateAttribute>::STATIC_HEADER = GAME_SMSG_AGENT_UPDATE_ATTRIBUTE;
+
+            struct QuestDescription : Packet<QuestDescription> {
+                GW::Constants::QuestID quest_id;
+                wchar_t description[128];
+                wchar_t objectives[128];
+            };
+            template<> constexpr uint32_t Packet<QuestDescription>::STATIC_HEADER = GAME_SMSG_QUEST_DESCRIPTION;
+
+            struct QuestGeneralInfo : Packet<QuestGeneralInfo> {
+                GW::Constants::QuestID quest_id;
+                uint32_t log_state;
+                wchar_t location[8];
+                wchar_t name[8];
+                wchar_t npc[8];
+                GW::Constants::MapID map_from; // word
+            };
+            template<> constexpr uint32_t Packet<QuestGeneralInfo>::STATIC_HEADER = GAME_SMSG_QUEST_GENERAL_INFO;
+
+            struct QuestUpdateMarker : Packet<QuestUpdateMarker> {
+                GW::Constants::QuestID quest_id;
+                GW::GamePos marker;
+                GW::Constants::MapID map_to; // word
+            };
+            template<> constexpr uint32_t Packet<QuestUpdateMarker>::STATIC_HEADER = GAME_SMSG_QUEST_UPDATE_MARKER;
+
+            struct AgentUpdateEquipment : Packet<AgentUpdateEquipment> {
+                uint32_t agent_id;
+                uint32_t slot;
+                uint32_t item_id;
+            };
+            template<> constexpr uint32_t Packet<AgentUpdateEquipment>::STATIC_HEADER = GAME_SMSG_AGENT_UPDATE_EQUIPMENT;
+
+            struct AgentMorale : Packet<AgentMorale> {
+                uint32_t agent_id;
+                uint32_t morale; // Percent: 100 is neither a boost nor a penalty
+            };
+            template<> constexpr uint32_t Packet<AgentMorale>::STATIC_HEADER = GAME_SMSG_AGENT_MORALE;
+
+            struct AgentUpdateProfession : Packet<AgentUpdateProfession> {
+                uint32_t agent_id;
+                uint32_t primary; // byte
+                uint32_t secondary; // byte
+            };
+            template<> constexpr uint32_t Packet<AgentUpdateProfession>::STATIC_HEADER = GAME_SMSG_AGENT_UPDATE_PROFESSION;
+
+            struct AgentProjectileLanded : Packet<AgentProjectileLanded> {
+                uint32_t agent_id;
+                uint32_t projectile_number; // As AgentProjectileLaunched::projectile_number
+                uint32_t damage_type;
+            };
+            template<> constexpr uint32_t Packet<AgentProjectileLanded>::STATIC_HEADER = GAME_SMSG_AGENT_PROJECTILE_LANDED;
+
+            struct SkillInterrupted : Packet<SkillInterrupted> {
+                uint32_t agent_id;
+                uint32_t skill_id; // word
+                uint32_t skill_instance;
+            };
+            template<> constexpr uint32_t Packet<SkillInterrupted>::STATIC_HEADER = GAME_SMSG_SKILL_INTERUPTED;
+
+            struct SkillActivated : Packet<SkillActivated> {
+                uint32_t agent_id;
+                uint32_t skill_id; // word
+                uint32_t skill_instance;
+            };
+            template<> constexpr uint32_t Packet<SkillActivated>::STATIC_HEADER = GAME_SMSG_SKILL_ACTIVATED;
+
+            struct AgentInitialState : Packet<AgentInitialState> {
+                uint32_t agent_id;
+                uint32_t state; // As AgentState::state, sent as the agent is made
+            };
+            template<> constexpr uint32_t Packet<AgentInitialState>::STATIC_HEADER = GAME_SMSG_AGENT_INITIAL_EFFECTS;
+
+            struct ItemProfession : Packet<ItemProfession> {
+                uint32_t item_id;
+                uint32_t profession; // byte
+            };
+            template<> constexpr uint32_t Packet<ItemProfession>::STATIC_HEADER = GAME_SMSG_ITEM_PROFESSION;
 
             enum class PlayerAttrId {
                 Experience = 0,

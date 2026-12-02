@@ -943,7 +943,7 @@ namespace {
             case GW::UI::UIMessage::kAgentOverheadNumber: {
                 const auto my_id = GW::Agents::GetControlledCharacterId();
                 const auto packet = (GW::UI::UIPacket::kAgentOverheadNumber*)wParam;
-                switch (packet->h0004) {
+                switch (packet->type) {
                     case 0: { // Healing or damage
                         const auto amount = packet->amount;
                         status->blocked |= (amount == 0 && settings.block_zero_damage_or_energy) || (amount > 0 && packet->agent_id == my_id && settings.block_receiving_heals) || (amount > 0 && packet->agent_id != my_id && settings.block_giving_heals) ||

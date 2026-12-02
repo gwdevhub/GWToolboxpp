@@ -61,6 +61,22 @@ namespace GW {
     };
     static_assert(sizeof(ItemData) == 0x10, "struct ItemData has incorrect size");
 
+    // An armor piece of an agent's or a mercenary hero's look. StoC GenericValue 14 sets one on an agent and 15 its dyes.
+    struct CompositeModel {
+        /* +h0000 */ uint16_t model_file_id;
+        /* +h0002 */ uint16_t dye_tint;
+    };
+    static_assert(sizeof(CompositeModel) == 4, "struct CompositeModel has incorrect size");
+
+    struct CompositeDye {
+        /* +h0000 */ DyeColor dye1 : 4;
+        DyeColor dye2 : 4;
+        DyeColor dye3 : 4;
+        DyeColor dye4 : 4;
+        /* +h0002 */ uint16_t h0002;
+    };
+    static_assert(sizeof(CompositeDye) == 4, "struct CompositeDye has incorrect size");
+
     struct MaterialCost {
         GW::Constants::MaterialSlot material;
         uint32_t amount;
@@ -135,7 +151,8 @@ namespace GW {
         /* +h0034 */ wchar_t       *name_enc;
         /* +h0038 */ wchar_t       *complete_name_enc; // with color, quantity, etc.
         /* +h003C */ wchar_t       *single_item_name; // with color, w/o quantity, named as single item
-        /* +h0040 */ uint32_t       h0040[2];
+        /* +h0040 */ uint32_t       local_flags; // 0x1 = reserved for a player, 0x2 = its details came (name, modifiers), 0x4 = an equipped bag
+        /* +h0044 */ uint32_t       market_cost; // What a trader's quote set
         /* +h0048 */ uint16_t       item_formula;
         /* +h004A */ uint8_t        is_material_salvageable; // Only valid for type 11 (Materials)
         /* +h004B */ uint8_t        h004B; // probably used for quantity extension for new material storage
@@ -209,7 +226,8 @@ namespace GW {
             };
         };
         /* +h0084 */ uint32_t active_weapon_set;
-        /* +h0088 */ uint32_t h0088[2];
+        /* +h0088 */ uint32_t h0088; // Pointer to the PvP equipment asked of the server, 0 until it is
+        /* +h008C */ uint32_t flags; // 0x1 = set at creation: the weapon sets are not kept for this inventory
         /* +h0090 */ uint32_t gold_character;
         /* +h0094 */ uint32_t gold_storage;
         /* +h0098 */ THashLink<Inventory> next; // ItemContext::inventory_table
@@ -230,14 +248,23 @@ namespace GW {
         uint32_t interaction;
         uint32_t is_dev; // boolean; if 1, then don't use in-game
         uint32_t profession; // if 0xb then is for all professions
-        uint32_t h0018;
+        uint32_t sort_order; // The PvP Equipment window lists the upgrades by it
         uint32_t mod_struct_size;
         uint32_t* mod_struct;
     };
     static_assert(sizeof(PvPItemUpgradeInfo) == 0x28);
 
+    // Static struct for info about the items the PvP Equipment window can create
     struct PvPItemInfo {
-        uint32_t unk[9];
+        uint32_t file_id;
+        uint32_t name_id;
+        uint32_t item_type;
+        uint32_t h000C;
+        uint32_t h0010;
+        uint32_t campaign_id;
+        uint32_t interaction;
+        uint32_t mod_struct_size;
+        uint32_t* mod_struct;
     };
     static_assert(sizeof(PvPItemInfo) == 0x24);
 

@@ -28,18 +28,48 @@ namespace GW {
     struct Module;
     extern Module AgentModule;
 
-#ifdef _MSC_VER
-#pragma warning(push)
-#pragma warning(disable: 4200) // nonstandard extension: zero-sized array in struct
-#endif
-    struct AgentEffect {
-        uint32_t effect_type;
-        uint32_t data_size; // usually 0x34, detemines length of data in bytes
-        uint32_t data[];
+    // The types 0x1 and 0x7 are not identified: StoC GenericValue 9 queues the first and 38 the second.
+    enum class AgentEffectType : uint32_t {
+        Aura = 0x0,                 // value2 = aura id, 0 removes it
+        Damage = 0x2,
+        DaggerStatus = 0x3,         // AgentLiving::dagger_status = value
+        ExperienceGain = 0x4,       // value = the amount, shown as a floating text
+        FactionGain = 0x5,          // value = 0 Kurzick, 1 Luxon, 2 Balthazar or 3 Imperial, value2 = the amount, shown as a floating text
+        Level = 0x6,                // AgentLiving::level = value
+        Allegiance = 0x8,           // AgentLiving::allegiance = value
+        Effect = 0x9,               // value2 = effect id
+        EffectAtPosition = 0xA,     // value2 = effect id, drawn at position
+        SpellAdjust = 0xB,          // Energy gain or armor-ignoring damage or healing: value = the source agent, value2 = 0 for energy or 1 for health, amount = the change
+        EnergyOrHealthCap = 0xC,    // value = 0 for energy or 1 for health, value2 = the cap
+        OverheadNumber = 0xD,       // Sends UIMessage::kAgentOverheadNumber with value2
+        EnergyOrHealthMax = 0xE,    // value = 0 for energy or 1 for health, value2 = the maximum
+        EnergyOrHealthRegen = 0xF,  // value = 0 for energy or 1 for health, value2 = the regeneration as a float's bits
+        EnergyOrHealth = 0x10,      // value = 0 for energy or 1 for health, value2 = the current amount
+        InitialEffects = 0x11,      // AgentLiving::effects = value, from GAME_SMSG_AGENT_INITIAL_EFFECTS. Death is set here, so never drop it
+        UpdateEffects = 0x12,       // AgentLiving::effects = value, from GAME_SMSG_AGENT_UPDATE_EFFECTS. Death is set here, so never drop it
+        KnockDown = 0x13            // value = the duration in seconds as a float's bits. GenericValueID::interrupted queues it for 0.4
     };
-#ifdef _MSC_VER
-#pragma warning(pop)
-#endif
+
+    // One queued change to an AgentLiving (AgentLiving::effect_queue), applied in the agent's update loop or when the
+    // action it waits on reaches its trigger (a swing's contact, a projectile's landing), then unlinked.
+    struct AgentEffect {
+        /* +h0000 */ AgentEffectType effect_type;
+        /* +h0004 */ uint32_t agent_id;
+        /* +h0008 */ ActionChar* action; // The action this effect waits on, or null.
+        /* +h000C */ TLink<AgentEffect> link; // In AgentLiving::effect_queue
+        /* +h0014 */ TLink<AgentEffect> action_link; // In the list of the action it waits on
+        /* +h001C */ uint32_t value;
+        /* +h0020 */ uint32_t value2;
+        union {
+        /* +h0024 */ Vec2f position; // EffectAtPosition only
+        /* +h0024 */ float amount; // SpellAdjust only
+        };
+        /* +h002C */ uint16_t plane; // EffectAtPosition only
+        /* +h002E */ uint8_t h002E;
+        /* +h002F */ uint8_t h002F;
+        /* +h0030 */ uint32_t h0030;
+    };
+    static_assert(sizeof(AgentEffect) == 0x34, "struct AgentEffect has incorrect size");
 
     enum class WorldActionId : uint32_t {
         InteractEnemy,

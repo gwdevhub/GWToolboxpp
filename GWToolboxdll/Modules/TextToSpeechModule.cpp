@@ -996,17 +996,17 @@ Gender GetGenderByFileId(const uint32_t file_id)
             } break;
             case GW::UI::UIMessage::kVendorWindow: {
                 const auto packet = (GW::UI::UIPacket::kVendorWindow*)wParam;
-                last_dialog_agent_id = packet->unk;
+                last_dialog_agent_id = packet->owner_agent_id;
                 switch (packet->transaction_type) {
                     case GW::Merchant::TransactionType::CollectorBuy: {
                         const auto collector_dialog = (GW::MultiLineTextLabelFrame*)GW::UI::GetChildFrame(GW::UI::GetFrameByLabel(L"Vendor"), 0, 0, 2);
                         const auto enc_text = collector_dialog ? collector_dialog->GetEncodedLabel() : nullptr;
-                        if (enc_text && *enc_text) GenerateVoiceFromEncodedString(PendingNPCAudio::Create(packet->unk, enc_text, true));
+                        if (enc_text && *enc_text) GenerateVoiceFromEncodedString(PendingNPCAudio::Create(packet->owner_agent_id, enc_text, true));
                     } break;
                     case GW::Merchant::TransactionType::DonateFaction: {
                         const auto collector_dialog = (GW::MultiLineTextLabelFrame*)GW::UI::GetChildFrame(GW::UI::GetFrameByLabel(L"NPCInteract"), 0, 0, 0);
                         const auto enc_text = collector_dialog ? collector_dialog->GetEncodedLabel() : nullptr;
-                        if (enc_text && *enc_text) GenerateVoiceFromEncodedString(PendingNPCAudio::Create(packet->unk, enc_text, true));
+                        if (enc_text && *enc_text) GenerateVoiceFromEncodedString(PendingNPCAudio::Create(packet->owner_agent_id, enc_text, true));
                     } break;
                     case GW::Merchant::TransactionType::SkillTrainer:
                     case GW::Merchant::TransactionType::MerchantBuy:
@@ -1015,11 +1015,11 @@ Gender GetGenderByFileId(const uint32_t file_id)
                     case GW::Merchant::TransactionType::TraderBuy: {
                         if (GetAudioLanguage() != GW::Constants::Language::English) return;
                         if (!settings.play_speech_from_vendors) return;
-                        auto audio = PendingNPCAudio::Create(packet->unk, L"", true);
+                        auto audio = PendingNPCAudio::Create(packet->owner_agent_id, L"", true);
                         // Keep audio alive across the async name lookup via shared_ptr on heap.
                         auto* ctx = new std::shared_ptr<PendingNPCAudio>(audio);
                         GetNPCName(
-                            packet->unk,
+                            packet->owner_agent_id,
                             [](void* param, const wchar_t* s) {
                                 auto* ctx = static_cast<std::shared_ptr<PendingNPCAudio>*>(param);
                                 auto audio = std::move(*ctx);

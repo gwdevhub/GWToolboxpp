@@ -42,11 +42,10 @@ namespace GW {
         /* +h00CC */ uint32_t h00CC;
         /* +h00D0 */ uint32_t h00D0;
         /* +h00D4 */ uint32_t h00D4;
-        /* +h00D8 */ uint32_t h00D8; // Camera controller/mode handler pointer
-        /* +h00DC */ uint32_t h00DC;
-        /* +h00E0 */ uint32_t h00E0;
-        /* +h00E4 */ uint32_t h00E4;
-        /* +h00E8 */ uint32_t h00E8;
+        /* +h00D8 */ uint32_t controller; // Pointer to the object that drives the camera in camera_mode (its vtable first), 0 when none
+        /* +h00DC */ Vec2f turn_rate; // A turn a second, given to the controller every frame while not 0
+        /* +h00E4 */ uint32_t faded_agent_id; // The viewpoint's agent while the camera is close enough to fade it, else 0
+        /* +h00E8 */ uint32_t faded_agent_opacity; // Low byte: the opacity that agent was given
         /* +h00EC */ uint32_t h00EC;
         /* +h00F0 */ uint32_t h00F0;
         /* +h00F4 */ uint32_t h00F4;
@@ -59,7 +58,7 @@ namespace GW {
         /* +h0110 */ uint32_t h0110;
         /* +h0114 */ uint32_t h0114;
         /* +h0118 */ uint32_t h0118;
-        /* +h011C */ uint32_t camera_mode; // 0=default, 1=?, 2=follow, 3=unlocked, 4=?, 5=?, 6=?, 7=?, 8=?, 9=?
+        /* +h011C */ uint32_t camera_mode; // 0=default, 1=?, 2=follow, 3=unlocked, 4=?, 5=?, 6=?, 7=observer, 8=?, 9=?
         // ...
 
         float GetYaw()          const { return yaw; }
