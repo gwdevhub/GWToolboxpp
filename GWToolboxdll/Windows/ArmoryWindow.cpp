@@ -219,7 +219,7 @@ namespace GWArmory {
         out->interaction = in->interaction;
         out->model_file_id = in->model_file_id;
         out->type = in->type;
-        out->h0040[0] = 0x2;
+        out->local_flags = 0x2;
     }
     void GwItemToItemData(const GW::Item* in, GW::ItemData* out)
     {
