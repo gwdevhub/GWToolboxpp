@@ -8,6 +8,7 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
+* [Fix] Trade Chat: forwarded Kamadan and Ascalon messages and price-check results now use your configured trade chat message colour.
 * [New] Agent Appearance: gadget rules can require the gadget to be targettable or not, and the locked chest defaults match the chest's encoded name with it. The "Gadget (Locked chest)" and "Gadget (Other)" agent types are replaced by this; saved rules that used them are converted on load.
 * [New] Agent Appearance: border thickness has its own checkbox, so a rule can set it to zero and remove the border.
 * [Minor] Agent Appearance: dead, quest and boss state, combat, weapon, target state and maps start at "Any" and are listed first. Dead, quest and boss state are single choices instead of multi-selects.

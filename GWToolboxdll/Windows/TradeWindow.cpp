@@ -364,9 +364,12 @@ void TradeWindow::fetch()
             Log::Log("ERROR: Failed to parse res JSON from response in ws_window->dispatch\n");
             return;
         }
+        auto message_color = GW::Chat::Color{};
+        GW::Chat::GetChannelColors(GW::Chat::Channel::CHANNEL_TRADE, nullptr, &message_color);
+        message_color &= 0x00ffffff;
         if (!res.query.empty()) {
             if (res.query != pending_query_string) {
-                return; // Different query has been made since this search.
+                return;
             }
             pending_query_string.clear();
             messages.clear();
@@ -385,14 +388,14 @@ void TradeWindow::fetch()
                 if (print_search_results && i < 12) {
                     std::wstring name_ws = TextUtils::StringToWString(msg.name);
                     if (ChatFilter::IsSenderBlocked(name_ws)) {
-                        continue; // Skip search results from blocked players
+                        continue;
                     }
                     std::wstring msg_ws = TextUtils::StringToWString(msg.message);
                     time_t ts = msg.timestamp;
                     tm* local_tm = localtime(&ts);
                     if (local_tm) {
                         wchar_t buf[512];
-                        swprintf(buf, 512, L"<a=1>%ls</a> @ %hs %d, %02d:%02d: <c=#f96677><quote>%ls", name_ws.c_str(), months[local_tm->tm_mon], local_tm->tm_mday, local_tm->tm_hour, local_tm->tm_min, msg_ws.c_str());
+                        swprintf(buf, 512, L"<a=1>%ls</a> @ %hs %d, %02d:%02d: <c=#%06X><quote>%ls", name_ws.c_str(), months[local_tm->tm_mon], local_tm->tm_mday, local_tm->tm_hour, local_tm->tm_min, message_color, msg_ws.c_str());
                         WriteChat(GW::Chat::Channel::CHANNEL_TRADE, buf,nullptr,true);
                     }
                 }
@@ -403,11 +406,10 @@ void TradeWindow::fetch()
         Message msg;
         const tradechat_api::RawMessage raw{.s = res.s, .m = res.m, .t = res.t};
         if (!fill_message(raw, &msg)) {
-            return; // Not valid message object
+            return;
         }
         bool add_to_window = searched_words.empty();
         if (!add_to_window) {
-            // Currently showing a search term in-window. Only add if it matches all words.
             add_to_window = true;
             for (const auto& term : searched_words) {
                 if (term.Matches(msg.message)) {
@@ -421,15 +423,14 @@ void TradeWindow::fetch()
             messages.add(msg);
         }
 
-        // do not display trade chat while in kamadan AE district 1 or Pre-Searing Ascalon AE district 1
         bool print_message = ((settings.is_kamadan_chat && settings.print_game_chat && !GetInKamadanAE1()) || (!settings.is_kamadan_chat && settings.print_game_chat_asc && !GetInAscalonAE1())) && IsTradeAlert(msg.message);
 
         if (print_message) {
             std::wstring name_ws = TextUtils::StringToWString(msg.name);
             if (FriendListWindow::GetIsPlayerIgnored(name_ws) || ChatFilter::IsSenderBlocked(name_ws)) {
-                return; // Skip messages from ignored or blocked players
+                return;
             }
-            std::wstring msg_ws = std::format(L"<c=#f96677><quote>{}",TextUtils::StringToWString(msg.message));
+            std::wstring msg_ws = std::format(L"<c=#{:06X}><quote>{}", message_color, TextUtils::StringToWString(msg.message));
             external_trade_message = true;
             WriteChat(GW::Chat::Channel::CHANNEL_TRADE, msg_ws.c_str(),name_ws.c_str());
             external_trade_message = false;
