@@ -2281,7 +2281,7 @@ void CompletionWindow::Draw(IDirect3DDevice9* device)
         }
         char label[128];
         snprintf(label, _countof(label), "%s (%d of %d unlocked) - %.0f%%###campaign_outposts_%d",
-                 CampaignName(campaign), completed, unlockable_outposts.size(), static_cast<float>(completed) / static_cast<float>(unlockable_outposts.size()) * 100.f, campaign);
+                 Resources::GetCampaignName(campaign)->string().c_str(), completed, unlockable_outposts.size(), static_cast<float>(completed) / static_cast<float>(unlockable_outposts.size()) * 100.f, campaign);
         if (ImGui::CollapsingHeader(label)) {
             draw_missions(filtered);
         }
@@ -2308,7 +2308,7 @@ void CompletionWindow::Draw(IDirect3DDevice9* device)
             continue;
         }
         char label[128];
-        snprintf(label, _countof(label), "%s (%d of %d completed) - %.0f%%###campaign_missions_%d", CampaignName(camp.first), completed, camp_missions.size(), static_cast<float>(completed) / static_cast<float>(camp_missions.size()) * 100.f, camp.first);
+        snprintf(label, _countof(label), "%s (%d of %d completed) - %.0f%%###campaign_missions_%d", Resources::GetCampaignName(camp.first)->string().c_str(), completed, camp_missions.size(), static_cast<float>(completed) / static_cast<float>(camp_missions.size()) * 100.f, camp.first);
         if (ImGui::CollapsingHeader(label)) {
             draw_missions(filtered);
         }
@@ -2338,7 +2338,7 @@ void CompletionWindow::Draw(IDirect3DDevice9* device)
             continue;
         }
         char label[128];
-        snprintf(label, _countof(label), "%s (%d of %d completed) - %.0f%%###campaign_vanquishes_%d", CampaignName(camp.first), completed, camp_missions.size(), static_cast<float>(completed) / static_cast<float>(camp_missions.size()) * 100.f,
+        snprintf(label, _countof(label), "%s (%d of %d completed) - %.0f%%###campaign_vanquishes_%d", Resources::GetCampaignName(camp.first)->string().c_str(), completed, camp_missions.size(), static_cast<float>(completed) / static_cast<float>(camp_missions.size()) * 100.f,
                  camp.first);
         if (ImGui::CollapsingHeader(label)) {
             draw_missions(filtered);
@@ -2387,7 +2387,7 @@ void CompletionWindow::Draw(IDirect3DDevice9* device)
             continue;
         }
         char label[128];
-        snprintf(label, _countof(label), "%s (%d of %d completed) - %.0f%%###campaign_eskills_%d", CampaignName(camp.first), completed, camp_missions.size(), static_cast<float>(completed) / static_cast<float>(camp_missions.size()) * 100.f, camp.first);
+        snprintf(label, _countof(label), "%s (%d of %d completed) - %.0f%%###campaign_eskills_%d", Resources::GetCampaignName(camp.first)->string().c_str(), completed, camp_missions.size(), static_cast<float>(completed) / static_cast<float>(camp_missions.size()) * 100.f, camp.first);
         if (ImGui::CollapsingHeader(label)) {
             draw_missions(filtered);
         }
@@ -2413,7 +2413,7 @@ void CompletionWindow::Draw(IDirect3DDevice9* device)
             continue;
         }
         char label[128];
-        snprintf(label, _countof(label), "%s (%d of %d completed) - %.0f%%###campaign_skills_%d", CampaignName(camp.first), completed, camp_missions.size(), static_cast<float>(completed) / static_cast<float>(camp_missions.size()) * 100.f, camp.first);
+        snprintf(label, _countof(label), "%s (%d of %d completed) - %.0f%%###campaign_skills_%d", Resources::GetCampaignName(camp.first)->string().c_str(), completed, camp_missions.size(), static_cast<float>(completed) / static_cast<float>(camp_missions.size()) * 100.f, camp.first);
         if (ImGui::CollapsingHeader(label)) {
             draw_missions(filtered);
         }
@@ -2428,7 +2428,7 @@ void CompletionWindow::Draw(IDirect3DDevice9* device)
             }
         }
         char label[128];
-        snprintf(label, _countof(label), "%s (%d of %d completed) - %.0f%%###campaign_heros_%d", CampaignName(camp.first), completed, camp_missions.size(), static_cast<float>(completed) / static_cast<float>(camp_missions.size()) * 100.f, camp.first);
+        snprintf(label, _countof(label), "%s (%d of %d completed) - %.0f%%###campaign_heros_%d", Resources::GetCampaignName(camp.first)->string().c_str(), completed, camp_missions.size(), static_cast<float>(completed) / static_cast<float>(camp_missions.size()) * 100.f, camp.first);
         if (ImGui::CollapsingHeader(label)) {
             draw_missions(camp_missions);
         }

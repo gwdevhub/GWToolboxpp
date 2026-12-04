@@ -57,24 +57,7 @@ namespace {
     std::unordered_map<uint32_t, GW::SkillbarMgr::SkillTemplate> last_legal_skillbars;
     bool restoring_skillbar = false;
 
-    bool Contains(const std::vector<uint32_t>& haystack, const uint32_t needle)
-    {
-        return std::ranges::find(haystack, needle) != haystack.end();
-    }
-
     // ==== Static game data ====
-
-    const char* CampaignName(const Campaign campaign)
-    {
-        switch (campaign) {
-            case Campaign::Prophecies: return "Prophecies";
-            case Campaign::Factions: return "Factions";
-            case Campaign::Nightfall: return "Nightfall";
-            case Campaign::EyeOfTheNorth: return "Eye of the North";
-            case Campaign::BonusMissionPack: return "Bonus Mission Pack";
-            default: return "Core";
-        }
-    }
 
     MapID FinalMission(const Campaign campaign)
     {
@@ -207,7 +190,7 @@ namespace {
             return "your profile requires more titles before leaving pre-Searing";
         }
         if (profile.enforce_campaign_order && !IsCampaignUnlocked(area->campaign)) {
-            snprintf(reason, sizeof(reason), "%s is not unlocked yet under your profile's campaign order", CampaignName(area->campaign));
+            snprintf(reason, sizeof(reason), "%s is not unlocked yet under your profile's campaign order", Resources::GetCampaignName(area->campaign)->string().c_str());
             return reason;
         }
         return nullptr;
@@ -235,7 +218,7 @@ namespace {
     const char* GetItemUseBlockReason(const GW::Item* raw)
     {
         const auto item = reinterpret_cast<const InventoryItem*>(raw);
-        if (Contains(profile.blocked_item_model_ids, item->model_id)) {
+        if (std::ranges::contains(profile.blocked_item_model_ids, item->model_id)) {
             return "that item is on your profile's blocked list";
         }
         if (profile.lockpicks_hard_mode_only && item->model_id == static_cast<uint32_t>(GW::Constants::ItemID::Lockpick) && !GW::PartyMgr::GetIsPartyInHardMode()) {
@@ -274,7 +257,7 @@ namespace {
                 continue;
             }
             if (profile.restrict_skills_to_unlocked_campaigns && !IsCampaignUnlocked(skill->campaign)) {
-                snprintf(reason, sizeof(reason), "that bar uses %s skills, which aren't unlocked yet", CampaignName(skill->campaign));
+                snprintf(reason, sizeof(reason), "that bar uses %s skills, which aren't unlocked yet", Resources::GetCampaignName(skill->campaign)->string().c_str());
                 return reason;
             }
             if (profile.single_attribute_line && skill->attribute != GW::Constants::AttributeByte::None) {
@@ -409,10 +392,10 @@ namespace {
                     break;
                 }
                 const auto hero_id = member->hero_id;
-                if (Contains(profile.hero_allow_list, static_cast<uint32_t>(hero_id))) {
+                if (std::ranges::contains(profile.hero_allow_list, static_cast<uint32_t>(hero_id))) {
                     break;
                 }
-                if (Contains(profile.hero_block_list, static_cast<uint32_t>(hero_id))) {
+                if (std::ranges::contains(profile.hero_block_list, static_cast<uint32_t>(hero_id))) {
                     Deny(status, "that hero is on your profile's blocked list");
                     break;
                 }
@@ -434,7 +417,7 @@ namespace {
             break;
             case GW::UI::UIMessage::kEquipItem: {
                 const auto item = wparam ? GW::Items::GetItemById(*static_cast<uint32_t*>(wparam)) : nullptr;
-                if (item && Contains(profile.blocked_item_model_ids, item->model_id)) {
+                if (item && std::ranges::contains(profile.blocked_item_model_ids, item->model_id)) {
                     Deny(status, "that item is on your profile's blocked list");
                 }
             }
@@ -458,7 +441,7 @@ namespace {
                         Deny(status, "your profile only allows major/superior runes picked up as loot");
                         return;
                     }
-                    if (Contains(profile.blocked_item_model_ids, raw->model_id)) {
+                    if (std::ranges::contains(profile.blocked_item_model_ids, raw->model_id)) {
                         Deny(status, "that item is on your profile's blocked list");
                         return;
                     }
@@ -499,7 +482,7 @@ namespace {
     {
         mission_entry_blocked = settings.enforce && IsMissionEntryBlocked();
         if (mission_entry_blocked) {
-            GW::UI::SendUIMessage(GW::UI::UIMessage::kDisableEnterMissionBtn, reinterpret_cast<void*>(1));
+            GW::UI::SendUIMessage(GW::UI::UIMessage::kDisableEnterMissionBtn, &mission_entry_blocked);
         }
     }
 
@@ -540,7 +523,7 @@ namespace {
     {
         for (size_t i = 0; i < profile.campaign_order.size(); i++) {
             const auto campaign = static_cast<Campaign>(profile.campaign_order[i]);
-            ImGui::Text("%d. %s", static_cast<int>(i) + 1, CampaignName(campaign));
+            ImGui::Text("%d. %s", static_cast<int>(i) + 1, Resources::GetCampaignName(campaign)->string().c_str());
             ImGui::SameLine(ImGui::GetContentRegionAvail().x - 60.f);
             ImGui::PushID(static_cast<int>(i));
             if (ImGui::ArrowButton("up", ImGuiDir_Up)) {
@@ -635,7 +618,7 @@ void PlaystyleRestrictionsWindow::Update(float)
             last_legal_skillbars.emplace(agent_id, snapshot);
         }
     }
-    std::erase_if(last_legal_skillbars, [&watched](const auto& entry) { return !Contains(watched, entry.first); });
+    std::erase_if(last_legal_skillbars, [&watched](const auto& entry) { return !std::ranges::contains(watched, entry.first); });
 }
 
 void PlaystyleRestrictionsWindow::Draw(IDirect3DDevice9*)

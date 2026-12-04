@@ -29,8 +29,6 @@ namespace {
     float fog_factor = 0.5f;
     bool need_sync_markers = true;
     bool render_under_ui = true;
-    // Stencil the round compass out of overlays so they don't bleed across the minimap.
-    bool exclude_compass = true;
 
     // Test overlays against the scene depth buffer so world geometry hides them.
     bool occlude_behind_terrain = false;
@@ -61,59 +59,6 @@ namespace {
 
     // Token for our under-UI draw registered with the shared compositor (0 = not registered).
     int compositor_token = 0;
-
-    // Screen-space circle of GW's compass terrain (inside the frame), or false when hidden. Mirrors Minimap's RepositionMinimapToCompass: inset by compass_padding, square off, inscribe.
-    bool GetCompassTerrainCircle(float& cx, float& cy, float& radius)
-    {
-        const auto* frame = GW::UI::GetFrameByLabel(L"Compass");
-        if (!frame || !frame->IsCreated() || !frame->IsVisible()) {
-            return false;
-        }
-        constexpr float compass_padding = 1.05f;
-        auto top_left = frame->position.GetTopLeftOnScreen(frame);
-        auto bottom_right = frame->position.GetBottomRightOnScreen(frame);
-        const float height = bottom_right.y - top_left.y;
-        if (height <= 0.f) {
-            return false;
-        }
-        const float diff = height - height / compass_padding;
-        top_left.y += diff;
-        top_left.x += diff;
-        bottom_right.x -= diff;
-        bottom_right.y = top_left.y + (bottom_right.x - top_left.x);
-        cx = 0.5f * (top_left.x + bottom_right.x);
-        cy = 0.5f * (top_left.y + bottom_right.y);
-        radius = 0.5f * (bottom_right.x - top_left.x);
-        return radius > 0.f;
-    }
-
-    // Set/clear `bit` in a screen-space disc over the compass terrain (fixed-function) so the overlay can be punched out to the circular minimap; touches only `bit` to spare GW's stencil, leaves pipeline unset for the caller to restore.
-    void MarkCompassStencil(IDirect3DDevice9* device, const float cx, const float cy, const float radius, const DWORD bit, const bool set)
-    {
-        struct ScreenVertex { float x, y, z, rhw; };
-        constexpr unsigned segments = 64;
-        ScreenVertex fan[segments + 2];
-        fan[0] = {cx, cy, 0.f, 1.f};
-        for (unsigned i = 0; i <= segments; i++) {
-            const float a = static_cast<float>(i) / static_cast<float>(segments) * DirectX::XM_2PI;
-            fan[i + 1] = {cx + radius * std::cos(a), cy + radius * std::sin(a), 0.f, 1.f};
-        }
-
-        device->SetVertexShader(nullptr);
-        device->SetPixelShader(nullptr);
-        device->SetFVF(D3DFVF_XYZRHW);
-        device->SetRenderState(D3DRS_COLORWRITEENABLE, 0);
-        device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
-        device->SetRenderState(D3DRS_STENCILENABLE, TRUE);
-        device->SetRenderState(D3DRS_STENCILMASK, 0xffffffff);
-        device->SetRenderState(D3DRS_STENCILWRITEMASK, bit);
-        device->SetRenderState(D3DRS_STENCILREF, set ? bit : 0);
-        device->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_ALWAYS);
-        device->SetRenderState(D3DRS_STENCILFAIL, D3DSTENCILOP_REPLACE);
-        device->SetRenderState(D3DRS_STENCILZFAIL, D3DSTENCILOP_REPLACE);
-        device->SetRenderState(D3DRS_STENCILPASS, D3DSTENCILOP_REPLACE);
-        device->DrawPrimitiveUP(D3DPT_TRIANGLEFAN, segments, fan, sizeof(ScreenVertex));
-    }
 
     constexpr GW::Vec2f lerp(const GW::Vec2f& a, const GW::Vec2f& b, const float t)
     {
@@ -531,41 +476,10 @@ void GameWorldRenderer::DrawInWorld(IDirect3DDevice9* device)
                     renderable.Draw(device);
                 }
             }
-            DrawNavmeshBatch(device, map_id); // batched navmesh overlay: one draw call, same pipeline + compass stencil
+            DrawNavmeshBatch(device, map_id); // batched navmesh overlay: one draw call, same pipeline
         };
 
-        // GW draws the compass disc (world pass) and its frame (later HUD pass) separately, so the overlay lands between and bleeds across the minimap; stencil the disc out.
-        float compass_cx, compass_cy, compass_radius;
-        if (exclude_compass && GetCompassTerrainCircle(compass_cx, compass_cy, compass_radius)) {
-            constexpr DWORD compass_stencil_bit = 0x80;
-            MarkCompassStencil(device, compass_cx, compass_cy, compass_radius, compass_stencil_bit, true);
-
-            // restore the programmable pipeline + render state the mark pass changed
-            device->SetVertexShader(GameWorldCompositor::VertexShader());
-            device->SetPixelShader(GameWorldCompositor::PixelShader());
-            device->SetVertexDeclaration(GameWorldCompositor::VertexDeclaration());
-            device->SetRenderState(D3DRS_COLORWRITEENABLE,
-                                   D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE | D3DCOLORWRITEENABLE_ALPHA);
-            device->SetRenderState(D3DRS_ZENABLE, occlude_behind_terrain ? D3DZB_TRUE : D3DZB_FALSE);
-
-            // draw the overlay only where our bit is clear, i.e. outside the compass disc
-            device->SetRenderState(D3DRS_STENCILENABLE, TRUE);
-            device->SetRenderState(D3DRS_STENCILMASK, compass_stencil_bit);
-            device->SetRenderState(D3DRS_STENCILREF, 0);
-            device->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
-            device->SetRenderState(D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP);
-            device->SetRenderState(D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP);
-            device->SetRenderState(D3DRS_STENCILPASS, D3DSTENCILOP_KEEP);
-
-            draw_renderables();
-
-            // clear our bit back so GW's shared stencil is left exactly as we found it
-            MarkCompassStencil(device, compass_cx, compass_cy, compass_radius, compass_stencil_bit, false);
-            device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
-        }
-        else {
-            draw_renderables();
-        }
+        draw_renderables();
         renderables_mutex.unlock();
     }
 }
@@ -585,7 +499,6 @@ void GameWorldRenderer::RegisterSettings(ToolboxModule* module)
     SettingsRegistry::RegisterField(module, "fog_factor", &fog_factor);
     SettingsRegistry::RegisterField(module, "occlude_behind_terrain", &occlude_behind_terrain);
     SettingsRegistry::RegisterField(module, "render_under_ui", &render_under_ui);
-    SettingsRegistry::RegisterField(module, "exclude_compass", &exclude_compass);
     SettingsRegistry::RegisterField(module, "z_lift", &z_lift);
 }
 
@@ -631,11 +544,6 @@ void GameWorldRenderer::DrawSettings()
         else
             ImGui::TextDisabled("  under-UI hook: not installed yet.");
     }
-
-    ImGui::Checkbox("Keep clear of the compass", &exclude_compass);
-    ImGui::ShowHelp("Don't draw in-world overlays over the in-game compass/minimap.\n"
-                    "GW renders the compass terrain and its frame in separate passes, so overlays "
-                    "would otherwise bleed across the inside of the minimap.");
 
     ImGui::Checkbox("Occlude behind terrain", &occlude_behind_terrain);
     ImGui::ShowHelp("Hide overlays behind walls, buildings and terrain using the game's depth buffer.");

@@ -123,6 +123,8 @@ public:
     static GuiUtils::EncString* GetRegionName(GW::Region region);
     // Guaranteed to return a pointer, but may not yet be decoded. Resolves the map's region, then proxies above.
     static GuiUtils::EncString* GetRegionName(GW::Constants::MapID map_id);
+    // Guaranteed to return a pointer, but may not yet be decoded. Campaign names as the game shows them.
+    static GuiUtils::EncString* GetCampaignName(GW::Constants::Campaign campaign);
     // Guaranteed to return a pointer, but may not yet be decoded.
     static GuiUtils::EncString* DecodeStringId(const uint32_t enc_str_id, GW::Constants::Language language = (GW::Constants::Language)0xff);
 

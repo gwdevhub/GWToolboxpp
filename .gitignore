@@ -86,6 +86,9 @@ GWToolbox.aps
 
 # VSCode stuff
 .vscode/
+
+# Zed settings and tasks written by the bootstrap
+/.zed/
 .aider*
 
 # clangd local config

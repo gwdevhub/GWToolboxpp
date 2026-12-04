@@ -4,11 +4,6 @@
 namespace CompletionWindow_Constants {
     using namespace GW::Constants;
 
-    constexpr std::array campaign_names = {"Core", "Prophecies", "Factions", "Nightfall", "Eye Of The North", "Dungeons"};
-
-    const char* CampaignName(const Campaign camp) { return campaign_names[std::to_underlying(camp)]; }
-
-
     // GW loads these icons as an array of file hashes once, and then keeps it in memory - I can't find where these are in RDATA reliably, so have to define them here :(
     enum class WorldMapIcon : uint32_t {
         None = 0,
