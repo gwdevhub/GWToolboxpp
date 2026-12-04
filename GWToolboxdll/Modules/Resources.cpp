@@ -1334,6 +1334,12 @@ GuiUtils::EncString* Resources::GetRegionName(const GW::Constants::MapID map_id)
     return GetRegionName(area_info ? area_info->region : GW::Region_DevRegion);
 }
 
+GuiUtils::EncString* Resources::GetCampaignName(const GW::Constants::Campaign campaign)
+{
+    const auto index = static_cast<uint32_t>(campaign);
+    return DecodeStringId(index < _countof(GW::EncStrings::Campaign) ? GW::EncStrings::Campaign[index] : 0);
+}
+
 GuiUtils::EncString* Resources::DecodeStringId(const uint32_t enc_str_id, GW::Constants::Language language)
 {
     if (language == (GW::Constants::Language)0xff)
