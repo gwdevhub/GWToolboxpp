@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <spawn.h>
+#include <sstream>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -19,17 +20,43 @@ std::vector<std::string> currentEnvironment()
     return entries;
 }
 
-CommandOutput runCommand(const std::vector<std::string>& argv, const std::vector<std::string>& environment, const std::chrono::seconds timeout)
+namespace {
+
+bool readAvailable(const int fd, std::string& text)
 {
-    int pipe_fds[2];
-    if (pipe2(pipe_fds, O_CLOEXEC) != 0) {
+    char buffer[4096];
+    const ssize_t count = read(fd, buffer, sizeof buffer);
+    if (count <= 0) {
+        return false;
+    }
+    text.append(buffer, static_cast<size_t>(count));
+    return true;
+}
+
+}
+
+CommandOutput runCommand(const std::vector<std::string>& argv, const std::vector<std::string>& environment, const std::chrono::seconds timeout, const bool captureErrors)
+{
+    int output_fds[2];
+    if (pipe2(output_fds, O_CLOEXEC) != 0) {
+        return {};
+    }
+    int error_fds[2] = {-1, -1};
+    if (captureErrors && pipe2(error_fds, O_CLOEXEC) != 0) {
+        close(output_fds[0]);
+        close(output_fds[1]);
         return {};
     }
 
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_adddup2(&actions, pipe_fds[1], 1);
-    posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_adddup2(&actions, output_fds[1], 1);
+    if (captureErrors) {
+        posix_spawn_file_actions_adddup2(&actions, error_fds[1], 2);
+    }
+    else {
+        posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
+    }
 
     std::vector<char*> args;
     for (const std::string& arg : argv) {
@@ -45,33 +72,45 @@ CommandOutput runCommand(const std::vector<std::string>& argv, const std::vector
     pid_t pid = 0;
     const int spawned = posix_spawnp(&pid, argv[0].c_str(), &actions, nullptr, args.data(), envp.data());
     posix_spawn_file_actions_destroy(&actions);
-    close(pipe_fds[1]);
+    close(output_fds[1]);
+    if (captureErrors) {
+        close(error_fds[1]);
+    }
     if (spawned != 0) {
-        close(pipe_fds[0]);
+        close(output_fds[0]);
+        if (captureErrors) {
+            close(error_fds[0]);
+        }
         return {};
     }
 
     CommandOutput output;
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     bool timed_out = false;
-    char buffer[4096];
-    while (true) {
+    bool output_open = true;
+    bool errors_open = captureErrors;
+    while (output_open || errors_open) {
         const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
         if (remaining.count() <= 0) {
             timed_out = true;
             break;
         }
-        pollfd watch{pipe_fds[0], POLLIN, 0};
-        if (poll(&watch, 1, static_cast<int>(remaining.count())) <= 0) {
+        // poll ignores negative descriptors, which takes a finished pipe out of the wait.
+        pollfd watch[2] = {{output_open ? output_fds[0] : -1, POLLIN, 0}, {errors_open ? error_fds[0] : -1, POLLIN, 0}};
+        if (poll(watch, 2, static_cast<int>(remaining.count())) <= 0) {
             continue;
         }
-        const ssize_t count = read(pipe_fds[0], buffer, sizeof buffer);
-        if (count <= 0) {
-            break;
+        if (output_open && watch[0].revents != 0) {
+            output_open = readAvailable(output_fds[0], output.text);
         }
-        output.text.append(buffer, static_cast<size_t>(count));
+        if (errors_open && watch[1].revents != 0) {
+            errors_open = readAvailable(error_fds[0], output.errors);
+        }
     }
-    close(pipe_fds[0]);
+    close(output_fds[0]);
+    if (captureErrors) {
+        close(error_fds[0]);
+    }
 
     if (timed_out) {
         kill(pid, SIGKILL);
@@ -80,4 +119,21 @@ CommandOutput runCommand(const std::vector<std::string>& argv, const std::vector
     waitpid(pid, &status, 0);
     output.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     return output;
+}
+
+std::string commandFailure(const std::string& what, const CommandOutput& output)
+{
+    std::string detail;
+    std::istringstream lines(output.errors);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.find_first_not_of(" \t\r") != std::string::npos) {
+            detail = line;
+            break;
+        }
+    }
+    std::string message = what + " (exit " + std::to_string(output.exit_code) + ")";
+    if (!detail.empty()) {
+        message += ": " + detail;
+    }
+    return message + ".";
 }

@@ -39,3 +39,26 @@ export function on(event: string, listener: Listener): () => void {
     listeners.set(event, [...(listeners.get(event) ?? []), listener]);
     return () => listeners.set(event, (listeners.get(event) ?? []).filter((existing) => existing !== listener));
 }
+
+type ErrorListener = (message: string) => void;
+const errorListeners = new Set<ErrorListener>();
+
+export function onError(listener: ErrorListener): () => void {
+    errorListeners.add(listener);
+    return () => {
+        errorListeners.delete(listener);
+    };
+}
+
+export function reportError(error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error);
+    for (const listener of errorListeners) {
+        listener(message);
+    }
+}
+
+// Without this, a failed call() that nothing catches is lost.
+window.addEventListener('unhandledrejection', (event) => {
+    event.preventDefault();
+    reportError(event.reason);
+});

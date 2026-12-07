@@ -8,6 +8,12 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
+* [Fix] Launcher: a GWToolboxdll.dll downloaded on Linux is checked against its SHA-256 before it is installed, and a failed download shows the reason from curl.
+* [Fix] Launcher: a file that isn't a 32-bit Windows DLL is refused when you choose it, instead of being installed and failing later.
+* [Fix] Launcher: a settings file that can't be saved (the remembered DLL location or the update setting) now shows an error instead of losing the change silently.
+* [Fix] Launcher: errors from the launcher window that nothing else reported now appear in a bar at the bottom of the window, instead of being dropped.
+* [Fix] Linux launcher: when it can't start because a windowing component is missing, the reason is shown in a dialog as well as in the terminal.
+* [Fix] Launcher: a launcher update that fails to swap in the new exe says where the previous one is, and copy failures into a Wine prefix name the file.
 * [Fix] Trade Chat: forwarded Kamadan and Ascalon messages and price-check results now use your configured trade chat message colour.
 * [Minor] Minimap: the "Keep clear of the compass" option in In-game rendering is removed. With it ticked, in-world quest paths and other overlays could be hidden everywhere outside the compass area.
 * [New] Agent Appearance: gadget rules can require the gadget to be targettable or not, and the locked chest defaults match the chest's encoded name with it. The "Gadget (Locked chest)" and "Gadget (Other)" agent types are replaced by this; saved rules that used them are converted on load.

@@ -71,9 +71,9 @@ fs::path RunningLauncherPath()
 bool FetchLauncherRelease(DllRelease& release, std::string& error)
 {
     const CommandOutput listing = runCommand({"curl", "-fsSL", "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: GWToolbox", kReleasesUrl},
-                                             currentEnvironment(), kCheckTimeout);
+                                             currentEnvironment(), kCheckTimeout, true);
     if (listing.exit_code != 0) {
-        error = "The GWToolbox release list couldn't be downloaded (curl exit " + std::to_string(listing.exit_code) + ").";
+        error = commandFailure("The GWToolbox release list couldn't be downloaded", listing);
         return false;
     }
     const std::string missing = runningFromAppImage() ? "No GWToolbox release has an AppImage to update to yet." : std::string();
@@ -95,12 +95,12 @@ bool DownloadLauncherRelease(const DllRelease& release, const fs::path& staged, 
     }
 
     const fs::path partial = fs::path(staged.string() + ".part");
-    const int exit_code = downloadWithProgress(release.url, partial, release.size, progress);
+    const CommandOutput download = downloadWithProgress(release.url, partial, release.size, progress);
 
     std::error_code ec;
-    if (exit_code != 0) {
+    if (download.exit_code != 0) {
         fs::remove(partial, ec);
-        error = "The update couldn't be downloaded (curl exit " + std::to_string(exit_code) + ").";
+        error = commandFailure("The update couldn't be downloaded", download);
         return false;
     }
     if (Sha256OfFile(partial) != release.sha256) {

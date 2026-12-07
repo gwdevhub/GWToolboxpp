@@ -17,7 +17,7 @@ constexpr auto kPollInterval = std::chrono::milliseconds(200);
 
 }
 
-int downloadWithProgress(const std::string& url, const fs::path& partial, const std::uintmax_t expected_size, const std::function<void(int)>& progress)
+CommandOutput downloadWithProgress(const std::string& url, const fs::path& partial, const std::uintmax_t expected_size, const std::function<void(int)>& progress)
 {
     std::atomic<bool> finished{false};
     std::thread poller([&] {
@@ -36,8 +36,8 @@ int downloadWithProgress(const std::string& url, const fs::path& partial, const 
         }
     });
 
-    const CommandOutput download = runCommand({"curl", "-fsSL", "-o", partial.string(), url}, currentEnvironment(), kDownloadTimeout);
+    CommandOutput download = runCommand({"curl", "-fsSL", "-o", partial.string(), url}, currentEnvironment(), kDownloadTimeout, true);
     finished = true;
     poller.join();
-    return download.exit_code;
+    return download;
 }

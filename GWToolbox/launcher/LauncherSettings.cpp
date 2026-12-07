@@ -8,6 +8,7 @@
 #include <system_error>
 
 #include "DllDownload.h"
+#include "FileWrite.h"
 #include "Installation.h"
 #include "Messages.h"
 
@@ -27,7 +28,8 @@ Json readSettings()
 
 void writeSettings(const Json& settings)
 {
-    std::ofstream(launcherSettingsFile()) << settings.dump(2) << '\n';
+    const std::string text = settings.dump(2) + '\n';
+    replaceFileBytes(launcherSettingsFile(), text);
 }
 
 }

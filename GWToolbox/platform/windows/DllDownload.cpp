@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "DllDownload.h"
+#include "FileWrite.h"
 #include "Install.h"
 #include "Installation.h"
 #include "Releases.h"
@@ -30,13 +31,14 @@ bool DownloadDllFile(const DllRelease& release, const fs::path& directory, const
 
     const fs::path target = directory / "GWToolboxdll.dll";
     const fs::path partial = directory / "GWToolboxdll.dll.part";
-    {
-        std::ofstream out(partial, std::ios::binary | std::ios::trunc);
-        out.write(content.data(), static_cast<std::streamsize>(content.size()));
-        if (!out) {
-            error = "GWToolboxdll.dll couldn't be saved to " + partial.string() + ".";
-            return false;
-        }
+    try {
+        writeFileBytes(partial, content);
+    }
+    catch (const std::exception& write) {
+        std::error_code ignored;
+        fs::remove(partial, ignored);
+        error = write.what();
+        return false;
     }
 
     if (!MoveFileExW(partial.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
@@ -45,7 +47,13 @@ bool DownloadDllFile(const DllRelease& release, const fs::path& directory, const
         error = std::format("GWToolboxdll.dll couldn't replace {} (error {}). Close any game using it and try again.", target.string(), GetLastError());
         return false;
     }
-    RecordInstalledDll(target);
+    try {
+        RecordInstalledDll(target);
+    }
+    catch (const std::exception& recording) {
+        error = std::string("GWToolboxdll.dll was installed, but GWToolbox couldn't record its location. ") + recording.what();
+        return false;
+    }
     return true;
 }
 

@@ -1,5 +1,6 @@
 #include "EmbeddedLauncher.h"
 
+#include "FileWrite.h"
 #include "LauncherPaths.h"
 
 #include <cstddef>
@@ -62,13 +63,12 @@ std::optional<fs::path> extractWindowsLauncher(std::string& error)
     }
 
     const fs::path staged = target.string() + ".new";
-    {
-        std::ofstream file(staged, std::ios::binary | std::ios::trunc);
-        file.write(reinterpret_cast<const char*>(bytes.first), static_cast<std::streamsize>(bytes.second));
-        if (!file) {
-            error = "GWToolbox.exe couldn't be written to " + staged.string();
-            return std::nullopt;
-        }
+    try {
+        writeFileBytes(staged, std::string_view(reinterpret_cast<const char*>(bytes.first), bytes.second));
+    }
+    catch (const std::exception& write) {
+        error = write.what();
+        return std::nullopt;
     }
 
     std::error_code ec;

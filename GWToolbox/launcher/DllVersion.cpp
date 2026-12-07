@@ -76,6 +76,33 @@ std::optional<std::size_t> resourceEntryData(const Bytes& data, std::size_t dire
 
 }
 
+bool IsWin32DllFile(const std::filesystem::path& file, std::string& error)
+{
+    constexpr std::uint16_t kMachineI386 = 0x14C;
+    constexpr std::uint16_t kCharacteristicDll = 0x2000;
+
+    std::ifstream in(file, std::ios::binary);
+    const Bytes data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+
+    const auto pe_offset = readU32(data, 0x3C);
+    if (!pe_offset || *pe_offset + 24 > data.size() || data[*pe_offset] != 'P' || data[*pe_offset + 1] != 'E' || data[*pe_offset + 2] != 0 ||
+        data[*pe_offset + 3] != 0) {
+        error = "The file isn't a Windows DLL.";
+        return false;
+    }
+    const auto machine = readU16(data, *pe_offset + 4);
+    const auto characteristics = readU16(data, *pe_offset + 22);
+    if (!machine || !characteristics || (*characteristics & kCharacteristicDll) == 0) {
+        error = "The file isn't a Windows DLL.";
+        return false;
+    }
+    if (*machine != kMachineI386) {
+        error = "GWToolbox needs the 32-bit GWToolboxdll.dll, and this file is for a different architecture.";
+        return false;
+    }
+    return true;
+}
+
 std::string PeFileVersion(const std::filesystem::path& file)
 {
     std::ifstream in(file, std::ios::binary);

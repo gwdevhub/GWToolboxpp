@@ -336,11 +336,13 @@ InjectOutcome injectTarget(const ScanTarget& target)
     std::error_code ec;
     fs::create_directories(stage, ec);
     fs::copy_file(*launcher, staged_exe, fs::copy_options::overwrite_existing, ec);
-    if (!ec) {
-        fs::copy_file(dll, stage / "GWToolboxdll.dll", fs::copy_options::overwrite_existing, ec);
-    }
     if (ec) {
-        return {false, "GWToolbox couldn't be copied into the prefix: " + ec.message()};
+        return {false, "GWToolbox.exe couldn't be copied to " + staged_exe.string() + ": " + ec.message()};
+    }
+    const fs::path staged_dll = stage / "GWToolboxdll.dll";
+    fs::copy_file(dll, staged_dll, fs::copy_options::overwrite_existing, ec);
+    if (ec) {
+        return {false, "GWToolboxdll.dll couldn't be copied to " + staged_dll.string() + ": " + ec.message()};
     }
 
     const CommandOutput output = runCommand({target.wine, staged_exe.string(), "/localdll", "/pid", std::to_string(target.pid), "/json"},

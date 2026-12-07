@@ -6,6 +6,7 @@
 #include <system_error>
 #include <vector>
 
+#include "FileWrite.h"
 #include "LauncherUpdate.h"
 #include "Releases.h"
 #include "Settings.h"
@@ -55,10 +56,11 @@ bool DownloadLauncherRelease(const DllRelease& release, const fs::path& staged, 
         return false;
     }
 
-    std::ofstream out(staged, std::ios::binary | std::ios::trunc);
-    out.write(content.data(), static_cast<std::streamsize>(content.size()));
-    if (!out) {
-        error = "The update couldn't be written to " + staged.string() + ".";
+    try {
+        writeFileBytes(staged, content);
+    }
+    catch (const std::exception& write) {
+        error = write.what();
         return false;
     }
     return true;

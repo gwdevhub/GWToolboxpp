@@ -1,9 +1,12 @@
 #include "Installation.h"
 
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <system_error>
+
+#include "DllVersion.h"
 
 namespace fs = std::filesystem;
 
@@ -30,7 +33,12 @@ fs::path FindInstalledDll()
     }
     const fs::path installed = DefaultDllPath();
     if (fs::is_regular_file(installed, ec)) {
-        RecordInstalledDll(installed);
+        // A settings file that can't be written must not hide the DLL.
+        try {
+            RecordInstalledDll(installed);
+        }
+        catch (const std::exception&) {
+        }
         return installed;
     }
     return {};
@@ -67,6 +75,15 @@ bool UseDll(const fs::path& dll, std::string& error)
         error = "Choose a GWToolboxdll.dll file.";
         return false;
     }
-    RecordInstalledDll(dll);
+    if (!IsWin32DllFile(dll, error)) {
+        return false;
+    }
+    try {
+        RecordInstalledDll(dll);
+    }
+    catch (const std::exception& recording) {
+        error = std::string("GWToolbox couldn't record the DLL's location. ") + recording.what();
+        return false;
+    }
     return true;
 }

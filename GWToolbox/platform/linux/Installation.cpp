@@ -1,6 +1,7 @@
 #include "Installation.h"
 
 #include <chrono>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -13,6 +14,7 @@
 #include "LauncherPaths.h"
 #include "LauncherSettings.h"
 #include "Messages.h"
+#include "Sha256.h"
 
 namespace fs = std::filesystem;
 
@@ -41,9 +43,9 @@ fs::path DefaultDllPath()
 bool FetchDllRelease(DllRelease& release, std::string& error)
 {
     const auto listing = runCommand({"curl", "-fsSL", "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: GWToolbox", kReleasesUrl},
-                                    currentEnvironment(), kCheckTimeout);
+                                    currentEnvironment(), kCheckTimeout, true);
     if (listing.exit_code != 0) {
-        error = "The GWToolbox release list couldn't be downloaded (curl exit " + std::to_string(listing.exit_code) + ").";
+        error = commandFailure("The GWToolbox release list couldn't be downloaded", listing);
         return false;
     }
     return DllReleaseFromListing(listing.text, release, error);
@@ -51,23 +53,40 @@ bool FetchDllRelease(DllRelease& release, std::string& error)
 
 bool DownloadDllFile(const DllRelease& release, const fs::path& directory, const std::function<void(int)>& progress, std::string& error)
 {
+    if (release.sha256.empty()) {
+        error = "GitHub did not provide a checksum for GWToolboxdll.dll.";
+        return false;
+    }
+
     const fs::path target = directory / "GWToolboxdll.dll";
     const fs::path partial = fs::path(target.string() + ".part");
 
-    const int exit_code = downloadWithProgress(release.url, partial, release.size, progress);
+    const CommandOutput download = downloadWithProgress(release.url, partial, release.size, progress);
 
     std::error_code ec;
-    if (exit_code != 0) {
+    if (download.exit_code != 0) {
         fs::remove(partial, ec);
-        error = "GWToolboxdll.dll couldn't be downloaded (curl exit " + std::to_string(exit_code) + ").";
+        error = commandFailure("GWToolboxdll.dll couldn't be downloaded", download);
+        return false;
+    }
+    if (Sha256OfFile(partial) != release.sha256) {
+        fs::remove(partial, ec);
+        error = "GWToolboxdll.dll's checksum didn't match the release, so it wasn't installed.";
         return false;
     }
     fs::rename(partial, target, ec);
     if (ec) {
-        error = "GWToolboxdll.dll couldn't be saved: " + ec.message();
+        fs::remove(partial, ec);
+        error = "GWToolboxdll.dll couldn't be saved to " + target.string() + ": " + ec.message();
         return false;
     }
-    RecordInstalledDll(target);
+    try {
+        RecordInstalledDll(target);
+    }
+    catch (const std::exception& recording) {
+        error = std::string("GWToolboxdll.dll was installed, but GWToolbox couldn't record its location. ") + recording.what();
+        return false;
+    }
     return true;
 }
 

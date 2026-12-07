@@ -35,10 +35,15 @@ bool InstallLauncherRelease(const fs::path& current, const fs::path& staged, std
 
     fs::rename(staged, current, ec);
     if (ec) {
+        const std::string failure = ec.message();
         std::error_code restore;
         fs::rename(old, current, restore);
-        fs::remove(staged, restore);
-        error = "The update couldn't be put in place: " + ec.message();
+        std::error_code cleanup;
+        fs::remove(staged, cleanup);
+        error = "The update couldn't be put in place: " + failure;
+        if (restore) {
+            error += " The previous launcher is still at " + old.string() + " and couldn't be moved back to " + current.string() + ": " + restore.message() + ".";
+        }
         return false;
     }
     return true;

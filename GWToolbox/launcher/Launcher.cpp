@@ -37,7 +37,12 @@ bool FetchDllReleaseCached(DllRelease& release, std::string& error)
     if (!FetchDllRelease(release, error)) {
         return false;
     }
-    StoreDllRelease(release);
+    // A cache write failure must not fail the check itself.
+    try {
+        StoreDllRelease(release);
+    }
+    catch (const std::exception&) {
+    }
     return true;
 }
 
