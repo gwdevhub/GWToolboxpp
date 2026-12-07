@@ -8,6 +8,7 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
+* [Fix] Launcher: a saved DLL location that no longer exists is ignored, so the launcher falls back to the default install folder or the DLL next to it instead of reporting that no DLL was found.
 * [Fix] Launcher: a GWToolboxdll.dll downloaded on Linux is checked against its SHA-256 before it is installed, and a failed download shows the reason from curl.
 * [Fix] Launcher: a file that isn't a 32-bit Windows DLL is refused when you choose it, instead of being installed and failing later.
 * [Fix] Launcher: a settings file that can't be saved (the remembered DLL location or the update setting) now shows an error instead of losing the change silently.

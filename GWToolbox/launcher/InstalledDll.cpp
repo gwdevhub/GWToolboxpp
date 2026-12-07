@@ -28,18 +28,21 @@ fs::path FindInstalledDll()
     if (localDllOnly) {
         return fs::is_regular_file(local, ec) ? local : fs::path{};
     }
-    if (const auto saved = savedDllPath()) {
-        return fs::is_regular_file(*saved, ec) ? *saved : fs::path{};
+    if (const auto saved = savedDllPath(); saved && fs::is_regular_file(*saved, ec)) {
+        return *saved;
     }
-    const fs::path installed = DefaultDllPath();
-    if (fs::is_regular_file(installed, ec)) {
+    const fs::path candidates[] = {DefaultDllPath(), local};
+    for (const fs::path& candidate : candidates) {
+        if (!fs::is_regular_file(candidate, ec)) {
+            continue;
+        }
         // A settings file that can't be written must not hide the DLL.
         try {
-            RecordInstalledDll(installed);
+            RecordInstalledDll(candidate);
         }
         catch (const std::exception&) {
         }
-        return installed;
+        return candidate;
     }
     return {};
 }
