@@ -14,7 +14,7 @@ public:
     }
 
     [[nodiscard]] const char* Name() const override { return "Gold"; }
-    [[nodiscard]] const char* Description() const override { return "Shows the platinum and gold carried by your character"; }
+    [[nodiscard]] const char* Description() const override { return "Shows the platinum and gold carried by your character and held in storage"; }
     [[nodiscard]] const char* Icon() const override { return ICON_FA_COINS; }
 
     struct Settings {

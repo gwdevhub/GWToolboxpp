@@ -34,10 +34,11 @@ void GoldWidget::Draw(IDirect3DDevice9*)
     if (!visible || !GW::Map::GetIsMapLoaded()) return;
 
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
-    ImGui::SetNextWindowSize(ImVec2(240.f, 60.f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(360.f, 90.f), ImGuiCond_FirstUseEver);
     if (ImGui::Begin(Name(), nullptr, GetWinFlags())) {
         const auto gold = GW::Items::GetGoldAmountOnCharacter();
-        const auto text = std::format("{} plat {} gold", gold / 1000, gold % 1000);
+        const auto storage_gold = GW::Items::GetGoldAmountInStorage();
+        const auto text = std::format("Carried: {} plat {} gold\nStorage: {} plat {} gold", gold / 1000, gold % 1000, storage_gold / 1000, storage_gold % 1000);
         ImGui::PushStyleColor(ImGuiCol_Text, settings.text_color);
         ImGui::PushFont(FontLoader::GetFont(), settings.text_size);
         ImGui::TextShadowed(text.c_str());
