@@ -104,6 +104,8 @@
 #include <Widgets/EffectsMonitorWidget.h>
 #include <Widgets/ExploitableCorpseWidget.h>
 #include <Widgets/FavorTracker.h>
+#include <Widgets/FpsWidget.h>
+#include <Widgets/GoldWidget.h>
 #include <Widgets/HealthWidget.h>
 #include <Widgets/InventoryOverlayWidget.h>
 #include <Widgets/LatencyWidget.h>
@@ -216,6 +218,8 @@ namespace {
         PartyDamage::Instance(),
         BondsWidget::Instance(),
         ClockWidget::Instance(),
+        FpsWidget::Instance(),
+        GoldWidget::Instance(),
         VanquishWidget::Instance(),
         ExploitableCorpseWidget::Instance(),
         AlcoholWidget::Instance(),
