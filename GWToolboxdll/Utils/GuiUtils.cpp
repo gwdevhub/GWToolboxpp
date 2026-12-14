@@ -120,6 +120,33 @@ namespace GuiUtils {
         return confirmed;
     }
 
+    bool MultiSelectCombo(const char* label, std::vector<std::string>& selected, std::span<const char* const> options, const char* empty_preview)
+    {
+        std::string preview;
+        for (const auto& name : selected) {
+            if (!preview.empty()) preview += ", ";
+            preview += name;
+        }
+        bool changed = false;
+        if (ImGui::BeginCombo(label, preview.empty() ? empty_preview : preview.c_str())) {
+            for (const char* option : options) {
+                const auto found = std::ranges::find(selected, option);
+                bool is_selected = found != selected.end();
+                if (ImGui::Checkbox(option, &is_selected)) {
+                    changed = true;
+                    if (is_selected) {
+                        selected.emplace_back(option);
+                    }
+                    else {
+                        selected.erase(found);
+                    }
+                }
+            }
+            ImGui::EndCombo();
+        }
+        return changed;
+    }
+
     bool IconButton(const char* label, GwButtonIcon icon, const ImVec2& size, const ImGuiButtonFlags flags)
     {
         if (icon == GwButtonIcon::ChatIcon) {

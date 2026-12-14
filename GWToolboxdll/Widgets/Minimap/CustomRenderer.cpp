@@ -18,6 +18,7 @@
 
 #include <Modules/Resources.h>
 #include <Widgets/Minimap/CustomRenderer.h>
+#include <Widgets/Minimap/GameWorldRenderer.h>
 #include <Widgets/Minimap/Minimap.h>
 #include <Widgets/WorldMapWidget.h>
 #include <Color.h>
@@ -75,9 +76,9 @@ void CustomRenderer::RegisterSettings(ToolboxModule* module)
 
 void CustomRenderer::LoadMarkers()
 {
-    lines.clear();
-    markers.clear();
-    polygons.clear();
+    std::erase_if(lines, [](const CustomLine* line) { return line->owner == 0; });
+    std::erase_if(markers, [](const CustomMarker& marker) { return marker.owner == 0; });
+    std::erase_if(polygons, [](const CustomPolygon& polygon) { return polygon.owner == 0; });
 
     const auto json_path = Resources::GetSettingFile(json_filename);
     std::error_code ec;
@@ -207,6 +208,7 @@ void CustomRenderer::SaveMarkers()
             entry.draw_on_terrain = line->draw_on_terrain;
         }
         for (const auto& marker : markers) {
+            if (marker.owner) continue;
             auto& entry = data.markers.emplace_back();
             entry.name = marker.name;
             entry.x = marker.pos.x;
@@ -219,6 +221,7 @@ void CustomRenderer::SaveMarkers()
             entry.color = marker.color;
         }
         for (const auto& polygon : polygons) {
+            if (polygon.owner) continue;
             auto& entry = data.polygons.emplace_back();
             entry.name = polygon.name;
             for (const auto& point : polygon.points) {
@@ -282,6 +285,57 @@ void CustomRenderer::RemoveCustomLines(const std::vector<CustomLine*>& lines_to_
         return false;
     });
     if (lines.size() != before) markers_changed = true;
+}
+
+void CustomRenderer::ClearExternalShapes(const uint32_t owner)
+{
+    std::erase_if(lines, [owner](CustomLine* line) {
+        if (line->owner != owner) return false;
+        delete line;
+        return true;
+    });
+    std::erase_if(polygons, [owner](const CustomPolygon& polygon) { return polygon.owner == owner; });
+    std::erase_if(markers, [owner](const CustomMarker& marker) { return marker.owner == owner; });
+}
+
+void CustomRenderer::AddExternalLine(const GW::GamePos& from, const GW::GamePos& to, const Color color, const GW::Constants::MapID map, const uint32_t owner)
+{
+    auto* line = new CustomLine(from, to, map);
+    line->color = color;
+    line->created_by_toolbox = true;
+    line->owner = owner;
+    line->dotted = false;
+    line->draw_on_terrain = true;
+    lines.push_back(line);
+}
+
+void CustomRenderer::AddExternalPolygon(const std::vector<GW::GamePos>& points, const Color color, const bool filled, const GW::Constants::MapID map, const uint32_t owner)
+{
+    auto& polygon = polygons.emplace_back(map, nullptr);
+    polygon.points = points;
+    polygon.color = color;
+    polygon.filled = filled;
+    polygon.draw_on_terrain = true;
+    polygon.owner = owner;
+}
+
+void CustomRenderer::AddExternalCircle(const GW::GamePos& centre, const float radius, const Color color, const bool filled, const GW::Constants::MapID map, const uint32_t owner)
+{
+    auto& marker = markers.emplace_back(centre.x, centre.y, radius, filled ? Shape::FullCircle : Shape::LineCircle, map, nullptr);
+    marker.color = color;
+    marker.draw_on_terrain = true;
+    marker.owner = owner;
+}
+
+void CustomRenderer::CommitExternalShapes()
+{
+    for (auto& marker : markers) {
+        marker.Invalidate();
+    }
+    for (auto& polygon : polygons) {
+        polygon.Invalidate();
+    }
+    GameWorldRenderer::TriggerSyncAllMarkers();
 }
 
 CustomRenderer::CustomLine* CustomRenderer::AddCustomLine(const GW::GamePos& from, const GW::GamePos& to, const char* _name, bool draw_everywhere)
@@ -426,6 +480,7 @@ void CustomRenderer::DrawMarkerSettings()
     const auto input_item_width = (ImGui::CalcItemWidth() - ImGui::GetTextLineHeightWithSpacing() - spacing * 8) / 8;
     for (size_t i = 0; i < markers.size(); i++) {
         CustomMarker& marker = markers[i];
+        if (marker.owner) continue;
         bool marker_changed = false;
         ImGui::PushID(static_cast<int>(i));
         marker_changed |= ImGui::Checkbox("##visible", &marker.visible);
@@ -559,6 +614,7 @@ void CustomRenderer::DrawPolygonSettings()
         const auto signed_idx = static_cast<int>(i);
         const bool show_details = signed_idx == show_polygon_details;
         CustomPolygon& polygon = polygons.at(i);
+        if (polygon.owner) continue;
         ImGui::PushID(signed_idx);
         polygon_changed |= ImGui::Checkbox("##visible", &polygon.visible);
         if (ImGui::IsItemHovered()) {
@@ -828,11 +884,10 @@ void CustomRenderer::CustomPolygon::Initialize(IDirect3DDevice9* device)
     else {
         if (points.size() < 2) return;
         type = D3DPT_LINESTRIP;
-        vertices.reserve(points.size() + 1);
+        vertices.reserve(points.size());
         for (const auto& p : points) {
             vertices.push_back({p.x, p.y, 0.f, color});
         }
-        vertices.push_back(vertices.front());
     }
     D3DVertexBuffer::Initialize(device);
 }

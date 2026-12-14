@@ -376,6 +376,33 @@ void Resources::OpenFileDialog(std::function<void(const char*)> callback, const 
     });
 }
 
+void Resources::OpenFileDialogMultiple(std::function<void(const std::vector<std::string>&)> callback, const char* filterList, const char* defaultPath)
+{
+    EnqueueWorkerTask([callback = std::move(callback),
+                       filter_list = std::string(filterList ? filterList : ""),
+                       default_path = std::string(defaultPath ? defaultPath : "")] {
+        nfdpathset_t paths;
+        std::vector<std::string> chosen;
+        const auto result = NFD_OpenDialogMultiple(filter_list.c_str(), default_path.c_str(), &paths);
+
+        switch (result) {
+            case NFD_OKAY:
+                for (size_t i = 0; i < NFD_PathSet_GetCount(&paths); i++) {
+                    chosen.emplace_back(NFD_PathSet_GetPath(&paths, i));
+                }
+                NFD_PathSet_Free(&paths);
+                break;
+            case NFD_CANCEL:
+                break;
+            default:
+                Log::Log("NFD_OpenDialogMultiple Error: %s\n", NFD_GetError());
+                break;
+        }
+
+        callback(chosen);
+    });
+}
+
 void Resources::SaveFileDialog(std::function<void(const char*)> callback, const char* filterList, const char* defaultPath)
 {
     EnqueueWorkerTask([callback = std::move(callback),

@@ -27,6 +27,7 @@
 #include <Utils/GameWorldCompositor.h>
 #include <Utils/PropSurfaceIndex.h>
 #include <Utils/GuiUtils.h>
+#include <Utils/SkillPlayability.h>
 #include <Utils/TeamBuild.h>
 
 #include <Modules/CameraUnlockModule.h>
@@ -1018,6 +1019,8 @@ void GWToolbox::Update(GW::HookStatus*)
     const auto delta = tick - last_tick_count;
     const auto delta_f = static_cast<float>(delta) / 1000.f;
 
+    SkillPlayability::Update();
+
     switch (gwtoolbox_state) {
         case GWToolboxState::Terminating:
             return UpdateTerminating(delta_f);
@@ -1066,8 +1069,52 @@ void GWToolbox::Update(GW::HookStatus*)
     last_tick_count = tick;
 }
 
+static void TakeCaptureRequest(IDirect3DDevice9* device)
+{
+    const wchar_t* request_path = L"C:\\GWToolbox\\capture.request";
+    if (GetFileAttributesW(request_path) == INVALID_FILE_ATTRIBUTES) return;
+    DeleteFileW(request_path);
+
+    IDirect3DSurface9* back = nullptr;
+    if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back))) return;
+    D3DSURFACE_DESC desc;
+    back->GetDesc(&desc);
+    IDirect3DSurface9* sys = nullptr;
+    if (SUCCEEDED(device->CreateOffscreenPlainSurface(desc.Width, desc.Height, desc.Format, D3DPOOL_SYSTEMMEM, &sys, nullptr))) {
+        if (SUCCEEDED(device->GetRenderTargetData(back, sys))) {
+            D3DLOCKED_RECT rect;
+            if (SUCCEEDED(sys->LockRect(&rect, nullptr, D3DLOCK_READONLY))) {
+                BITMAPFILEHEADER file_header{};
+                BITMAPINFOHEADER info_header{};
+                const DWORD image_size = desc.Width * desc.Height * 4;
+                file_header.bfType = 0x4D42;
+                file_header.bfOffBits = sizeof(file_header) + sizeof(info_header);
+                file_header.bfSize = file_header.bfOffBits + image_size;
+                info_header.biSize = sizeof(info_header);
+                info_header.biWidth = static_cast<LONG>(desc.Width);
+                info_header.biHeight = -static_cast<LONG>(desc.Height);
+                info_header.biPlanes = 1;
+                info_header.biBitCount = 32;
+                info_header.biSizeImage = image_size;
+                if (FILE* file = _wfopen(L"C:\\GWToolbox\\capture.bmp", L"wb")) {
+                    fwrite(&file_header, sizeof(file_header), 1, file);
+                    fwrite(&info_header, sizeof(info_header), 1, file);
+                    for (UINT y = 0; y < desc.Height; y++) {
+                        fwrite(static_cast<const uint8_t*>(rect.pBits) + y * rect.Pitch, 4, desc.Width, file);
+                    }
+                    fclose(file);
+                }
+                sys->UnlockRect();
+            }
+        }
+    }
+    if (sys) sys->Release();
+    back->Release();
+}
+
 void GWToolbox::Draw(IDirect3DDevice9* device)
 {
+    TakeCaptureRequest(device);
     // GW frees d3d9.dll in its renderer teardown on exit while hooked device state can still trigger
     // driver->runtime callbacks; pin the module so those callbacks can't land in unmapped memory.
     static bool d3d9_pinned = false;
@@ -1291,6 +1338,10 @@ void GWToolbox::UpdateTerminating(float delta_f, bool panicking)
     GameWorldCompositor::Terminate();
     AoeEffects::Terminate();
     PropSurface::Terminate();
+
+    DetachRenderCallback();
+    DetachGameLoopCallback();
+    if (OnUiRoot_UICallback_Func) GW::Hook::RemoveHook(OnUiRoot_UICallback_Func);
 
     GW::DisableHooks();
 

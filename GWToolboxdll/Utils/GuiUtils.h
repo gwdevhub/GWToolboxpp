@@ -2,6 +2,9 @@
 
 // ReSharper disable once CppUnusedIncludeDirective
 #include <optional>
+#include <span>
+#include <string>
+#include <vector>
 
 #include <IconsFontAwesome5.h>
 #include <ImGuiAddons.h>
@@ -119,6 +122,8 @@ namespace GuiUtils {
     int DecimalPlaces(float value, int max_places = 4);
 
     enum class GwButtonIcon { Save, LoadFromTemplate, SaveToTemplate, ManageTemplates, TemplateCode, ChatIcon };
+    bool MultiSelectCombo(const char* label, std::vector<std::string>& selected, std::span<const char* const> options, const char* empty_preview);
+
     bool IconButton(const char* label, GwButtonIcon icon, const ImVec2& size = ImVec2(0, 0), const ImGuiButtonFlags flags = ImGuiButtonFlags_None);
     bool IconButtonConfirm(const char* label, GwButtonIcon icon, const ImVec2& size = ImVec2(0, 0), const ImGuiButtonFlags flags = ImGuiButtonFlags_None);
 

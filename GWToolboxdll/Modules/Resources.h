@@ -50,6 +50,7 @@ public:
     static void EnqueueDxTask(const std::function<void(IDirect3DDevice9*)>& f);
 
     static void OpenFileDialog(std::function<void(const char*)> callback, const char* filterList = nullptr, const char* defaultPath = nullptr);
+    static void OpenFileDialogMultiple(std::function<void(const std::vector<std::string>&)> callback, const char* filterList = nullptr, const char* defaultPath = nullptr);
     static void SaveFileDialog(std::function<void(const char*)> callback, const char* filterList = nullptr, const char* defaultPath = nullptr);
 
     static std::filesystem::path GetComputerFolderPath();

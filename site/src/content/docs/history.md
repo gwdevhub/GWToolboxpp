@@ -8,6 +8,16 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
+* [New] Current Playbook widget: shows instruction entries for the area you are standing in, loaded from shareable playbook `.json` files. The widget settings list every playbook, which can be reordered, added, edited and deleted; several Playbook windows can be open at once. Playbooks and their entries can be limited to specific professions or to builds on your skillbar, so a playbook can target particular builds. Playbooks only apply in explorable areas, and can be limited to a range of party sizes.
+* [Fix] Unfilled polygons on the minimap are no longer closed with an extra edge, matching how they appear in the world.
+* [New] When several instructions are in range, the Current Playbook widget shows < and > buttons to step between them. The dismiss button is removed.
+* [New] Optional cog button on the Current Playbook widget opens the Playbooks window.
+* [New] The Playbooks window has an enable checkbox for each playbook. Matching criteria turn green, and a running playbook has a green row.
+* [Minor] Enabled playbook lines, circles and polygons are drawn on the minimap for every playbook that applies, not just the first.
+* [Minor] The Current Playbook widget has a text size and text colour setting in place of text scale and background opacity. Its background is transparent.
+* [Minor] The Current Playbook widget shows the name of the nearest instruction at the top left, and its description below. When several playbooks apply, the nearest instruction from any of them is shown.
+* [Minor] Playbooks are managed in their own Playbooks window, which lists them and creates, edits and deletes them. The Current Playbook widget now only displays the playbook that applies to you.
+* [New] Playbook entries can be lines, circles or polygons as well as instructions. Draw them on the playbook map with right-click, or enter their coordinates on the entry. While the playbook applies they are drawn on the minimap and in the world, like custom lines and markers.
 * [Fix] Launcher: a saved DLL location that no longer exists is ignored, so the launcher falls back to the default install folder or the DLL next to it instead of reporting that no DLL was found.
 * [Fix] Launcher: a GWToolboxdll.dll downloaded on Linux is checked against its SHA-256 before it is installed, and a failed download shows the reason from curl.
 * [Fix] Launcher: a file that isn't a 32-bit Windows DLL is refused when you choose it, instead of being installed and failing later.

@@ -66,6 +66,7 @@
 #include <Windows/InfoWindow.h>
 #include <Windows/MaterialsWindow.h>
 #include <Windows/NotePadWindow.h>
+#include <Windows/PlaybooksWindow.h>
 #include <Windows/ObjectiveTimerWindow.h>
 #include <Windows/ObserverExportWindow.h>
 #include <Windows/ObserverPartyWindow.h>
@@ -116,6 +117,7 @@
 #include <Widgets/CartographerWidget.h>
 #include <Widgets/MissionMapWidget.h>
 #include <Widgets/PartyDamage.h>
+#include <Widgets/PlaybookWidget.h>
 #include <Widgets/SkillMonitorWidget.h>
 #include <Widgets/SkillbarWidget.h>
 #include <Widgets/TimerWidget.h>
@@ -224,6 +226,8 @@ namespace {
         LatencyWidget::Instance(),
         SkillMonitorWidget::Instance(),
         MissionMapWidget::Instance(),
+        PlaybookWidget::Instance(),
+        PlaybooksWindow::Instance(),
 #if _DEBUG
         InventoryOverlayWidget::Instance(),
 #endif

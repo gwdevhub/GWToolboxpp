@@ -10,24 +10,10 @@
 
 #include <Modules/Resources.h>
 #include <Utils/GuiUtils.h>
+#include <Utils/SkillPlayability.h>
 #include "TextUtils.h"
 
 namespace TeamBuildEncoder {
-
-    // Generated from account unlocked skills array (70 entries, 2240 skill slots)
-    constexpr uint32_t kUnlockedSkills[] = {0xFFEFEFE6u, 0xEFFFFFFFu, 0xFFFFFF3Eu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFDu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFDFFFFu, 0x9BFDFFFFu, 0xFFFFFFC0u,
-                                            0x3DFFFFFFu, 0x00000000u, 0x00000000u, 0x1C000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x58000000u, 0x8FFFFFBEu, 0xDFFFFF7Fu, 0xDC7FFFFDu, 0x3BFFF0EFu,
-                                            0xEBFEFFFCu, 0xEFFDEFFFu, 0xFEFFE01Fu, 0xFC00003Fu, 0xF33F7FFFu, 0x7EF8FC6Bu, 0xEE000FEDu, 0x0563EF4Bu, 0x00000000u, 0xBA6FFD80u, 0xF1FFFFFEu, 0x003FFEBEu, 0x00000000u, 0xFFE00000u,
-                                            0xFFFDDFFFu, 0xFFFFC07Fu, 0x000001FFu, 0xFE000000u, 0xDFAFFFDFu, 0xFFFFFF7Fu, 0xFFFFFFFFu, 0xFFFFBFFFu, 0x0000003Fu, 0xFFFFFFFEu, 0xFFF80001u, 0xFF80007Fu, 0xFFFBFF7Fu, 0x01FFFFFFu,
-                                            0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0xFFFFFFDCu, 0x00000007u, 0x0FFFFFF0u, 0x00000000u, 0xFF800000u, 0x0000007Fu, 0xFFFFFC00u, 0x70000007u};
-
-    bool IsSkillEquippable(const GW::Constants::SkillID skill_id)
-    {
-        const uint32_t id = static_cast<uint32_t>(skill_id);
-        const uint32_t idx = id / 32;
-        if (idx >= std::size(kUnlockedSkills)) return false;
-        return (kUnlockedSkills[idx] & (1u << (id % 32))) != 0;
-    }
 
     // ---------------------------------------------------------------------------
     // Bit I/O
@@ -336,7 +322,7 @@ namespace TeamBuildEncoder {
                 if (!is_hero) buckets[6].push_back(skill_id);
                 continue;
             }
-            if (!skill->IsPvE() && !IsSkillEquippable(skill_id)) continue;
+            if (!skill->IsPvE() && !SkillPlayability::IsUnlockedSkill(skill_id)) continue;
 
             const auto prof = static_cast<Profession>(skill->profession);
             const auto attr = static_cast<Attribute>(skill->attribute);

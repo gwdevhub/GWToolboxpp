@@ -1,0 +1,30 @@
+#pragma once
+
+#include <vector>
+
+#include <ToolboxWindow.h>
+
+#include <Windows/Playbooks/PlaybookFile.h>
+
+class PlaybooksWindow : public ToolboxWindow {
+    PlaybooksWindow() = default;
+    ~PlaybooksWindow() override = default;
+
+public:
+    static PlaybooksWindow& Instance()
+    {
+        static PlaybooksWindow instance;
+        return instance;
+    }
+
+    [[nodiscard]] const char* Name() const override { return "Playbooks"; }
+    [[nodiscard]] const char* Icon() const override { return ICON_FA_BOOK; }
+
+    void LoadSettings(SettingsDoc& doc, ToolboxIni* legacy) override;
+
+    void Update(float delta) override;
+    void Terminate() override;
+    void Draw(IDirect3DDevice9* pDevice) override;
+
+    [[nodiscard]] std::vector<const PlaybookFile::Entry*> GetApplicablePlaybooks() const;
+};

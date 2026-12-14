@@ -150,7 +150,7 @@ namespace {
             const auto decoded = build.Decode();
             if (decoded && GW::SkillbarMgr::LoadSkillTemplate(*decoded)) {
                 LoadPcons(build);
-                Log::Flash("<quote>Build loaded: %s", build.GetChatBuildCode().c_str());
+                Log::Flash("Build loaded: %s", build.GetChatBuildCode().c_str());
             }
             return true;
         }

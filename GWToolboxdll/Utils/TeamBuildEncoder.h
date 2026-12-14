@@ -27,7 +27,6 @@ namespace TeamBuildEncoder {
     // Returns true if the wstring looks like one of our EncodedTeamBuilds.
     bool              IsEncodedTeamBuild(const EncodedTeamBuild& encoded);
 
-    bool IsSkillEquippable(const GW::Constants::SkillID);
 
     // Encode a TeamHeroBuild into a DaybreakTeamBuild (GW base64 party loadout string).
     // Returns empty on failure.

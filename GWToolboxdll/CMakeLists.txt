@@ -162,6 +162,8 @@ file(GLOB SOURCES CONFIGURE_DEPENDS
     "Widgets/*.cpp"
     "Widgets/Minimap/*.h"
     "Widgets/Minimap/*.cpp"
+    "Windows/Playbooks/*.h"
+    "Windows/Playbooks/*.cpp"
     "Windows/*.h"
     "Windows/*.cpp"
     "Windows/Hotkeys/*.h"
