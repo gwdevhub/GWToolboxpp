@@ -84,4 +84,5 @@ These mirror Contract + Cursor rules; they do not extend the shared schema:
 - Normative Contract: [`quest_progress_contract_v1.md`](quest_progress_contract_v1.md)
 - Example: [`examples/quest_progress_contract_v1.example.json`](examples/quest_progress_contract_v1.example.json)
 - Observation matrix: [`../quest-tracker/data-availability.md`](../quest-tracker/data-availability.md)
+- Character/account GWCA coverage inventory: [`../quest-tracker/gwca-character-account-coverage.md`](../quest-tracker/gwca-character-account-coverage.md)
 - Investigation: [`../quest-tracker/repository-investigation.md`](../quest-tracker/repository-investigation.md)

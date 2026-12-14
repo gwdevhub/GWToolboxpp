@@ -71,3 +71,7 @@ A `link` csak olvas. Exportonként, karakterenként és questenként `linkState`
 - A-nak akkor van lezárási bizonyítéka (`evidenced`), ha az exportban A jelenlegi vagy history állapota `completed_observed` vagy `completed_manual`. A `source` és a `confidence` változatlanul kerül a riportba, a `probable` `probable` marad.
 - Különben `uncertain`, és mellé kerül az ok: `prerequisite_observed_without_closure_evidence`, `prerequisite_absent_from_export` vagy `prerequisite_not_linkable`. B megjelenéséből A-ra soha nem következtetünk lezárást.
 - Az ismeretlen ID `unmatched` lesz, a hibás quest rekord, a nem Contract v1 fájl és az olvashatatlan fájl pedig `issues[]` bejegyzést kap. A feldolgozás egyik esetben sem áll le.
+
+## Adatgyűjtési készültség
+
+A `DATA_CAPTURE_READY` feltételei és mai állapota: [`../data-capture-readiness.md`](../data-capture-readiness.md).

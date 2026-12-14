@@ -96,3 +96,5 @@ GWToolbox.aps
 /.agents/
 !/tools/debug/
 !/tools/debug/WineGdbStub.dll
+docs/quest-tracker/verification/export-character-folders-01-live-acceptance.md
+/docs/quest-tracker/verification

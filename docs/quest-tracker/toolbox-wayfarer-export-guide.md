@@ -2,14 +2,15 @@
 
 Mirrored in both repos. Keep wording aligned when editing.
 
-Fork beta install / `/localdll` / updater notes: [`fork-beta-install.md`](fork-beta-install.md).  
-Gate status: [`verification/public-beta-gate.md`](verification/public-beta-gate.md).
+- Fork beta install / `/localdll` / updater notes: [`fork-beta-install.md`](fork-beta-install.md)
+- Gate status: [`verification/public-beta-gate.md`](verification/public-beta-gate.md)
+- Per-character export folders (scoped live): [`verification/export-character-folders-01-live-acceptance.md`](verification/export-character-folders-01-live-acceptance.md)
 
 Contract `producer.version` is the numeric Toolbox version string only (e.g. `8.34`). In-game Settings may also show fork `+quest` and a Beta label; those are **not** written into `producer.version`.
 
-## Always collected (Quest Tracker / progress store)
+## Always collected (Quest Progress Export module)
 
-Requires: fork build with Quest Tracker loaded, character logged in (persistent identity).
+Requires: fork build with **Quest Progress Export** collection enabled (default on; independent of Quest Tracker / Completion windows), character logged in (persistent identity).
 
 | Data | Notes |
 |------|--------|
@@ -20,10 +21,10 @@ Requires: fork build with Quest Tracker loaded, character logged in (persistent 
 | Character snapshots | professions, isPreSearing, isPvp, level, XP, skill points earned, faction totals |
 | Hall of Monuments | Async ArenaNet fetch; may lag; dedications ≠ ownership history |
 
-**Export:** Quest Tracker → **Export Contract v1**  
-Writes `Documents/GWToolboxpp/<PC>/QuestProgress/exports/quest_progress_contract_v1_<UTC>_<key>.json`  
-and updates `QuestProgress/quest_progress_contract_v1.json` (latest).  
-Unchanged content is skipped (no new file).
+**Export:** Settings → **Quest Progress Export** → **Export Contract v1**, or Quest Tracker → **Export Contract v1**.
+Writes per character under `Documents/GWToolboxpp/<PC>/QuestProgress/exports/<account_uuid>/<character_uuid>/`:
+`quest_progress_contract_v1.json` (latest) and `history/quest_progress_contract_v1_<UTC>_<suffix>.json`.
+Unchanged content for that character is skipped (no new file). Older shared root latest/archive files are left untouched.
 
 **Import:** Tyrian Wayfarer → Settings → **GWToolbox quest progress** → select Contract JSON → link character → import.
 
