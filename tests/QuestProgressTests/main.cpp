@@ -908,6 +908,9 @@ int main()
     RunChatEvidenceTests();
     RunContractExporterTests();
     RunCharacterArchiveTests();
+    RunCharacterInventoryArchiveTests();
+    RunCharacterAccountStorageArchiveTests();
+    RunCharacterItemCorrelationTests();
     RunRewardCompletionProducerTests();
 
     std::printf("\n%d passed, %d failed\n", g_test_passed, g_test_failed);

@@ -27,4 +27,7 @@ void RunAbandonProbeTests();
 void RunChatEvidenceTests();
 void RunContractExporterTests();
 void RunCharacterArchiveTests();
+void RunCharacterInventoryArchiveTests();
+void RunCharacterAccountStorageArchiveTests();
+void RunCharacterItemCorrelationTests();
 void RunRewardCompletionProducerTests();
