@@ -285,7 +285,7 @@ private:
             launcher_.join();
         }
         launcher_ = std::thread([this, target, reply, alive = alive_] {
-            const InjectOutcome outcome = injectTarget(target);
+            const InjectOutcome outcome = injectTarget(target, false);
             runOnUiThread([this, reply, outcome, alive] {
                 if (*alive) {
                     finishLaunch(reply, outcome);
@@ -469,11 +469,11 @@ int RunLauncher(std::string startup_error)
     return 0;
 }
 
-int InjectQuietly()
+int InjectQuietly(const bool replace)
 {
     const ScanResult scan = ScanGuildWars();
     if (scan.targets.size() == 1) {
-        const InjectOutcome outcome = injectTarget(scan.targets.front());
+        const InjectOutcome outcome = injectTarget(scan.targets.front(), replace);
         if (outcome.ok) {
             return 0;
         }

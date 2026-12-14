@@ -1,5 +1,8 @@
 #include "stdafx.h"
 
+#include <cstring>
+#include <optional>
+
 #include <Defender.h>
 #include <Module.h>
 #include <Path.h>
@@ -20,11 +23,71 @@ namespace fs = std::filesystem;
 
 namespace {
 
-bool RestartAsAdminForInjection(const uint32_t target_pid)
+bool RestartAsAdminForInjection(const uint32_t target_pid, const bool replace)
 {
     wchar_t args[64];
-    swprintf(args, 64, L"/pid %u", target_pid);
+    swprintf(args, 64, L"/pid %u%ls", target_pid, replace ? L" /replace" : L"");
     return RestartAsAdmin(args);
+}
+
+constexpr DWORD remote_wait_ms = 15000;
+
+std::optional<uintptr_t> FindRemoteExport(const Process* process, const uintptr_t base, const char* name)
+{
+    IMAGE_DOS_HEADER dos{};
+    if (!process->Read(base, &dos, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE) return std::nullopt;
+    IMAGE_NT_HEADERS nt{};
+    if (!process->Read(base + dos.e_lfanew, &nt, sizeof(nt)) || nt.Signature != IMAGE_NT_SIGNATURE) return std::nullopt;
+    const auto& exports_dir = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    if (exports_dir.VirtualAddress == 0) return std::nullopt;
+    IMAGE_EXPORT_DIRECTORY exports{};
+    if (!process->Read(base + exports_dir.VirtualAddress, &exports, sizeof(exports))) return std::nullopt;
+
+    for (DWORD i = 0; i < exports.NumberOfNames; i++) {
+        DWORD name_rva = 0;
+        WORD ordinal = 0;
+        if (!process->Read(base + exports.AddressOfNames + i * sizeof(DWORD), &name_rva, sizeof(name_rva))) continue;
+        if (!process->Read(base + exports.AddressOfNameOrdinals + i * sizeof(WORD), &ordinal, sizeof(ordinal))) continue;
+        char exported[32] = {};
+        if (!process->Read(base + name_rva, exported, sizeof(exported) - 1)) continue;
+        if (strcmp(exported, name) != 0) continue;
+        DWORD function_rva = 0;
+        if (!process->Read(base + exports.AddressOfFunctions + ordinal * sizeof(DWORD), &function_rva, sizeof(function_rva))) return std::nullopt;
+        return base + function_rva;
+    }
+    return std::nullopt;
+}
+
+bool TerminateAttachedDll(const Process* process, const ProcessModule& module, std::wstring& error)
+{
+    const auto terminate = FindRemoteExport(process, module.base, "Terminate");
+    if (!terminate) return error = L"The running GWToolbox doesn't export Terminate, so it can't be replaced. Close Guild Wars and inject again.", false;
+
+    const HANDLE thread = CreateRemoteThread(process->GetHandle(), nullptr, 0, reinterpret_cast<LPTHREAD_START_ROUTINE>(*terminate), nullptr, 0, nullptr);
+    if (thread == nullptr) return error = std::format(L"CreateRemoteThread failed ({})", GetLastError()), false;
+    const DWORD wait = WaitForSingleObject(thread, remote_wait_ms);
+    CloseHandle(thread);
+    if (wait != WAIT_OBJECT_0) return error = L"The running GWToolbox didn't finish terminating in time.", false;
+
+    const ULONGLONG deadline = GetTickCount64() + remote_wait_ms;
+    ProcessModule still_loaded;
+    for (;;) {
+        HMODULE handles[1024];
+        DWORD needed = 0;
+        if (!EnumProcessModules(process->GetHandle(), handles, sizeof(handles), &needed)) {
+            if (WaitForSingleObject(process->GetHandle(), 1000) == WAIT_OBJECT_0) {
+                return error = L"Guild Wars closed while the running GWToolbox was unloading.", false;
+            }
+        }
+        else if (!process->GetModule(&still_loaded, L"GWToolboxdll.dll")) {
+            break;
+        }
+        if (GetTickCount64() > deadline) {
+            return error = L"The running GWToolbox didn't unload in time.", false;
+        }
+        Sleep(50);
+    }
+    return true;
 }
 
 void ScanWasmSessions(std::vector<InjectProcess>& inject_processes)
@@ -214,7 +277,7 @@ InjectScanResult RunScan()
     return result;
 }
 
-bool InjectInstalledDllInProcess(const Process* process, std::wstring& error)
+bool InjectInstalledDllInProcess(const Process* process, std::wstring& error, const bool replace)
 {
     std::wstring exe_filename;
     if (!PathGetExeFileName(exe_filename)) return error = L"PathGetExeFileName failed", false;
@@ -222,11 +285,12 @@ bool InjectInstalledDllInProcess(const Process* process, std::wstring& error)
     error.clear();
     ProcessModule module;
     if (process->GetModule(&module, L"GWToolboxdll.dll")) {
-        return error = L"GWToolbox is already running in this process", true;
+        if (!replace) return error = L"GWToolbox is already running in this process", true;
+        if (!TerminateAttachedDll(process, module, error)) return false;
     }
 
     if (!EnableDebugPrivilege() && !IsRunningAsAdmin()) {
-        RestartAsAdminForInjection(process->GetProcessId());
+        RestartAsAdminForInjection(process->GetProcessId(), replace);
         return true;
     }
 
@@ -316,7 +380,7 @@ bool SetProcessForeground(const Process* process)
     return false;
 }
 
-InjectOutcome injectTarget(const ScanTarget& target)
+InjectOutcome injectTarget(const ScanTarget& target, const bool replace)
 {
     if (target.kind == "wasm") {
         for (const WasmSession& session : GetWasmSessions()) {
@@ -345,7 +409,7 @@ InjectOutcome injectTarget(const ScanTarget& target)
     }
 
     std::wstring error;
-    if (!InjectInstalledDllInProcess(&process, error)) {
+    if (!InjectInstalledDllInProcess(&process, error, replace)) {
         std::wstring wine;
         std::wstring emulation;
         if (GetWineDiagnostics(wine)) {

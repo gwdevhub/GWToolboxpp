@@ -38,6 +38,7 @@ the latest version, go to the [Home Page](./) instead.
 * [Fix] Text to Speech: the settings window no longer crashes Guild Wars when the voice log has entries.
 * [Fix] Fixed a crash when drawing some settings sections.
 * [Fix] Title Tracker: fixed a use-after-free that could be hit when titles were sorted after Toolbox shut down.
+* [Minor] Launcher: `/replace` (or `--replace`) with `/quiet` or `/pid` unloads an already-injected GWToolbox before injecting the new one, so a rebuilt DLL can be tested in one command. See [Launch Options](/docs/launch_options/).
 * [Fix] Launcher: `/localdll` lists the DLL beside the exe, `/quiet` opens the launcher window to show a failed injection or missing game instead of exiting silently, and a saved DLL path is kept when that DLL is temporarily missing.
 * [Minor] Launcher: removed the `/uninstall`, `/reinstall`, `/noupdate`, `/noinstall` and `/noexecheck` flags, so scripts that use them need updating. `/install`, `/quiet` and `/localdll` remain. See [Launch Options](/docs/launch_options/).
 * [Minor] Launcher windows (character picker, settings and updates) are now drawn as web pages, using WebView2 on Windows.

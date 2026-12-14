@@ -11,6 +11,7 @@ struct Settings {
     bool install = false;
     bool asadmin = false;
     bool localdll = false;
+    bool replace = false;
     bool status = false;
     bool scan = false;
     bool json = false;

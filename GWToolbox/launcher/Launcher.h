@@ -4,4 +4,4 @@
 
 int RunLauncher(std::string startup_error = {});
 
-int InjectQuietly();
+int InjectQuietly(bool replace);

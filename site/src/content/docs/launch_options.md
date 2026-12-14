@@ -19,10 +19,12 @@ You can pass these by editing your shortcut's **Target** field, calling the exe 
 | `/asadmin` | Relaunch as administrator if not already elevated. |
 | `/localdll` | Inject the `GWToolboxdll.dll` sitting next to `GWToolbox.exe` instead of the installed copy. |
 | `/pid <process id>` | Inject into the Guild Wars process with the given PID instead of searching for one. |
+| `/replace` or `--replace` | With `/quiet` or `/pid`, if GWToolbox is already loaded in the game, unload it first and then inject the new copy. |
 
 ## Notes
 
 - `/quiet` requires Toolbox to already be installed. If it isn't, or no game can be injected into, the launcher window opens and shows the error.
+- `/replace` is mainly for developers testing a local build. It waits for the loaded copy to unload, so the game must still be running.
 - `/localdll` is mainly for developers running a local build — it loads the DLL from the launcher's own directory and ignores the installed copy.
 
 ## Examples

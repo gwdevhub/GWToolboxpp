@@ -107,17 +107,7 @@ extern "C" __declspec(dllexport) const char* GWToolboxVersion = GWTOOLBOXDLL_VER
 extern "C" __declspec(dllexport) void __cdecl Terminate()
 {
     if (thread_running) {
-        // Tell tb to close, then wait for the thread to finish.
-        GWToolbox::SignalTerminate();
-    }
-    // Wait up to 5000 ms for toolbox to clean up after itself; after that, bomb out
-    constexpr uint32_t timeout = 5000 / 16;
-    for (auto i = 0u; i < timeout && thread_running; i++) {
-        Sleep(16);
-    }
-    Sleep(16);
-    if (!is_detaching) {
-        FreeLibraryAndExitThread(dllmodule, EXIT_SUCCESS);
+        GWToolbox::RequestTerminate();
     }
 }
 

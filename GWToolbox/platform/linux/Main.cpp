@@ -52,12 +52,16 @@ void showError(const std::string& message)
 int main(int argc, char** argv)
 {
     bool quiet = false;
+    bool replace = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "/localdll") == 0) {
             SetLocalDllOnly(true);
         }
         else if (std::strcmp(argv[i], "/quiet") == 0) {
             quiet = true;
+        }
+        else if (std::strcmp(argv[i], "/replace") == 0 || std::strcmp(argv[i], "--replace") == 0) {
+            replace = true;
         }
     }
 
@@ -68,7 +72,7 @@ int main(int argc, char** argv)
     }
 
     if (quiet) {
-        return InjectQuietly();
+        return InjectQuietly(replace);
     }
     return RunLauncher();
 }

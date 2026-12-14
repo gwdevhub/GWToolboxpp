@@ -35,7 +35,7 @@ struct InjectScanResult {
 };
 
 bool InjectRemoteThread(const Process* process, LPCWSTR ImagePath, LPDWORD lpExitCode);
-bool InjectInstalledDllInProcess(const Process* process, std::wstring& error);
+bool InjectInstalledDllInProcess(const Process* process, std::wstring& error, bool replace);
 bool InjectWasmModIntoSession(const WasmSession& session, std::wstring& error);
 bool SetProcessForeground(const Process* process);
 

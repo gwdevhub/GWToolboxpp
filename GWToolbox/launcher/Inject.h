@@ -9,4 +9,4 @@ struct InjectOutcome {
     std::string message;
 };
 
-InjectOutcome injectTarget(const ScanTarget& target);
+InjectOutcome injectTarget(const ScanTarget& target, bool replace);

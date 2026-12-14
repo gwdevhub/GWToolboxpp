@@ -307,7 +307,7 @@ ScanResult ScanGuildWars()
     return result;
 }
 
-InjectOutcome injectTarget(const ScanTarget& target)
+InjectOutcome injectTarget(const ScanTarget& target, const bool replace)
 {
     if (target.kind != "native" || target.pid == 0) {
         return {false, "Only native game processes can be injected into."};
@@ -345,8 +345,9 @@ InjectOutcome injectTarget(const ScanTarget& target)
         return {false, "GWToolboxdll.dll couldn't be copied to " + staged_dll.string() + ": " + ec.message()};
     }
 
-    const CommandOutput output = runCommand({target.wine, staged_exe.string(), "/localdll", "/pid", std::to_string(target.pid), "/json"},
-                                            environmentFor(*game), kScanTimeout);
+    std::vector<std::string> arguments{target.wine, staged_exe.string(), "/localdll", "/pid", std::to_string(target.pid), "/json"};
+    if (replace) arguments.push_back("/replace");
+    const CommandOutput output = runCommand(arguments, environmentFor(*game), kScanTimeout);
     const auto reply = jsonLine(output.text);
     if (!reply || !reply->contains("ok")) {
         return {false, "GWToolbox printed no result (exit " + std::to_string(output.exit_code) + ")."};

@@ -22,6 +22,7 @@ void PrintUsage(const bool terminate)
             "    /scan                      Print the Guild Wars processes that GWToolbox can inject into, then exit\n"
             "    /json                      With /status, /scan or /pid, print the result as JSON on stdout\n\n"
             "    /pid <process id>          Process id of the target in which to inject\n"
+            "    /replace                   With /pid or /quiet, terminate an already injected GWToolbox before injecting\n"
     );
 
     if (terminate) {
@@ -71,6 +72,9 @@ void ParseCommandLine()
         }
         else if (wcscmp(arg, L"/localdll") == 0) {
             settings.localdll = true;
+        }
+        else if (wcscmp(arg, L"/replace") == 0 || wcscmp(arg, L"--replace") == 0) {
+            settings.replace = true;
         }
         else if (wcscmp(arg, L"/status") == 0) {
             settings.status = true;

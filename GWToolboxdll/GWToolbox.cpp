@@ -247,6 +247,8 @@ namespace {
 
     bool pending_detach_dll = false;
 
+    std::atomic<bool> terminate_requested = false;
+
     bool greeted = false;
 
     std::recursive_mutex initialize_mutex;
@@ -995,8 +997,16 @@ bool GWToolbox::CanTerminate()
     return modules_terminating.empty() && FontLoader::FontsLoaded() && modules_enabled.empty() && !imgui_initialized && !event_handler_attached;
 }
 
+void GWToolbox::RequestTerminate()
+{
+    terminate_requested = true;
+}
+
 void GWToolbox::Update(GW::HookStatus*)
 {
+    if (terminate_requested.exchange(false)) {
+        SignalTerminate();
+    }
     static DWORD last_tick_count;
     if (last_tick_count == 0) {
         last_tick_count = GetTickCount();

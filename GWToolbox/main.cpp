@@ -69,7 +69,7 @@ static int InjectProcessIdFromCommandLine(const std::filesystem::path& exe_path)
     }
 
     std::wstring error;
-    if (!InjectInstalledDllInProcess(&process, error)) {
+    if (!InjectInstalledDllInProcess(&process, error, settings.replace)) {
         fprintf(stderr, "InjectInstalledDllInProcess failed\n");
         if (settings.json)
             PrintInjectResult(false, error);
@@ -134,7 +134,7 @@ int WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int n
     }
 
     if (settings.quiet) {
-        return InjectQuietly();
+        return InjectQuietly(settings.replace);
     }
 
     return RunLauncher();
