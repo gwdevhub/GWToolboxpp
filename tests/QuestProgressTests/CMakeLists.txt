@@ -9,7 +9,12 @@ add_executable(QuestProgressTests
     "${CMAKE_SOURCE_DIR}/tests/QuestProgressTests/abandon_probe_tests.cpp"
     "${CMAKE_SOURCE_DIR}/tests/QuestProgressTests/chat_evidence_tests.cpp"
     "${CMAKE_SOURCE_DIR}/tests/QuestProgressTests/exporter_tests.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/QuestProgressTests/character_archive_tests.cpp"
     "${CMAKE_SOURCE_DIR}/tests/QuestProgressTests/reward_completion_producer_tests.cpp"
+    "${CMAKE_SOURCE_DIR}/GWToolboxdll/Modules/CharacterArchiveCodec.cpp"
+    "${CMAKE_SOURCE_DIR}/GWToolboxdll/Modules/CharacterArchiveStore.cpp"
+    "${CMAKE_SOURCE_DIR}/GWToolboxdll/Modules/CharacterArchiveService.cpp"
+    "${CMAKE_SOURCE_DIR}/GWToolboxdll/Modules/CharacterArchiveIngest.cpp"
     "${CMAKE_SOURCE_DIR}/GWToolboxdll/Modules/QuestChatEvidence.cpp"
     "${CMAKE_SOURCE_DIR}/GWToolboxdll/Modules/QuestProgressReducer.cpp"
     "${CMAKE_SOURCE_DIR}/GWToolboxdll/Modules/QuestProgressJsonCodec.cpp"
@@ -51,6 +56,10 @@ set_source_files_properties(
     "${CMAKE_SOURCE_DIR}/GWToolboxdll/Modules/QuestJourneyBaselineTransition.cpp"
     "${CMAKE_SOURCE_DIR}/GWToolboxdll/Modules/QuestJourneyBaselineCandidates.cpp"
     "${CMAKE_SOURCE_DIR}/GWToolboxdll/Modules/QuestProgressContractExporter.cpp"
+    "${CMAKE_SOURCE_DIR}/GWToolboxdll/Modules/CharacterArchiveCodec.cpp"
+    "${CMAKE_SOURCE_DIR}/GWToolboxdll/Modules/CharacterArchiveStore.cpp"
+    "${CMAKE_SOURCE_DIR}/GWToolboxdll/Modules/CharacterArchiveService.cpp"
+    "${CMAKE_SOURCE_DIR}/GWToolboxdll/Modules/CharacterArchiveIngest.cpp"
     "${CMAKE_SOURCE_DIR}/GWToolboxdll/Utils/AtomicJsonFile.cpp"
     PROPERTIES SKIP_PRECOMPILE_HEADERS ON
 )

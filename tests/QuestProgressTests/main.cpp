@@ -907,6 +907,7 @@ int main()
     RunAbandonProbeTests();
     RunChatEvidenceTests();
     RunContractExporterTests();
+    RunCharacterArchiveTests();
     RunRewardCompletionProducerTests();
 
     std::printf("\n%d passed, %d failed\n", g_test_passed, g_test_failed);

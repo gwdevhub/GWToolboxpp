@@ -284,6 +284,10 @@ set_source_files_properties(
     "${CMAKE_CURRENT_SOURCE_DIR}/Modules/QuestJourneyBaselineTransition.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Modules/QuestJourneyBaselineCandidates.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Modules/QuestProgressContractExporter.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Modules/CharacterArchiveCodec.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Modules/CharacterArchiveStore.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Modules/CharacterArchiveService.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Modules/CharacterArchiveIngest.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Utils/AtomicJsonFile.cpp"
     PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 

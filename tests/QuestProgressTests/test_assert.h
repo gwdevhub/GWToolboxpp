@@ -26,4 +26,5 @@ void RunJourneyBaselineServiceIngestTests();
 void RunAbandonProbeTests();
 void RunChatEvidenceTests();
 void RunContractExporterTests();
+void RunCharacterArchiveTests();
 void RunRewardCompletionProducerTests();
