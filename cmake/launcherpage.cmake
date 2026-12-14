@@ -2,7 +2,7 @@ set(GWTB_WEB_DIR "${PROJECT_SOURCE_DIR}/GWToolbox/web")
 set(GWTB_WEB_PAGE "${GWTB_WEB_DIR}/dist/index.html")
 set(GWTB_PAGES_HEADER "${PROJECT_BINARY_DIR}/generated/Pages.h")
 
-find_program(GWTB_NPM NAMES npm npm.cmd REQUIRED)
+find_program(GWTB_NPM NAMES npm.cmd npm REQUIRED)
 
 if(NOT EXISTS "${GWTB_WEB_DIR}/node_modules")
     execute_process(COMMAND "${GWTB_NPM}" ci WORKING_DIRECTORY "${GWTB_WEB_DIR}" COMMAND_ERROR_IS_FATAL ANY)
