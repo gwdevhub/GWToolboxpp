@@ -399,7 +399,36 @@ void TestStructuralBitsetAndListUsability()
         "struct_account_ok_independent");
 }
 
+void TestEmptyBitsetUsableOnlyWhenAllowed()
+{
+    const uint32_t words[2] = {0x2u, 0x1u};
+    Expect(!IsBitsetStorageUsable(nullptr, 0, 0), "eb_default_empty_unusable");
+    Expect(IsBitsetStorageUsable(nullptr, 0, 0, true), "eb_allowed_null_empty_usable");
+    Expect(IsBitsetStorageUsable(words, 0, 2, true), "eb_allowed_empty_with_buffer_usable");
+    Expect(!IsBitsetStorageUsable(nullptr, 4, 4, true), "eb_allowed_null_nonempty_unusable");
+    Expect(!IsBitsetStorageUsable(words, 4, 2, true), "eb_allowed_size_gt_capacity_unusable");
+
+    const auto empty_default = AssembleRawIdSetBitsetObservation(true, nullptr, 0, 0);
+    Expect(empty_default.context_available && !empty_default.sample_usable, "eb_obs_default_unusable");
+
+    const auto empty_allowed = AssembleRawIdSetBitsetObservation(true, nullptr, 0, 0, true);
+    Expect(empty_allowed.context_available && empty_allowed.sample_usable, "eb_obs_allowed_usable");
+    Expect(empty_allowed.value.empty(), "eb_obs_allowed_empty_value");
+
+    const auto no_context = AssembleRawIdSetBitsetObservation(false, nullptr, 0, 0, true);
+    Expect(!no_context.context_available && !no_context.sample_usable, "eb_obs_no_context_unavailable");
+
+    const auto unreadable = AssembleRawIdSetBitsetObservation(true, nullptr, 4, 4, true);
+    Expect(unreadable.context_available && !unreadable.sample_usable, "eb_obs_null_payload_unusable");
+
+    const auto oversize = AssembleRawIdSetBitsetObservation(true, words, 4, 2, true);
+    Expect(!oversize.sample_usable && oversize.value.empty(), "eb_obs_oversize_unusable");
+
+    const auto populated = AssembleRawIdSetBitsetObservation(true, words, 2, 2, true);
+    Expect(populated.sample_usable && populated.value.size() == 2, "eb_obs_populated_unchanged");
 }
+
+} // namespace
 
 void RunJourneyRawObservationTests()
 {
@@ -412,4 +441,5 @@ void RunJourneyRawObservationTests()
     TestNonFloodEventsStillIngest();
     TestCartographyUsabilityHelper();
     TestStructuralBitsetAndListUsability();
+    TestEmptyBitsetUsableOnlyWhenAllowed();
 }

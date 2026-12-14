@@ -230,6 +230,8 @@ void ApplyPresentQuestSideEvidence(
 
     bool saw_accepted = false;
     bool saw_chat_updated = false;
+    bool saw_reward = false;
+    bool saw_abandon = false;
     for (const auto& item : evidence) {
         if (item.game_quest_id != quest_id) {
             continue;
@@ -239,6 +241,12 @@ void ApplyPresentQuestSideEvidence(
         }
         else if (item.kind == EvidenceKind::ChatUpdated) {
             saw_chat_updated = true;
+        }
+        else if (item.kind == EvidenceKind::Reward || item.kind == EvidenceKind::ChatReward) {
+            saw_reward = true;
+        }
+        else if (item.kind == EvidenceKind::Abandon) {
+            saw_abandon = true;
         }
     }
 
@@ -271,6 +279,30 @@ void ApplyPresentQuestSideEvidence(
             quest.objectives,
             EvidenceKind::ChatUpdated);
         TryAppend(quest, out, std::move(event));
+    }
+
+    if (saw_reward
+        && !saw_abandon
+        && quest.state != ProgressState::CompletedObserved
+        && quest.state != ProgressState::AbandonedObserved
+        && (quest.state == ProgressState::ReadyForReward || HistoryShowsReadyForReward(quest))) {
+        quest.state = ProgressState::CompletedObserved;
+        quest.source = ProgressSource::GameEvent;
+        quest.confidence = Confidence::Probable;
+        quest.last_observed_at = observed_at;
+        quest.completed_at = observed_at;
+        auto event = MakeEvent(
+            quest_id,
+            HistoryEventType::Completed,
+            ProgressState::CompletedObserved,
+            ProgressSource::GameEvent,
+            Confidence::Probable,
+            observed_at,
+            quest.objectives,
+            EvidenceKind::Reward);
+        if (!TryAppend(quest, out, std::move(event))) {
+            out.touch_last_observed = true;
+        }
     }
 }
 
@@ -380,32 +412,24 @@ void ApplyMissingQuest(
             out.touch_last_observed = true;
             return;
         }
-        // Same-tick: still ready_for_reward. Late: unknown after presence_lost, history showed ready.
-        const bool ready_now = quest.state == ProgressState::ReadyForReward;
-        const bool late_from_unknown =
-            quest.state == ProgressState::Unknown && HistoryShowsReadyForReward(quest);
-        if (ready_now || late_from_unknown) {
-            quest.state = ProgressState::CompletedObserved;
-            quest.source = ProgressSource::GameEvent;
-            quest.confidence = Confidence::Probable;
-            quest.last_observed_at = observed_at;
-            quest.completed_at = observed_at;
-            auto event = MakeEvent(
-                quest_id,
-                HistoryEventType::Completed,
-                ProgressState::CompletedObserved,
-                ProgressSource::GameEvent,
-                Confidence::Probable,
-                observed_at,
-                quest.objectives,
-                EvidenceKind::Reward);
-            if (!TryAppend(quest, out, std::move(event))) {
-                out.touch_last_observed = true;
-            }
-            return;
+        quest.state = ProgressState::CompletedObserved;
+        quest.source = ProgressSource::GameEvent;
+        quest.confidence = Confidence::Probable;
+        quest.last_observed_at = observed_at;
+        quest.completed_at = observed_at;
+        auto event = MakeEvent(
+            quest_id,
+            HistoryEventType::Completed,
+            ProgressState::CompletedObserved,
+            ProgressSource::GameEvent,
+            Confidence::Probable,
+            observed_at,
+            quest.objectives,
+            EvidenceKind::Reward);
+        if (!TryAppend(quest, out, std::move(event))) {
+            out.touch_last_observed = true;
         }
-        AppendDiag(out, "reward evidence ignored without ready_for_reward prior progress");
-        // Fall through to unknown / presence-lost path.
+        return;
     }
 
     // Enquire-only is non-actionable (ResolveEvidence returns None).

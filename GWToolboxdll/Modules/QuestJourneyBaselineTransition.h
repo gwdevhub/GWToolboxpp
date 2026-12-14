@@ -80,7 +80,8 @@ IdSetBaselineTransitionResult TransitionIdSetJourneyBaseline(
     const std::vector<JourneyEventRecord>& existing_events,
     std::string_view kind,
     JourneyUnlockIdKind id_kind,
-    std::string_view observed_at_utc);
+    std::string_view observed_at_utc,
+    bool allow_empty_baseline = false);
 
 FlagBaselineTransitionResult TransitionHardModeJourneyBaseline(
     const RawFlagFamilyObservation& observation,

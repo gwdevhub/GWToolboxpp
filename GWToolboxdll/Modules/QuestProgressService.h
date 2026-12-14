@@ -219,6 +219,7 @@ private:
     std::vector<QuestEvidence> CollectEvidenceFrom(
         std::vector<EvidenceStamp>& pending,
         std::chrono::steady_clock::time_point steady_now);
+    void PrunePairedTerminalEvidence();
     void ExpireEvidence(std::chrono::steady_clock::time_point steady_now);
     bool SnapshotPassesIdentityBarrier(const QuestSnapshot& snap) const;
     bool JourneyFloodPassesIdentityFence(const JourneySnapshotResult& snapshot) const;

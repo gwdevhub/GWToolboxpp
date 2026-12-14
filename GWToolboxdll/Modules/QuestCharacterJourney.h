@@ -246,14 +246,19 @@ bool IsCartographyBufferUsable(
     uint32_t width,
     uint32_t height);
 
-bool IsBitsetStorageUsable(const uint32_t* words, size_t word_count, size_t capacity);
+bool IsBitsetStorageUsable(
+    const uint32_t* words,
+    size_t word_count,
+    size_t capacity,
+    bool allow_empty = false);
 bool IsListStorageUsable(const void* buffer, size_t element_count);
 
 RawIdSetFamilyObservation AssembleRawIdSetBitsetObservation(
     bool context_available,
     const uint32_t* words,
     size_t word_count,
-    size_t capacity);
+    size_t capacity,
+    bool allow_empty = false);
 
 RawIdSetFamilyObservation AssembleRawIdSetListObservation(
     bool context_available,

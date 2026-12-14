@@ -461,10 +461,12 @@ bool IsCartographyBufferUsable(
         && IsGwcaArrayStructurallyValid(bits, dword_count, capacity);
 }
 
-bool IsBitsetStorageUsable(const uint32_t* words, size_t word_count, size_t capacity)
+bool IsBitsetStorageUsable(const uint32_t* words, size_t word_count, size_t capacity, bool allow_empty)
 {
+    if (word_count == 0) {
+        return allow_empty && IsGwcaArrayStructurallyValid(words, word_count, capacity);
+    }
     return words != nullptr
-        && word_count > 0
         && IsGwcaArrayStructurallyValid(words, word_count, capacity);
 }
 
@@ -477,12 +479,13 @@ RawIdSetFamilyObservation AssembleRawIdSetBitsetObservation(
     bool context_available,
     const uint32_t* words,
     size_t word_count,
-    size_t capacity)
+    size_t capacity,
+    bool allow_empty)
 {
     if (!context_available) {
         return MakeRawIdSetFamilyObservation(false, false, {});
     }
-    if (!IsBitsetStorageUsable(words, word_count, capacity)) {
+    if (!IsBitsetStorageUsable(words, word_count, capacity, allow_empty)) {
         return MakeRawIdSetFamilyObservation(true, false, {});
     }
     std::vector<uint32_t> ids;

@@ -472,7 +472,7 @@ void TestStaleObservation()
         "stale_history_not_reordered");
 }
 
-void TestRewardWithoutReadyIsUnknown()
+void TestRewardWithoutReadyCompletesOnAbsence()
 {
     auto input1 = BaseInput(EmptyCharacter("acct/char-a"));
     input1.observed_quests.push_back(MakeObs(100, false));
@@ -481,8 +481,9 @@ void TestRewardWithoutReadyIsUnknown()
     auto input2 = BaseInput(mid.next, "2026-07-25T20:13:00.000Z");
     input2.evidence.push_back({100, EvidenceKind::Reward});
     const auto out = Reduce(input2);
-    Expect(out.next.quests.at(100).state == ProgressState::Unknown, "reward_not_ready_unknown");
-    Expect(out.next.quests.at(100).state != ProgressState::CompletedObserved, "reward_not_ready_not_complete");
+    Expect(out.next.quests.at(100).state == ProgressState::CompletedObserved, "reward_not_ready_completed");
+    Expect(out.next.quests.at(100).confidence == Confidence::Probable, "reward_not_ready_probable");
+    Expect(out.next.quests.at(100).completed_at == input2.observed_at_utc, "reward_not_ready_completed_at");
 }
 
 void TestLateAbandonEvidence()
@@ -680,7 +681,7 @@ int main()
     TestReservedStateSanitization();
     TestSyntheticFilter();
     TestStaleObservation();
-    TestRewardWithoutReadyIsUnknown();
+    TestRewardWithoutReadyCompletesOnAbsence();
     TestLateAbandonEvidence();
     TestLateRewardEvidence();
     TestLateNonMatchingEvidence();
@@ -906,6 +907,7 @@ int main()
     RunAbandonProbeTests();
     RunChatEvidenceTests();
     RunContractExporterTests();
+    RunRewardCompletionProducerTests();
 
     std::printf("\n%d passed, %d failed\n", g_test_passed, g_test_failed);
     return g_test_failed == 0 ? 0 : 1;

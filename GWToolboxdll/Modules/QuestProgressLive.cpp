@@ -275,7 +275,8 @@ JourneySnapshotResult SampleLiveJourneySnapshot(
         true,
         world->vanquished_areas.m_buffer,
         world->vanquished_areas.m_size,
-        world->vanquished_areas.m_capacity);
+        world->vanquished_areas.m_capacity,
+        true);
 
     if (const auto* player = GW::PlayerMgr::GetPlayerByID()) {
         const auto& profession_states = world->party_profession_states;

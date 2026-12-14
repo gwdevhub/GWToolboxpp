@@ -104,7 +104,8 @@ IdSetBaselineTransitionResult TransitionIdSetUnset(
     const RawIdSetFamilyObservation& observation,
     const IdSetJourneyBaseline& previous_baseline,
     const IdSetBaselineCandidate& previous_candidate,
-    std::string_view observed_at_utc)
+    std::string_view observed_at_utc,
+    bool allow_empty_baseline)
 {
     IdSetBaselineTransitionResult out;
     out.baseline = previous_baseline;
@@ -122,7 +123,7 @@ IdSetBaselineTransitionResult TransitionIdSetUnset(
     CanonicalizeSortedUniqueIds(current);
     StripZeroIds(current);
 
-    if (current.empty()) {
+    if (current.empty() && !allow_empty_baseline) {
         BreakIdSetStreak(out.candidate);
         return out;
     }
@@ -212,7 +213,8 @@ IdSetBaselineTransitionResult TransitionIdSetJourneyBaseline(
     const std::vector<JourneyEventRecord>& existing_events,
     std::string_view kind,
     JourneyUnlockIdKind id_kind,
-    std::string_view observed_at_utc)
+    std::string_view observed_at_utc,
+    bool allow_empty_baseline)
 {
     if (previous_baseline.state == JourneyBaselineSealState::Sealed) {
         return TransitionIdSetSealed(
@@ -228,7 +230,8 @@ IdSetBaselineTransitionResult TransitionIdSetJourneyBaseline(
         observation,
         previous_baseline,
         previous_candidate,
-        observed_at_utc);
+        observed_at_utc,
+        allow_empty_baseline);
 }
 
 FlagBaselineTransitionResult TransitionHardModeJourneyBaseline(

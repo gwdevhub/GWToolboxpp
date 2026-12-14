@@ -642,6 +642,165 @@ void TestNonFloodEventsUnchangedAlongsideSeal()
     Expect(character.last_map_id == 73u, "svc_nonflood_map_field");
 }
 
+JourneySnapshotResult RareFamiliesSample(
+    const SessionIdentity& id,
+    std::vector<uint32_t> heroes,
+    std::vector<uint32_t> vanquish,
+    std::vector<uint32_t> professions,
+    std::string_view observed_at)
+{
+    JourneySnapshotResult snapshot;
+    snapshot.raw_flood.observed_at = std::string(observed_at);
+    snapshot.raw_flood.heroes = MakeRawIdSetFamilyObservation(true, true, std::move(heroes));
+    snapshot.raw_flood.vanquish_areas = MakeRawIdSetFamilyObservation(true, true, std::move(vanquish));
+    snapshot.raw_flood.professions = MakeRawIdSetFamilyObservation(true, true, std::move(professions));
+    NormalizeRawJourneyFloodObservation(snapshot.raw_flood);
+    return Stamp(std::move(snapshot), id);
+}
+
+size_t CountEvents(const StoredCharacter& character, std::string_view kind)
+{
+    size_t count = 0;
+    for (const auto& event : character.journey_events) {
+        if (event.kind == kind) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+void TestEmptyBaselineSealsThenFirstUnlocksEmit()
+{
+    const auto dir = MakeTempDir();
+    auto id = PersistentId(kAcct, kCharA, "Hero");
+    QuestProgressService svc;
+    svc.Initialize();
+    svc.SetStoreDirectory(dir);
+    svc.BindIdentity(id);
+
+    for (int i = 0; i < 3; ++i) {
+        svc.IngestJourneySnapshot(RareFamiliesSample(id, {}, {}, {}, kTs));
+    }
+    const auto& sealed = ActiveCharacter(svc, id);
+    Expect(sealed.journey_baselines.heroes.state == JourneyBaselineSealState::Sealed, "eb_heroes_sealed");
+    Expect(sealed.journey_baselines.heroes.ids.empty(), "eb_heroes_empty_ids");
+    Expect(sealed.journey_baselines.vanquish_areas.state == JourneyBaselineSealState::Sealed,
+        "eb_vanq_sealed");
+    Expect(sealed.journey_baselines.vanquish_areas.ids.empty(), "eb_vanq_empty_ids");
+    Expect(sealed.journey_baselines.professions.state == JourneyBaselineSealState::Sealed,
+        "eb_prof_sealed");
+    Expect(sealed.journey_baselines.professions.ids.empty(), "eb_prof_empty_ids");
+    Expect(sealed.journey_events.empty(), "eb_seal_no_events");
+
+    svc.IngestJourneySnapshot(RareFamiliesSample(id, {5}, {22}, {3}, kTs2));
+    const auto& after = ActiveCharacter(svc, id);
+    Expect(CountEvents(after, "hero_unlock") == 1, "eb_first_hero_event");
+    Expect(CountEvents(after, "vanquish_area") == 1, "eb_first_vanquish_event");
+    Expect(CountEvents(after, "profession_unlock") == 1, "eb_first_profession_event");
+    Expect(after.journey_events.size() == 3, "eb_three_events_total");
+
+    svc.IngestJourneySnapshot(RareFamiliesSample(id, {5}, {22}, {3}, kTs3));
+    Expect(ActiveCharacter(svc, id).journey_events.size() == 3, "eb_repeat_no_duplicates");
+}
+
+void TestEmptyBaselineNeedsThreeStableSamples()
+{
+    const auto dir = MakeTempDir();
+    auto id = PersistentId(kAcct, kCharA, "Hero");
+    QuestProgressService svc;
+    svc.Initialize();
+    svc.SetStoreDirectory(dir);
+    svc.BindIdentity(id);
+
+    svc.IngestJourneySnapshot(RareFamiliesSample(id, {}, {}, {}, kTs));
+    svc.IngestJourneySnapshot(RareFamiliesSample(id, {}, {}, {}, kTs));
+    Expect(ActiveCharacter(svc, id).journey_baselines.heroes.state == JourneyBaselineSealState::Unset,
+        "ebs_two_empty_not_sealed");
+    svc.IngestJourneySnapshot(RareFamiliesSample(id, {5}, {22}, {3}, kTs2));
+    Expect(ActiveCharacter(svc, id).journey_baselines.heroes.state == JourneyBaselineSealState::Unset,
+        "ebs_nonempty_restarts_streak");
+    Expect(ActiveCharacter(svc, id).journey_events.empty(), "ebs_no_events_before_seal");
+    for (int i = 0; i < 2; ++i) {
+        svc.IngestJourneySnapshot(RareFamiliesSample(id, {5}, {22}, {3}, kTs2));
+    }
+    const auto& character = ActiveCharacter(svc, id);
+    Expect(character.journey_baselines.heroes.state == JourneyBaselineSealState::Sealed, "ebs_nonempty_sealed");
+    Expect(character.journey_baselines.heroes.ids == std::vector<uint32_t>{5}, "ebs_nonempty_ids");
+    Expect(character.journey_events.empty(), "ebs_nonempty_zero_events");
+}
+
+void TestPreexistingNonEmptySetsSealWithoutEvents()
+{
+    const auto dir = MakeTempDir();
+    auto id = PersistentId(kAcct, kCharA, "Hero");
+    QuestProgressService svc;
+    svc.Initialize();
+    svc.SetStoreDirectory(dir);
+    svc.BindIdentity(id);
+
+    for (int i = 0; i < 4; ++i) {
+        svc.IngestJourneySnapshot(RareFamiliesSample(id, {2, 9}, {7, 8}, {1, 4}, kTs));
+    }
+    const auto& character = ActiveCharacter(svc, id);
+    Expect(character.journey_baselines.heroes.state == JourneyBaselineSealState::Sealed, "pre_heroes_sealed");
+    Expect(character.journey_baselines.heroes.ids == (std::vector<uint32_t>{2, 9}), "pre_heroes_ids");
+    Expect(character.journey_baselines.vanquish_areas.ids == (std::vector<uint32_t>{7, 8}), "pre_vanq_ids");
+    Expect(character.journey_baselines.professions.ids == (std::vector<uint32_t>{1, 4}), "pre_prof_ids");
+    Expect(character.journey_events.empty(), "pre_no_spurious_events");
+
+    svc.IngestJourneySnapshot(RareFamiliesSample(id, {2, 9, 11}, {7, 8}, {1, 4}, kTs2));
+    Expect(CountEvents(ActiveCharacter(svc, id), "hero_unlock") == 1, "pre_new_hero_after_seal");
+}
+
+void TestEmptyBaselineNotAppliedToMapsAndSkills()
+{
+    const auto dir = MakeTempDir();
+    auto id = PersistentId(kAcct, kCharA, "Hero");
+    QuestProgressService svc;
+    svc.Initialize();
+    svc.SetStoreDirectory(dir);
+    svc.BindIdentity(id);
+
+    for (int i = 0; i < 4; ++i) {
+        JourneySnapshotResult snapshot;
+        snapshot.raw_flood.observed_at = kTs;
+        snapshot.raw_flood.maps = MakeRawIdSetFamilyObservation(true, true, {});
+        snapshot.raw_flood.character_skills = MakeRawIdSetFamilyObservation(true, true, {});
+        NormalizeRawJourneyFloodObservation(snapshot.raw_flood);
+        svc.IngestJourneySnapshot(Stamp(std::move(snapshot), id));
+    }
+    Expect(ActiveCharacter(svc, id).journey_baselines.maps.state == JourneyBaselineSealState::Unset,
+        "ebm_maps_not_sealed_empty");
+    Expect(ActiveCharacter(svc, id).journey_baselines.character_skills.state
+            == JourneyBaselineSealState::Unset,
+        "ebm_skills_not_sealed_empty");
+}
+
+void TestUnusableRareFamiliesNeverSealEmpty()
+{
+    const auto dir = MakeTempDir();
+    auto id = PersistentId(kAcct, kCharA, "Hero");
+    QuestProgressService svc;
+    svc.Initialize();
+    svc.SetStoreDirectory(dir);
+    svc.BindIdentity(id);
+
+    for (int i = 0; i < 4; ++i) {
+        JourneySnapshotResult snapshot;
+        snapshot.raw_flood.observed_at = kTs;
+        snapshot.raw_flood.heroes = MakeRawIdSetFamilyObservation(true, false, {});
+        snapshot.raw_flood.vanquish_areas = MakeRawIdSetFamilyObservation(true, false, {});
+        snapshot.raw_flood.professions = MakeRawIdSetFamilyObservation(false, false, {});
+        NormalizeRawJourneyFloodObservation(snapshot.raw_flood);
+        svc.IngestJourneySnapshot(Stamp(std::move(snapshot), id));
+    }
+    const auto& character = ActiveCharacter(svc, id);
+    Expect(character.journey_baselines.heroes.state == JourneyBaselineSealState::Unset, "unusable_heroes_unset");
+    Expect(character.journey_baselines.vanquish_areas.state == JourneyBaselineSealState::Unset,
+        "unusable_vanq_unset");
+    Expect(character.journey_baselines.professions.state == JourneyBaselineSealState::Unset,
+        "unusable_prof_unset");
+}
 } // namespace
 
 void RunJourneyBaselineServiceIngestTests()
@@ -658,4 +817,9 @@ void RunJourneyBaselineServiceIngestTests()
     TestNonFloodEventsUnchangedAlongsideSeal();
     TestSkillPointsServiceSealDeltaRegression();
     TestSkillPointsIdentityFenceRejectsForeignAndAwaiting();
+    TestEmptyBaselineSealsThenFirstUnlocksEmit();
+    TestEmptyBaselineNeedsThreeStableSamples();
+    TestPreexistingNonEmptySetsSealWithoutEvents();
+    TestEmptyBaselineNotAppliedToMapsAndSkills();
+    TestUnusableRareFamiliesNeverSealEmpty();
 }

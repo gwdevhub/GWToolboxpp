@@ -9,6 +9,7 @@ add_executable(QuestProgressTests
     "${CMAKE_SOURCE_DIR}/tests/QuestProgressTests/abandon_probe_tests.cpp"
     "${CMAKE_SOURCE_DIR}/tests/QuestProgressTests/chat_evidence_tests.cpp"
     "${CMAKE_SOURCE_DIR}/tests/QuestProgressTests/exporter_tests.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/QuestProgressTests/reward_completion_producer_tests.cpp"
     "${CMAKE_SOURCE_DIR}/GWToolboxdll/Modules/QuestChatEvidence.cpp"
     "${CMAKE_SOURCE_DIR}/GWToolboxdll/Modules/QuestProgressReducer.cpp"
     "${CMAKE_SOURCE_DIR}/GWToolboxdll/Modules/QuestProgressJsonCodec.cpp"

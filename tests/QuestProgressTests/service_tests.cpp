@@ -1089,7 +1089,7 @@ void TestLateEvidenceOnDetached()
         "late_detached_probable");
     Expect(svc.character_progress().quests.count(100) == 0, "late_b_unaffected");
 
-    // Reward-after-ready on detached
+    // Reward after prior presence_lost (Unknown): finalize must not synthesize absence.
     QuestProgressService svc2;
     svc2.Initialize();
     svc2.SetStoreDirectory(MakeTempDir());
@@ -1111,8 +1111,44 @@ void TestLateEvidenceOnDetached()
     rw.account_generation = FindDetached(svc2, id_a)->account_generation;
     rw.character_generation = FindDetached(svc2, id_a)->character_generation;
     svc2.IngestEvidence({rw});
-    Expect(FindDetached(svc2, id_a)->character.quests.at(400).state == ProgressState::CompletedObserved,
+    Expect(FindDetached(svc2, id_a)->character.quests.at(400).state == ProgressState::Unknown,
         "late_detached_reward");
+    Expect(FindDetached(svc2, id_a)->character.quests.at(400).confidence == Confidence::Uncertain,
+        "late_detached_reward_uncertain");
+
+    // Sibling ChatReward must not complete when another quest's Abandon finalizes detached.
+    QuestProgressService svc2b;
+    svc2b.Initialize();
+    svc2b.SetStoreDirectory(MakeTempDir());
+    svc2b.SetLockTimeoutMs(100);
+    svc2b.BindIdentity(id_a);
+    auto t1b = std::chrono::steady_clock::now();
+    svc2b.IngestSnapshot(MakeSnap(1, {Q(410, true), Q(411)}), Wall(12), t1b);
+    {
+        MutexHold hold(BuildAccountMutexName(NormalizeAccountKey(kAcct)));
+        svc2b.BindIdentity(id_b);
+    }
+    EvidenceStamp chat_rw;
+    chat_rw.game_quest_id = 410;
+    chat_rw.kind = EvidenceKind::ChatReward;
+    chat_rw.steady_at = t1b + 20ms;
+    chat_rw.account_key = id_a.account_key;
+    chat_rw.character_key = id_a.character_key;
+    chat_rw.account_generation = FindDetached(svc2b, id_a)->account_generation;
+    chat_rw.character_generation = FindDetached(svc2b, id_a)->character_generation;
+    EvidenceStamp ab_sib;
+    ab_sib.game_quest_id = 411;
+    ab_sib.kind = EvidenceKind::Abandon;
+    ab_sib.steady_at = t1b + 21ms;
+    ab_sib.account_key = id_a.account_key;
+    ab_sib.character_key = id_a.character_key;
+    ab_sib.account_generation = FindDetached(svc2b, id_a)->account_generation;
+    ab_sib.character_generation = FindDetached(svc2b, id_a)->character_generation;
+    svc2b.IngestEvidence({chat_rw, ab_sib});
+    Expect(FindDetached(svc2b, id_a)->character.quests.at(410).state != ProgressState::CompletedObserved,
+        "late_detached_mix_no_complete");
+    Expect(FindDetached(svc2b, id_a)->character.quests.at(411).state == ProgressState::AbandonedObserved,
+        "late_detached_mix_abandon");
 
     // Expired evidence
     QuestProgressService svc3;

@@ -893,13 +893,17 @@ bool QuestProgressService::ApplyEvidenceToCharacter(
         return false;
     }
 
-    std::unordered_set<uint32_t> actionable;
+    std::unordered_set<uint32_t> force_absent;
+    std::vector<QuestEvidence> abandon_evidence;
+    abandon_evidence.reserve(evidence.size());
     for (const auto& e : evidence) {
-        if (e.kind == EvidenceKind::Abandon || e.kind == EvidenceKind::Reward || e.kind == EvidenceKind::ChatReward) {
-            actionable.insert(e.game_quest_id);
+        if (e.kind != EvidenceKind::Abandon) {
+            continue;
         }
+        force_absent.insert(e.game_quest_id);
+        abandon_evidence.push_back(e);
     }
-    if (actionable.empty()) {
+    if (abandon_evidence.empty()) {
         return false;
     }
 
@@ -908,9 +912,9 @@ bool QuestProgressService::ApplyEvidenceToCharacter(
     input.observed_at_utc = observed_at;
     input.session_gap = false;
     input.treat_as_stale_if_older = true;
-    input.evidence = evidence;
+    input.evidence = std::move(abandon_evidence);
     for (const auto& [quest_id, quest] : target_character.quests) {
-        if (actionable.count(quest_id)) {
+        if (force_absent.count(quest_id)) {
             continue;
         }
         if (quest.state == ProgressState::AbandonedObserved
@@ -946,7 +950,9 @@ bool QuestProgressService::ApplyEvidenceToCharacter(
     pending.erase(
         std::remove_if(
             pending.begin(), pending.end(),
-            [&](const EvidenceStamp& e) { return actionable.count(e.game_quest_id) != 0; }),
+            [&](const EvidenceStamp& e) {
+                return e.kind == EvidenceKind::Abandon && force_absent.count(e.game_quest_id) != 0;
+            }),
         pending.end());
     return out.semantic_changed || out.touch_last_observed;
 }
@@ -1065,6 +1071,28 @@ void QuestProgressService::ExpireEvidence(std::chrono::steady_clock::time_point 
     }
 }
 
+void QuestProgressService::PrunePairedTerminalEvidence()
+{
+    const auto paired = [&](const EvidenceStamp& e) {
+        const auto it = character_.quests.find(e.game_quest_id);
+        if (it == character_.quests.end()) {
+            return false;
+        }
+        if ((e.kind == EvidenceKind::Reward || e.kind == EvidenceKind::ChatReward)
+            && it->second.state == ProgressState::CompletedObserved) {
+            return true;
+        }
+        if (e.kind == EvidenceKind::Abandon
+            && it->second.state == ProgressState::AbandonedObserved) {
+            return true;
+        }
+        return false;
+    };
+    pending_evidence_.erase(
+        std::remove_if(pending_evidence_.begin(), pending_evidence_.end(), paired),
+        pending_evidence_.end());
+}
+
 std::vector<QuestEvidence> QuestProgressService::CollectEvidenceFrom(
     std::vector<EvidenceStamp>& pending,
     std::chrono::steady_clock::time_point steady_now)
@@ -1162,6 +1190,7 @@ void QuestProgressService::ReduceFromSnapshot(
         }
     }
 
+    PrunePairedTerminalEvidence();
     SyncCharacterIntoAccountStore();
 }
 
@@ -1212,7 +1241,8 @@ void QuestProgressService::ApplyCharacterJourneyBaselineTransitions(
                                   IdSetJourneyBaseline& baseline,
                                   IdSetBaselineCandidate& candidate,
                                   std::string_view kind,
-                                  JourneyUnlockIdKind id_kind) {
+                                  JourneyUnlockIdKind id_kind,
+                                  bool allow_empty_baseline = false) {
         const auto previous_baseline = baseline;
         auto step = TransitionIdSetJourneyBaseline(
             observation,
@@ -1221,7 +1251,8 @@ void QuestProgressService::ApplyCharacterJourneyBaselineTransitions(
             stored.journey_events,
             kind,
             id_kind,
-            raw_flood.observed_at);
+            raw_flood.observed_at,
+            allow_empty_baseline);
         baseline = std::move(step.baseline);
         candidate = std::move(step.candidate);
         if (baseline != previous_baseline) {
@@ -1251,19 +1282,22 @@ void QuestProgressService::ApplyCharacterJourneyBaselineTransitions(
         stored.journey_baselines.heroes,
         candidates.heroes,
         "hero_unlock",
-        JourneyUnlockIdKind::Hero);
+        JourneyUnlockIdKind::Hero,
+        true);
     apply_id_set(
         raw_flood.professions,
         stored.journey_baselines.professions,
         candidates.professions,
         "profession_unlock",
-        JourneyUnlockIdKind::Profession);
+        JourneyUnlockIdKind::Profession,
+        true);
     apply_id_set(
         raw_flood.vanquish_areas,
         stored.journey_baselines.vanquish_areas,
         candidates.vanquish_areas,
         "vanquish_area",
-        JourneyUnlockIdKind::Map);
+        JourneyUnlockIdKind::Map,
+        true);
 
     {
         const auto previous_baseline = stored.journey_baselines.hard_mode;
