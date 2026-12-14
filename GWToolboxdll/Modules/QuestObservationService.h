@@ -72,20 +72,22 @@ public:
     void Update(float delta);
     void SignalTerminate();
     void Terminate();
+    void PauseCollection();
+    void ResumeCollection();
+
+    [[nodiscard]] bool HasCallbacksRegistered() const { return callbacks_registered_; }
 
     std::shared_ptr<const LiveQuestView> AcquireSnapshot() const;
 
-    // Force a complete post-bind re-observation (quest log + active + mission).
     void RequestFullRefresh();
 
-    // Drain owned evidence stamps (abandon/reward/enquire). Callbacks never reduce/I/O.
     void DrainPendingEvidence(std::vector<QuestEvidenceStamp>& out);
 
-    // Drain timed map-clear journey hints (dungeon/mission complete UI).
     void DrainPendingJourneyHints(std::vector<JourneyMilestoneHint>& out);
 
-    // kLogout observed (character select / session end) — not map-load.
     bool ConsumeLogoutSignal();
+    [[nodiscard]] bool MapLoadLatched() const { return map_load_latched_; }
+    void DiscardPendingSessionSignals();
 
 private:
     static constexpr GW::Constants::QuestID custom_marker_quest_id =
@@ -128,6 +130,7 @@ private:
     bool active_quest_dirty_ = false;
     bool mission_objectives_dirty_ = false;
     bool loading_transition_pending_ = false;
+    bool map_load_latched_ = false;
     bool request_cycle_reset_pending_ = false;
     bool published_loading_invalid_ = false;
 

@@ -907,6 +907,9 @@ int main()
     RunAbandonProbeTests();
     RunChatEvidenceTests();
     RunContractExporterTests();
+    RunExportIndependenceTests();
+    RunExportRequestSessionTests();
+    RunExportCharacterFoldersTests();
     RunCharacterArchiveTests();
     RunCharacterInventoryArchiveTests();
     RunCharacterAccountStorageArchiveTests();

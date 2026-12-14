@@ -1,10 +1,10 @@
 #pragma once
 
 #include <ToolboxWindow.h>
-#include <Modules/HallOfMonumentsModule.h>
 #include <Modules/QuestObservationService.h>
-#include <Modules/QuestProgressService.h>
 #include <Utils/EncString.h>
+
+#include <GWCA/Constants/QuestIDs.h>
 
 #include <memory>
 #include <unordered_map>
@@ -29,9 +29,7 @@ public:
     [[nodiscard]] const char* Icon() const override { return ICON_FA_LIST; }
 
     void Initialize() override;
-    void Update(float delta) override;
     void Draw(IDirect3DDevice9* pDevice) override;
-    void SignalTerminate() override;
     void Terminate() override;
 
 private:
@@ -55,19 +53,11 @@ private:
 
     void ClearDecodeCache();
     void SyncDecodeCache(const LiveQuestView& view);
-    void ExportContractV1();
-    void MaybeRefreshHallOfMonuments();
     GuiUtils::EncString& NameDecoder(GW::Constants::QuestID quest_id, const std::wstring& encoded);
     GuiUtils::EncString& QuestObjectiveDecoder(GW::Constants::QuestID quest_id, size_t index, const std::wstring& encoded);
     GuiUtils::EncString& MissionObjectiveDecoder(uint32_t objective_id, const std::wstring& encoded);
 
-    QuestObservationService observation_;
-    QuestProgress::QuestProgressService progress_;
-    HallOfMonumentsAchievements hom_achievements_;
-    std::wstring hom_requested_character_;
-    std::string hom_ingested_fingerprint_;
     uint64_t cached_revision_ = 0;
-    bool terminating_ = false;
 
     std::unordered_map<GW::Constants::QuestID, std::unique_ptr<GuiUtils::EncString>> name_decoders_;
     std::unordered_map<ObjectiveKey, std::unique_ptr<GuiUtils::EncString>, ObjectiveKeyHash> quest_objective_decoders_;

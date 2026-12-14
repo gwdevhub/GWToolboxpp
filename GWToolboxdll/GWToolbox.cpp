@@ -38,6 +38,7 @@
 #include <Modules/GwDatModule.h>
 #include <Modules/HallOfMonumentsModule.h>
 #include <Modules/InventoryManager.h>
+#include <Modules/QuestProgressExportModule.h>
 #include <Modules/ItemDescriptionHandler.h>
 #include <Modules/Resources.h>
 #include <Modules/SplashScreenModule.h>
@@ -1295,6 +1296,7 @@ void GWToolbox::UpdateInitialising(float)
     ToggleModule(ChatSettings::Instance());
     ToggleModule(InventoryManager::Instance());
     ToggleModule(HallOfMonumentsModule::Instance());
+    ToggleModule(QuestProgressExportModule::Instance());
     ToggleModule(SettingsWindow::Instance());
     ToggleModule(AgentAppearanceWindow::Instance());
 
