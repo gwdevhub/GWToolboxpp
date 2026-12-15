@@ -30,63 +30,64 @@ bool RestartAsAdminForInjection(const uint32_t target_pid, const bool replace)
     return RestartAsAdmin(args);
 }
 
-constexpr DWORD remote_wait_ms = 15000;
+constexpr DWORD remote_wait_ms = 2000;
+constexpr ULONGLONG unload_wait_ms = 10000;
 
-std::optional<uintptr_t> FindRemoteExport(const Process* process, const uintptr_t base, const char* name)
+std::optional<uintptr_t> FindRemoteExport(const Process* process, const ProcessModule& module, const char* name)
 {
     IMAGE_DOS_HEADER dos{};
-    if (!process->Read(base, &dos, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE) return std::nullopt;
     IMAGE_NT_HEADERS nt{};
-    if (!process->Read(base + dos.e_lfanew, &nt, sizeof(nt)) || nt.Signature != IMAGE_NT_SIGNATURE) return std::nullopt;
-    const auto& exports_dir = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
-    if (exports_dir.VirtualAddress == 0) return std::nullopt;
+    if (!process->Read(module.base, &dos, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE) return std::nullopt;
+    if (!process->Read(module.base + dos.e_lfanew, &nt, sizeof(nt)) || nt.Signature != IMAGE_NT_SIGNATURE) return std::nullopt;
+    const IMAGE_DATA_DIRECTORY& dir = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    if (dir.VirtualAddress == 0 || dir.VirtualAddress + dir.Size > nt.OptionalHeader.SizeOfImage) return std::nullopt;
+
     IMAGE_EXPORT_DIRECTORY exports{};
-    if (!process->Read(base + exports_dir.VirtualAddress, &exports, sizeof(exports))) return std::nullopt;
+    if (!process->Read(module.base + dir.VirtualAddress, &exports, sizeof(exports))) return std::nullopt;
+    if (exports.NumberOfNames > 4096 || exports.NumberOfFunctions > 65536) return std::nullopt;
 
     for (DWORD i = 0; i < exports.NumberOfNames; i++) {
         DWORD name_rva = 0;
         WORD ordinal = 0;
-        if (!process->Read(base + exports.AddressOfNames + i * sizeof(DWORD), &name_rva, sizeof(name_rva))) continue;
-        if (!process->Read(base + exports.AddressOfNameOrdinals + i * sizeof(WORD), &ordinal, sizeof(ordinal))) continue;
+        if (!process->Read(module.base + exports.AddressOfNames + i * sizeof(DWORD), &name_rva, sizeof(name_rva))) return std::nullopt;
+        if (!process->Read(module.base + exports.AddressOfNameOrdinals + i * sizeof(WORD), &ordinal, sizeof(ordinal))) return std::nullopt;
+        if (ordinal >= exports.NumberOfFunctions) return std::nullopt;
         char exported[32] = {};
-        if (!process->Read(base + name_rva, exported, sizeof(exported) - 1)) continue;
+        if (!process->Read(module.base + name_rva, exported, sizeof(exported) - 1)) continue;
         if (strcmp(exported, name) != 0) continue;
         DWORD function_rva = 0;
-        if (!process->Read(base + exports.AddressOfFunctions + ordinal * sizeof(DWORD), &function_rva, sizeof(function_rva))) return std::nullopt;
-        return base + function_rva;
+        if (!process->Read(module.base + exports.AddressOfFunctions + ordinal * sizeof(DWORD), &function_rva, sizeof(function_rva))) return std::nullopt;
+        if (function_rva == 0 || (function_rva >= dir.VirtualAddress && function_rva < dir.VirtualAddress + dir.Size)) return std::nullopt;
+        return module.base + function_rva;
     }
     return std::nullopt;
 }
 
 bool TerminateAttachedDll(const Process* process, const ProcessModule& module, std::wstring& error)
 {
-    const auto terminate = FindRemoteExport(process, module.base, "Terminate");
-    if (!terminate) return error = L"The running GWToolbox doesn't export Terminate, so it can't be replaced. Close Guild Wars and inject again.", false;
+    const auto terminate = FindRemoteExport(process, module, "Terminate");
+    if (!terminate) return error = L"The running GWToolboxdll.dll doesn't export Terminate, so it can't be replaced. Close Guild Wars and inject again.", false;
 
+    fprintf(stderr, "replace: asking the running GWToolboxdll to terminate at 0x%llx\n", static_cast<unsigned long long>(*terminate));
     const HANDLE thread = CreateRemoteThread(process->GetHandle(), nullptr, 0, reinterpret_cast<LPTHREAD_START_ROUTINE>(*terminate), nullptr, 0, nullptr);
     if (thread == nullptr) return error = std::format(L"CreateRemoteThread failed ({})", GetLastError()), false;
     const DWORD wait = WaitForSingleObject(thread, remote_wait_ms);
     CloseHandle(thread);
+    fprintf(stderr, "replace: Terminate returned (wait result %lu)\n", wait);
     if (wait != WAIT_OBJECT_0) return error = L"The running GWToolbox didn't finish terminating in time.", false;
 
-    const ULONGLONG deadline = GetTickCount64() + remote_wait_ms;
+    fprintf(stderr, "replace: waiting for the old GWToolboxdll to unload\n");
+    const ULONGLONG started = GetTickCount64();
+    const ULONGLONG deadline = started + unload_wait_ms;
     ProcessModule still_loaded;
     for (;;) {
-        HMODULE handles[1024];
-        DWORD needed = 0;
-        if (!EnumProcessModules(process->GetHandle(), handles, sizeof(handles), &needed)) {
-            if (WaitForSingleObject(process->GetHandle(), 1000) == WAIT_OBJECT_0) {
-                return error = L"Guild Wars closed while the running GWToolbox was unloading.", false;
-            }
-        }
-        else if (!process->GetModule(&still_loaded, L"GWToolboxdll.dll")) {
-            break;
-        }
-        if (GetTickCount64() > deadline) {
-            return error = L"The running GWToolbox didn't unload in time.", false;
-        }
+        const bool found = process->GetModule(&still_loaded, L"GWToolboxdll.dll");
+        const DWORD list_error = process->GetLastErrorCode();
+        if (!found && list_error == 0) break;
+        if (GetTickCount64() > deadline) return error = L"The running GWToolbox didn't unload in time.", false;
         Sleep(50);
     }
+    fprintf(stderr, "replace: old GWToolboxdll unloaded after %llu ms\n", GetTickCount64() - started);
     return true;
 }
 
@@ -283,8 +284,12 @@ bool InjectInstalledDllInProcess(const Process* process, std::wstring& error, co
     if (!PathGetExeFileName(exe_filename)) return error = L"PathGetExeFileName failed", false;
 
     error.clear();
+    fprintf(stderr, "inject: checking process %lu for a loaded GWToolboxdll\n", process->GetProcessId());
     ProcessModule module;
-    if (process->GetModule(&module, L"GWToolboxdll.dll")) {
+    const bool already_loaded = process->GetModule(&module, L"GWToolboxdll.dll");
+    if (const DWORD module_error = process->GetLastErrorCode())
+        return error = std::format(L"Couldn't list the modules of this Guild Wars (error {}).", module_error), false;
+    if (already_loaded) {
         if (!replace) return error = L"GWToolbox is already running in this process", true;
         if (!TerminateAttachedDll(process, module, error)) return false;
     }
@@ -297,6 +302,7 @@ bool InjectInstalledDllInProcess(const Process* process, std::wstring& error, co
     const fs::path dllpath = FindInstalledDll();
     if (dllpath.empty()) return error = L"GWToolbox isn't installed yet. Install it from the launcher first.", false;
 
+    fprintf(stderr, "inject: loading %ls\n", dllpath.c_str());
     DWORD ExitCode;
     if (!InjectRemoteThread(process, dllpath.wstring().c_str(), &ExitCode)) return error = std::format(L"InjectRemoteThread failed (ExitCode: {})", ExitCode), false;
     if (!exists(dllpath))
@@ -479,7 +485,12 @@ bool InjectRemoteThread(const Process* process, const LPCWSTR ImagePath, LPDWORD
         return FALSE;
     }
 
-    const DWORD Reason = WaitForSingleObject(hThread, INFINITE);
+    const DWORD Reason = WaitForSingleObject(hThread, remote_wait_ms);
+    if (Reason == WAIT_TIMEOUT) {
+        fprintf(stderr, "The game didn't finish loading GWToolboxdll.dll within %lu seconds\n", remote_wait_ms / 1000);
+        CloseHandle(hThread);
+        return FALSE;
+    }
     if (Reason != WAIT_OBJECT_0) {
         fprintf(stderr, "WaitForSingleObject failed {reason: %lu, error: %lu}\n", Reason, GetLastError());
         CloseHandle(hThread);

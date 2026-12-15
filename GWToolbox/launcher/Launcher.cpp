@@ -285,7 +285,7 @@ private:
             launcher_.join();
         }
         launcher_ = std::thread([this, target, reply, alive = alive_] {
-            const InjectOutcome outcome = injectTarget(target, false);
+            const InjectOutcome outcome = injectTarget(target, true);
             runOnUiThread([this, reply, outcome, alive] {
                 if (*alive) {
                     finishLaunch(reply, outcome);

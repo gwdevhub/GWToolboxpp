@@ -167,9 +167,7 @@ bool Process::GetModule(ProcessModule* module)
 
 bool Process::GetModule(ProcessModule* module, const wchar_t* module_name) const
 {
-    // Cleanup:
-    // Figure out which rights are needed and assert it.
-
+    m_last_error = 0;
     DWORD cbNeeded;
     if (!EnumProcessModules(m_hProcess, nullptr, 0, &cbNeeded)) {
         m_last_error = GetLastError();
