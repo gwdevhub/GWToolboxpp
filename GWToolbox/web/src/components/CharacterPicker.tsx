@@ -3,6 +3,15 @@ import { call } from '../bridge';
 import type { LauncherState } from '../types';
 import { Button } from './Button';
 
+function copyText(text: string) {
+    const area = document.createElement('textarea');
+    area.value = text;
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+}
+
 export function CharacterPicker({ state }: { state: LauncherState }) {
     const [selected, setSelected] = useState(state.selected);
 
@@ -35,7 +44,14 @@ export function CharacterPicker({ state }: { state: LauncherState }) {
                 </div>
             </fieldset>
             {!state.installed && <p className="warning m-0 text-xs">Install GWToolbox to launch a character.</p>}
-            {state.error && <p className="warning m-0 whitespace-pre-line text-[11px]">{state.error}</p>}
+            {state.error && (
+                <p className="warning m-0 whitespace-pre-line text-[11px]">
+                    {state.error}{' '}
+                    <button type="button" className="cursor-pointer bg-transparent p-0 text-[inherit] underline" onClick={() => copyText(state.error)}>
+                        Copy
+                    </button>
+                </p>
+            )}
         </section>
     );
 }
