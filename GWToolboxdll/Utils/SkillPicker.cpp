@@ -277,7 +277,7 @@ namespace {
 }
 
 namespace SkillPicker {
-    bool MultiSelect(const char* label, std::vector<GW::Constants::SkillID>& selected, const char* empty_preview)
+    bool MultiSelect(const char* label, std::vector<GW::Constants::SkillID>& selected, const char* empty_preview, const SkillPickerFlags flags)
     {
         const auto id = ImGui::GetID(label);
         auto& state = states[id];
@@ -299,15 +299,18 @@ namespace SkillPicker {
         for (const auto skill_id : selected) {
             if (shown == preview_icon_limit) break;
             if (!FindOption(skill_id)) continue;
-            DrawSkillImage(dl, skill_id, ImVec2(x, icon_top), icon_size);
+            const ImVec2 icon_min(x, icon_top);
+            DrawSkillImage(dl, skill_id, icon_min, icon_size);
+            if (ImGui::IsMouseHoveringRect(icon_min, ImVec2(icon_min.x + icon_size, icon_min.y + icon_size))) {
+                ImGui::SetTooltip("%s", Resources::GetSkillName(skill_id)->string().c_str());
+            }
             x += icon_size + ImGui::GetStyle().ItemInnerSpacing.x;
             shown++;
         }
-        const auto preview = selected.empty() ? std::string(empty_preview) : std::format("{} selected", selected.size());
+        const bool show_count = !selected.empty() && !(flags & SkillPickerFlags_NoSelectedCount);
+        const auto preview = selected.empty() ? std::string(empty_preview) : show_count ? std::format("{} selected", selected.size()) : std::string();
         dl->AddText(ImVec2(x, top_left.y + (height - ImGui::GetTextLineHeight()) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), preview.c_str());
 
-        ImGui::SameLine();
-        ImGui::TextUnformatted(label);
 
         if (clicked) ImGui::OpenPopup(popup_id.c_str());
         bool changed = false;
