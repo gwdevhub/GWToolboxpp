@@ -158,7 +158,7 @@ namespace {
     void UpdateBoundsLines();                                                             // forward decl (early)
     void EnsureLightweightMapInfo(GW::Constants::MapID map_id, const char* caller = "?"); // forward decl (early)
     const CachedMapInfo* GetCachedMapInfo(GW::Constants::MapID map_id);                   // forward decl (early)
-    uint32_t GetMapFileId(GW::Constants::MapID map_id);                                   // forward decl (early)
+    uint32_t GetMapFileId(GW::Constants::MapID map_id, GW::Constants::InstanceType instance = GW::Constants::InstanceType::Outpost);
     bool GamePosToWorldMapForMap(const GW::Vec2f& game_pos, GW::Constants::MapID map_id,
         const Pathing::Vec2f& game_bounds_min, const Pathing::Vec2f& game_bounds_max,
         GW::Vec2f& world_map_pos); // forward decl (early)
@@ -415,7 +415,7 @@ namespace {
     };
     std::vector<PortalPair> FindPortalPairs(GW::Constants::MapID map_a, GW::Constants::MapID map_b); // forward decl
     const struct CachedMapInfo* GetCachedMapInfo(GW::Constants::MapID map_id);                       // forward decl
-    uint32_t GetMapFileId(GW::Constants::MapID map_id);                                              // forward decl
+    uint32_t GetMapFileId(GW::Constants::MapID map_id, GW::Constants::InstanceType instance);
     GW::GamePos ToCurrentMapCoords(const GW::GamePos& pos, GW::Constants::MapID src_map);            // forward decl
 
     Pathing::MilePath* LoadMapFromDAT(GW::Constants::MapID map_id, bool allow_load)
@@ -2310,18 +2310,18 @@ namespace {
 
     // Maps whose outpost shares the explorable's MapID but loads a different map file (the constant table holds the
     // explorable file; the outpost's kLoadMapContext file_name doesn't decode, so the runtime override can't catch it).
-    constexpr std::pair<GW::Constants::MapID, uint32_t> outpost_file_id_overrides[] = {
-        {GW::Constants::MapID::Domain_of_Anguish, 0x3452b}, // outpost = shared torment gate room; explorable = 0x3584f
+    struct FileIds {
+        FileIds(uint32_t outpost_file_id, uint32_t explorable_file_id = 0)
+            : outpost(outpost_file_id), explorable(explorable_file_id) {}
+        uint32_t outpost;
+        uint32_t explorable;
+    };
+    const std::map<GW::Constants::MapID, FileIds> file_id_overrides = {
+        {GW::Constants::MapID::Domain_of_Anguish, {0x3452b, 0x3584f}},
     };
 
-    uint32_t GetMapFileId(GW::Constants::MapID map_id)
+    uint32_t ResolveMapFileId(GW::Constants::MapID map_id)
     {
-        if (map_id == GW::Map::GetMapID() && GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost) {
-            for (const auto& [mid, outpost_fid] : outpost_file_id_overrides) {
-                if (mid == map_id) return outpost_fid;
-            }
-        }
-
         // Check runtime lookup table (populated from constant_maps_info + StoC packets)
         auto it = map_id_to_file_hash.find(map_id);
         if (it != map_id_to_file_hash.end()) return it->second;
@@ -2378,6 +2378,15 @@ namespace {
         uint32_t result = runtime_fid ? runtime_fid : constant_fid;
         if (result) map_id_to_file_hash[map_id] = result;
         return result;
+    }
+
+    uint32_t GetMapFileId(GW::Constants::MapID map_id, GW::Constants::InstanceType instance)
+    {
+        if (const auto found = file_id_overrides.find(map_id); found != file_id_overrides.end()) {
+            if (instance == GW::Constants::InstanceType::Outpost && found->second.outpost) return found->second.outpost;
+            if (instance != GW::Constants::InstanceType::Outpost && found->second.explorable) return found->second.explorable;
+        }
+        return ResolveMapFileId(map_id);
     }
 
     uint32_t map_load_generation = 0;
@@ -2734,9 +2743,9 @@ void PathfindingWindow::Terminate()
     astar = nullptr;
 }
 
-uint32_t PathfindingWindow::GetMapFileId(GW::Constants::MapID map_id)
+uint32_t PathfindingWindow::GetMapFileId(GW::Constants::MapID map_id, GW::Constants::InstanceType instance)
 {
-    return ::GetMapFileId(map_id);
+    return ::GetMapFileId(map_id, instance);
 }
 
 void PathfindingWindow::SetFrom(const GW::GamePos& pos)

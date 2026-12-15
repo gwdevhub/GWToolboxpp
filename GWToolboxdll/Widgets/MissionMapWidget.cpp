@@ -1,5 +1,6 @@
 #include "stdafx.h"
 
+#include <GWCA/Context/CharContext.h>
 #include <GWCA/Context/GameplayContext.h>
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameEntities/Agent.h>
@@ -112,7 +113,9 @@ namespace {
     bool GamePosToMissionMapScreenPos(const GW::GamePos& game_map_position, GW::Vec2f& screen_coords)
     {
         GW::Vec2f world_map_pos;
-        return WorldMapWidget::GamePosToWorldMap(game_map_position, world_map_pos) && WorldMapCoordsToMissionMapScreenPos(world_map_pos, screen_coords);
+        const auto char_context = GW::GetCharContext();
+        if (!char_context) return false;
+        return WorldMapWidget::GamePosToWorldMap(game_map_position, world_map_pos, (GW::Constants::MapID)0, char_context->observe_map_type) && WorldMapCoordsToMissionMapScreenPos(world_map_pos, screen_coords);
     }
 
     // Invert the game->screen basis so a screen click maps back to game coords.

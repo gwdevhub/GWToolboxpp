@@ -130,13 +130,17 @@ namespace GW {
                 || (map_info->flags & bogus_area_info_flags) == bogus_area_info_flags || (map_info->flags & debug_area_info_flag) != 0);
         }
 
-        bool GetMapWorldMapBounds(GW::AreaInfo* map, ImRect* out)
+        bool GetMapWorldMapBounds(GW::AreaInfo* map, ImRect* out, GW::Constants::InstanceType observed)
         {
             if (!map) return false;
-            auto bounds = &map->icon_start_x;
-            if (*bounds == 0) bounds = &map->icon_start_x_dupe;
+            const auto is_empty = [](const auto* rect) {
+                return rect[0] == 0 && rect[1] == 0 && rect[2] == 0 && rect[3] == 0;
+            };
+            const auto* primary = &map->icon_start_x;
+            const auto* dupe = &map->icon_start_x_dupe;
+            const bool use_dupe = observed == GW::Constants::InstanceType::Outpost ? is_empty(primary) : !is_empty(dupe);
+            const auto* bounds = use_dupe ? dupe : primary;
 
-            // NB: Even though area info holds map bounds as uints, the world map uses signed floats anyway - a cast should be fine here.
             *out = {{static_cast<float>(bounds[0]), static_cast<float>(bounds[1])}, {static_cast<float>(bounds[2]), static_cast<float>(bounds[3])}};
             return true;
         }

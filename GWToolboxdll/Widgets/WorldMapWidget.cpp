@@ -865,7 +865,7 @@ namespace {
 
     // World-map mid point for `map_id` (game bounds from the cached DAT) — the single
     // anchor both conversions share.
-    bool GetMapWorldAnchor(GW::Constants::MapID map_id, GW::Vec2f& mid_out)
+    bool GetMapWorldAnchor(GW::Constants::MapID map_id, GW::Constants::InstanceType instance, GW::Vec2f& mid_out)
     {
         if ((uint32_t)map_id == 0) map_id = GW::Map::GetMapID();
 
@@ -878,38 +878,38 @@ namespace {
         }
         else {
             Pathing::Vec2f bmin, bmax;
-            if (!Pathing::GetMapGameBoundsFromDAT(PathfindingWindow::GetMapFileId(map_id), bmin, bmax)) return false;
+            if (!Pathing::GetMapGameBoundsFromDAT(PathfindingWindow::GetMapFileId(map_id, instance), bmin, bmax)) return false;
             game_min = {bmin.x, bmin.y};
             game_max = {bmax.x, bmax.y};
         }
 
         const auto area_info = GW::Map::GetMapInfo(map_id);
         ImRect map_bounds;
-        if (!area_info || !GW::Map::GetMapWorldMapBounds(area_info, &map_bounds)) return false;
+        if (!GW::Map::GetMapWorldMapBounds(area_info, &map_bounds, instance)) return false;
 
         mid_out = {
             map_bounds.Min.x - (game_min.x / gwinches_per_unit),
-            map_bounds.Min.y + (game_max.y / gwinches_per_unit) + 1.f,
+            map_bounds.Min.y + (game_max.y / gwinches_per_unit),
         };
         return true;
     }
 } // namespace
 
-bool WorldMapWidget::WorldMapToGamePos(const GW::Vec2f& world_map_pos, GW::GamePos& game_map_pos, GW::Constants::MapID map_id)
+bool WorldMapWidget::WorldMapToGamePos(const GW::Vec2f& world_map_pos, GW::GamePos& game_map_pos, GW::Constants::MapID map_id, GW::Constants::InstanceType instance)
 {
     GW::Vec2f mid;
-    if (!GetMapWorldAnchor(map_id, mid)) return false;
+    if (!GetMapWorldAnchor(map_id, instance, mid)) return false;
 
     game_map_pos.x = (world_map_pos.x - mid.x) * gwinches_per_unit;
     game_map_pos.y = (world_map_pos.y - mid.y) * gwinches_per_unit * -1.f; // Invert Y axis
     return true;
 }
 
-bool WorldMapWidget::GamePosToWorldMap(const GW::GamePos& game_map_pos, GW::Vec2f& world_map_pos, GW::Constants::MapID map_id)
+bool WorldMapWidget::GamePosToWorldMap(const GW::GamePos& game_map_pos, GW::Vec2f& world_map_pos, GW::Constants::MapID map_id, GW::Constants::InstanceType instance)
 {
     if (game_map_pos.x == INFINITY || game_map_pos.y == INFINITY) return false;
     GW::Vec2f mid;
-    if (!GetMapWorldAnchor(map_id, mid)) return false;
+    if (!GetMapWorldAnchor(map_id, instance, mid)) return false;
 
     world_map_pos.x = (game_map_pos.x / gwinches_per_unit) + mid.x;
     world_map_pos.y = ((game_map_pos.y * -1.f) / gwinches_per_unit) + mid.y; // Inverted Y axis

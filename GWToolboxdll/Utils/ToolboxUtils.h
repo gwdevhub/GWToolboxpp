@@ -1,4 +1,5 @@
 #pragma once
+#include <GWCA/Constants/Constants.h>
 #include <GWCA/Managers/UIMgr.h>
 #include <GWCA/Managers/StoCMgr.h>
 #include <GWCA/GameEntities/Attribute.h>
@@ -145,7 +146,7 @@ namespace GW {
 namespace GW {
     namespace Map {
         GW::Array<GW::MapProp*>* GetMapProps();
-        bool GetMapWorldMapBounds(GW::AreaInfo* map, ImRect* out);
+        bool GetMapWorldMapBounds(GW::AreaInfo* map, ImRect* out, GW::Constants::InstanceType observed = GW::Constants::InstanceType::Outpost);
         bool HasMapDisplayInfo(const GW::AreaInfo* map_info);
         bool IsExcludedMapInfo(const GW::AreaInfo* map_info);
         std::vector<GW::Constants::TitleID> GetTitlesForMap(GW::Constants::MapID map_id);

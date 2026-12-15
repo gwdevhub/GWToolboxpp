@@ -287,7 +287,7 @@ namespace {
                    float min_x, float max_y, TileSets& tiles)
     {
         const auto anchor_x = map.sx - min_x / unit_size;
-        const auto anchor_y = map.sy + max_y / unit_size + 1.;
+        const auto anchor_y = map.sy + max_y / unit_size;
         for (size_t pi = 0; pi < planes.size(); pi++) {
             for (size_t ti = 0; ti < planes[pi].trapezoids.size(); ti++) {
                 const auto& t = planes[pi].trapezoids[ti];
@@ -436,6 +436,11 @@ int wmain(int argc, wchar_t** argv)
         const DatArchive dat(argv[1]);
         if (!dat.Valid()) throw std::runtime_error("could not open GW DAT index");
         auto maps = Maps();
+        std::erase_if(maps, [&dat](const Map& map) {
+            if (dat.HasFile(map.file_id)) return false;
+            std::cerr << "skipping map " << map.id << ": file 0x" << std::hex << map.file_id << std::dec << " is not in the DAT\n";
+            return true;
+        });
         if (argc == 5) {
             const int wanted = std::stoi(argv[4]);
             std::erase_if(maps, [wanted](const Map& map) { return map.id != wanted; });

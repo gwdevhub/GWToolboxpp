@@ -15,6 +15,7 @@ public:
     DatArchive& operator=(const DatArchive&) = delete;
 
     bool Valid() const { return valid_; }
+    bool HasFile(uint32_t file_id) const { return by_file_id_.find(file_id) != by_file_id_.end(); }
     bool ReadFile(uint32_t file_id, uint8_t stream_id, std::vector<uint8_t>& out) const;
 
 private:

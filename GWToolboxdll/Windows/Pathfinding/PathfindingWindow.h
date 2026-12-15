@@ -1,5 +1,7 @@
 #pragma once
 
+#include <GWCA/Constants/Constants.h>
+
 #include <ToolboxModule.h>
 #include <Windows/Pathfinding/Pathing.h>
 
@@ -85,7 +87,7 @@ public:
 
     // Robust file_hash lookup (GW::AreaInfo -> runtime table -> constant_maps_info);
     // GW::Map::GetMapInfo() alone returns 0 for outposts and many maps.
-    static uint32_t GetMapFileId(GW::Constants::MapID map_id);
+    static uint32_t GetMapFileId(GW::Constants::MapID map_id, GW::Constants::InstanceType instance = GW::Constants::InstanceType::Outpost);
 
     static bool GetNextPortalToward(
         GW::Constants::MapID from_map,
