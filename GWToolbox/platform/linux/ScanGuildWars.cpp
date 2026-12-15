@@ -22,6 +22,7 @@
 #include <signal.h>
 
 #include "Command.h"
+#include "DebugLog.h"
 #include "EmbeddedLauncher.h"
 #include "Installation.h"
 #include "Messages.h"
@@ -32,6 +33,7 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr auto kScanTimeout = std::chrono::seconds(120);
+constexpr auto kInjectTimeout = std::chrono::seconds(10);
 constexpr auto kCheckTimeout = std::chrono::seconds(20);
 const std::set<std::string> kWineInternalVariables{"WINESERVERSOCKET", "WINELOADERNOEXEC"};
 
@@ -178,6 +180,11 @@ std::vector<std::string> environmentFor(const GameProcess& game)
     return environment;
 }
 
+void logCommandOutput(const std::string& label, const CommandOutput& output)
+{
+    logLine(label + " exit " + std::to_string(output.exit_code) + (output.timed_out ? " (timed out)" : "") + "\n  stdout:\n" + output.text + "\n  stderr:\n" + output.errors);
+}
+
 std::optional<Json> jsonLine(const std::string& text)
 {
     std::string line;
@@ -290,6 +297,7 @@ ScanResult ScanGuildWars()
         }
 
         const CommandOutput output = runCommand({wine->string(), launcher->string(), "/scan", "/json"}, environmentFor(game), kScanTimeout);
+        logCommandOutput("scan " + game.prefix, output);
         const auto scan = jsonLine(output.text);
         if (!scan || !scan->contains("processes")) {
             result.errors.push_back({game.prefix, "the scan printed no result (exit " + std::to_string(output.exit_code) + ")"});
@@ -307,7 +315,22 @@ ScanResult ScanGuildWars()
     return result;
 }
 
-InjectOutcome injectTarget(const ScanTarget& target, const bool replace)
+namespace {
+
+std::error_code stageFile(const fs::path& from, const fs::path& to)
+{
+    std::error_code ec;
+    fs::path partial = to;
+    partial += ".part";
+    fs::copy_file(from, partial, fs::copy_options::overwrite_existing, ec);
+    if (ec) {
+        return ec;
+    }
+    fs::rename(partial, to, ec);
+    return ec;
+}
+
+InjectOutcome injectTargetImpl(const ScanTarget& target, const bool replace)
 {
     if (target.kind != "native" || target.pid == 0) {
         return {false, "Only native game processes can be injected into."};
@@ -331,26 +354,49 @@ InjectOutcome injectTarget(const ScanTarget& target, const bool replace)
         return {false, "Guild Wars is no longer running in that prefix."};
     }
 
+    logLine("launcher " + launcher->string() + ", dll " + dll.string() + ", wine " + target.wine);
     const fs::path stage = fs::path(target.prefix) / "drive_c" / "GWToolbox";
     const fs::path staged_exe = stage / "GWToolbox.exe";
     std::error_code ec;
     fs::create_directories(stage, ec);
-    fs::copy_file(*launcher, staged_exe, fs::copy_options::overwrite_existing, ec);
-    if (ec) {
-        return {false, "GWToolbox.exe couldn't be copied to " + staged_exe.string() + ": " + ec.message()};
+    if (const std::error_code copy_error = stageFile(*launcher, staged_exe)) {
+        return {false, "GWToolbox.exe couldn't be copied to " + staged_exe.string() + ": " + copy_error.message()};
     }
     const fs::path staged_dll = stage / "GWToolboxdll.dll";
-    fs::copy_file(dll, staged_dll, fs::copy_options::overwrite_existing, ec);
-    if (ec) {
-        return {false, "GWToolboxdll.dll couldn't be copied to " + staged_dll.string() + ": " + ec.message()};
+    if (const std::error_code copy_error = stageFile(dll, staged_dll)) {
+        return {false, "GWToolboxdll.dll couldn't be copied to " + staged_dll.string() + ": " + copy_error.message()};
     }
 
     std::vector<std::string> arguments{target.wine, staged_exe.string(), "/localdll", "/pid", std::to_string(target.pid), "/json"};
     if (replace) arguments.push_back("/replace");
-    const CommandOutput output = runCommand(arguments, environmentFor(*game), kScanTimeout);
+    std::string command_line;
+    for (const std::string& argument : arguments) {
+        command_line += " " + argument;
+    }
+    logLine("inject command:" + command_line);
+    const CommandOutput output = runCommand(arguments, environmentFor(*game), kInjectTimeout, true);
+    logCommandOutput("inject", output);
+    std::ifstream windows_log(stage / "GWToolbox.error.log");
+    logLine("windows launcher error log:\n" + std::string(std::istreambuf_iterator<char>(windows_log), {}));
+    if (output.timed_out) {
+        return {false, "Injecting took longer than " + std::to_string(kInjectTimeout.count()) + " seconds and was stopped. Guild Wars may be stuck; restart it and try again."};
+    }
     const auto reply = jsonLine(output.text);
     if (!reply || !reply->contains("ok")) {
-        return {false, "GWToolbox printed no result (exit " + std::to_string(output.exit_code) + ")."};
+        return {false, commandFailure("GWToolbox printed no result", output, true)};
+    }
+    if (!reply->at("ok").get<bool>()) {
+        return {false, reply->value("message", std::string("GWToolbox couldn't inject."))};
     }
     return {reply->at("ok").get<bool>(), reply->value("message", std::string())};
+}
+
+}
+
+InjectOutcome injectTarget(const ScanTarget& target, const bool replace)
+{
+    logLine("inject start: kind " + target.kind + ", pid " + std::to_string(target.pid) + ", prefix " + target.prefix + ", character '" + target.character + "', replace " + (replace ? "yes" : "no"));
+    const InjectOutcome outcome = injectTargetImpl(target, replace);
+    logLine(std::string("inject result: ok ") + (outcome.ok ? "yes" : "no") + ", message '" + outcome.message + "'");
+    return outcome;
 }

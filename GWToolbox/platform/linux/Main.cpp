@@ -2,10 +2,12 @@
 #include <gtk/gtk.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <string>
 
+#include "DebugLog.h"
 #include "EmbeddedIcon.h"
 #include "Installation.h"
 #include "Launcher.h"
@@ -45,6 +47,7 @@ bool showGtkError(const std::string& message)
 
 void showError(const std::string& message)
 {
+    logLine("error: " + message);
     std::fprintf(stderr, "%s\n", message.c_str());
     showGtkError(message);
 }
@@ -53,6 +56,12 @@ int main(int argc, char** argv)
 {
     bool quiet = false;
     bool replace = false;
+    std::string arguments;
+    for (int i = 0; i < argc; ++i) {
+        arguments += std::string(" ") + argv[i];
+    }
+    const char* appimage = std::getenv("APPIMAGE");
+    logLine("launcher start:" + arguments + ", APPIMAGE " + (appimage ? appimage : "(not set)"));
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "/localdll") == 0) {
             SetLocalDllOnly(true);

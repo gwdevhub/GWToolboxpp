@@ -112,6 +112,7 @@ CommandOutput runCommand(const std::vector<std::string>& argv, const std::vector
         close(error_fds[0]);
     }
 
+    output.timed_out = timed_out;
     if (timed_out) {
         kill(pid, SIGKILL);
     }
@@ -121,13 +122,16 @@ CommandOutput runCommand(const std::vector<std::string>& argv, const std::vector
     return output;
 }
 
-std::string commandFailure(const std::string& what, const CommandOutput& output)
+std::string commandFailure(const std::string& what, const CommandOutput& output, const bool last_line)
 {
     std::string detail;
     std::istringstream lines(output.errors);
     for (std::string line; std::getline(lines, line);) {
-        if (line.find_first_not_of(" \t\r") != std::string::npos) {
-            detail = line;
+        if (line.find_first_not_of(" \t\r") == std::string::npos) {
+            continue;
+        }
+        detail = line;
+        if (!last_line) {
             break;
         }
     }
