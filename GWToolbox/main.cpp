@@ -60,7 +60,6 @@ static void EnableDpiAwareness()
 
 static int InjectProcessIdFromCommandLine(const std::filesystem::path& exe_path)
 {
-    fprintf(stderr, "inject: opening process %u\n", settings.pid);
     Process process;
     if (!process.Open(settings.pid)) {
         fprintf(stderr, "Couldn't open process %d\n", settings.pid);

@@ -68,15 +68,12 @@ bool TerminateAttachedDll(const Process* process, const ProcessModule& module, s
     const auto terminate = FindRemoteExport(process, module, "Terminate");
     if (!terminate) return error = L"The running GWToolboxdll.dll doesn't export Terminate, so it can't be replaced. Close Guild Wars and inject again.", false;
 
-    fprintf(stderr, "replace: asking the running GWToolboxdll to terminate at 0x%llx\n", static_cast<unsigned long long>(*terminate));
     const HANDLE thread = CreateRemoteThread(process->GetHandle(), nullptr, 0, reinterpret_cast<LPTHREAD_START_ROUTINE>(*terminate), nullptr, 0, nullptr);
     if (thread == nullptr) return error = std::format(L"CreateRemoteThread failed ({})", GetLastError()), false;
     const DWORD wait = WaitForSingleObject(thread, remote_wait_ms);
     CloseHandle(thread);
-    fprintf(stderr, "replace: Terminate returned (wait result %lu)\n", wait);
     if (wait != WAIT_OBJECT_0) return error = L"The running GWToolbox didn't finish terminating in time.", false;
 
-    fprintf(stderr, "replace: waiting for the old GWToolboxdll to unload\n");
     const ULONGLONG started = GetTickCount64();
     const ULONGLONG deadline = started + unload_wait_ms;
     ProcessModule still_loaded;
@@ -87,7 +84,6 @@ bool TerminateAttachedDll(const Process* process, const ProcessModule& module, s
         if (GetTickCount64() > deadline) return error = L"The running GWToolbox didn't unload in time.", false;
         Sleep(50);
     }
-    fprintf(stderr, "replace: old GWToolboxdll unloaded after %llu ms\n", GetTickCount64() - started);
     return true;
 }
 
@@ -284,7 +280,6 @@ bool InjectInstalledDllInProcess(const Process* process, std::wstring& error, co
     if (!PathGetExeFileName(exe_filename)) return error = L"PathGetExeFileName failed", false;
 
     error.clear();
-    fprintf(stderr, "inject: checking process %lu for a loaded GWToolboxdll\n", process->GetProcessId());
     ProcessModule module;
     const bool already_loaded = process->GetModule(&module, L"GWToolboxdll.dll");
     if (const DWORD module_error = process->GetLastErrorCode())
@@ -302,7 +297,6 @@ bool InjectInstalledDllInProcess(const Process* process, std::wstring& error, co
     const fs::path dllpath = FindInstalledDll();
     if (dllpath.empty()) return error = L"GWToolbox isn't installed yet. Install it from the launcher first.", false;
 
-    fprintf(stderr, "inject: loading %ls\n", dllpath.c_str());
     DWORD ExitCode;
     if (!InjectRemoteThread(process, dllpath.wstring().c_str(), &ExitCode)) return error = std::format(L"InjectRemoteThread failed (ExitCode: {})", ExitCode), false;
     if (!exists(dllpath))
