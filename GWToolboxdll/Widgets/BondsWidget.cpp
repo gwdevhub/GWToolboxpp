@@ -144,7 +144,10 @@ namespace {
         bond_map.clear();
         for (const auto& skill : bar->skills) {
             auto skill_id = static_cast<GW::Constants::SkillID>(skill.skill_id);
-            if (const auto found = GetAvailableBond(skill_id); found && found->enabled) {
+            const auto found = GetAvailableBond(skill_id);
+            const auto skill_data = GW::SkillbarMgr::GetSkillConstantData(skill_id);
+            const bool tracked_weapon_spell = settings.show_weapon_spells && skill_data && skill_data->type == GW::Constants::SkillType::WeaponSpell;
+            if ((found && found->enabled) || tracked_weapon_spell) {
                 bond_map[skill_id] = bond_list.size();
                 bond_list.push_back(skill_id);
             }
@@ -399,19 +402,21 @@ void BondsWidget::Draw(IDirect3DDevice9*)
 
                     const GW::Skill* skill_data = GW::SkillbarMgr::GetSkillConstantData(skill_id);
                     if (!skill_data || skill_data->duration0 == 0x20000) {
-                        continue; // Maintained skill/enchantment
+                        continue;
                     }
 
                     if (!DrawBondImage(agent_id, skill_id, &bond_top_left, &bond_bottom_right))
                         continue;
 
-                    const GW::Attribute* agentAttributes = GW::PartyMgr::GetAgentAttributes(agent_id);
-                    ASSERT(agentAttributes);
-                    agentAttributes = &agentAttributes[static_cast<size_t>(skill_data->attribute)];
-                    const bool overlay = effect.attribute_level < agentAttributes->level;
+                    if (skill_data->attribute != GW::Constants::AttributeByte::None) {
+                        const GW::Attribute* agentAttributes = GW::PartyMgr::GetAgentAttributes(agent_id);
+                        ASSERT(agentAttributes);
+                        agentAttributes = &agentAttributes[static_cast<size_t>(skill_data->attribute)];
+                        const bool overlay = effect.attribute_level < agentAttributes->level;
 
-                    if (overlay) {
-                        draw_list->AddRectFilled(bond_top_left, bond_bottom_right, settings.low_attribute_overlay);
+                        if (overlay) {
+                            draw_list->AddRectFilled(bond_top_left, bond_bottom_right, settings.low_attribute_overlay);
+                        }
                     }
                 }
             }
@@ -495,6 +500,15 @@ void BondsWidget::DrawSettingsInternal()
         }
     }
     ImGui::Unindent();
+    if (ImGui::CheckboxWithHelp(
+            "Show weapon spells", &settings.show_weapon_spells,
+            "Shows weapon spells from your skill bar, like Great Dwarf Weapon or Splinter Weapon.\n"
+            "Only shown on yourself and your own heroes.\n"
+            "Guild Wars doesn't tell your client which weapon spell another player has, so that slot stays empty."
+        )) {
+        bond_skills_dirty = true;
+        FetchBondSkills();
+    }
 
     Colors::DrawSettingHueWheel("Background", &settings.background.value, 0);
     ImGui::Checkbox("Click to cast bond", &settings.click_to_cast);

@@ -8,6 +8,7 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
+* [New] Bonds widget has a **Show weapon spells** setting that adds weapon spells from your skill bar, such as Great Dwarf Weapon, as a column like refrains. They only show on yourself and your heroes.
 * [Fix] Launching from the launcher into a Guild Wars process that already has GWToolbox loaded replaces the running copy instead of failing.
 * [New] Current Playbook widget: shows instruction entries for the area you are standing in, loaded from shareable playbook `.json` files. The widget settings list every playbook, which can be reordered, added, edited and deleted; several Playbook windows can be open at once. Playbooks and their entries can be limited to specific professions or to builds on your skillbar, so a playbook can target particular builds. Playbooks only apply in explorable areas, and can be limited to a range of party sizes.
 * [Fix] Unfilled polygons on the minimap are no longer closed with an extra edge, matching how they appear in the world.
