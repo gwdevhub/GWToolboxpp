@@ -24,6 +24,7 @@
 #include <Modules/Resources.h>
 #include <Utils/GuiUtils.h>
 #include <Utils/TextUtils.h>
+#include <Utils/ToolboxUtils.h>
 #include <Widgets/Minimap/Minimap.h>
 #include <Windows/Playbooks/PlaybookFile.h>
 #include <Windows/Playbooks/PlaybookWindow.h>
@@ -47,52 +48,27 @@ namespace {
         return player;
     }
 
-    bool MatchesProfessions(const std::vector<std::string>& professions, const Player& player)
+    bool MatchesProfessions(const std::vector<GW::Constants::Profession>& professions, const Player& player)
     {
         if (professions.empty()) return true;
-        return std::ranges::any_of(professions, [&player](const std::string& name) {
-            const auto profession = PlaybookFile::ProfessionByName(name);
-            return profession != GW::Constants::Profession::None && profession == player.primary;
+        return std::ranges::contains(professions, player.primary);
+    }
+
+    bool AnySkillOnBar(const std::vector<GW::Constants::SkillID>& skills, const Player& player)
+    {
+        return std::ranges::any_of(skills, [&player](const GW::Constants::SkillID skill) {
+            return std::ranges::contains(player.skills, skill);
         });
     }
 
-    std::unordered_map<std::string, std::optional<std::vector<GW::Constants::SkillID>>> decoded_builds;
-
-    const std::optional<std::vector<GW::Constants::SkillID>>& DecodedBuild(const std::string& code)
+    bool MatchesIncludeSkills(const std::vector<GW::Constants::SkillID>& skills, const Player& player)
     {
-        const auto found = decoded_builds.find(code);
-        if (found != decoded_builds.end()) return found->second;
-        return decoded_builds.emplace(code, PlaybookFile::DecodeBuildCode(code)).first->second;
+        return skills.empty() || AnySkillOnBar(skills, player);
     }
 
-    bool BuildOnBar(const std::vector<GW::Constants::SkillID>& build, const Player& player)
+    bool MatchesExcludeSkills(const std::vector<GW::Constants::SkillID>& skills, const Player& player)
     {
-        return std::ranges::all_of(build, [&player](const GW::Constants::SkillID skill) {
-            return std::ranges::find(player.skills, skill) != player.skills.end();
-        });
-    }
-
-    bool AnyBuildOnBar(const std::vector<std::string>& codes, const Player& player)
-    {
-        return std::ranges::any_of(codes, [&player](const std::string& code) {
-            const auto& build = DecodedBuild(code);
-            return build && BuildOnBar(*build, player);
-        });
-    }
-
-    bool HasBuildCode(const std::vector<std::string>& codes)
-    {
-        return std::ranges::any_of(codes, [](const std::string& code) { return !code.empty(); });
-    }
-
-    bool MatchesIncludeBuilds(const std::vector<std::string>& codes, const Player& player)
-    {
-        return !HasBuildCode(codes) || AnyBuildOnBar(codes, player);
-    }
-
-    bool MatchesExcludeBuilds(const std::vector<std::string>& codes, const Player& player)
-    {
-        return !AnyBuildOnBar(codes, player);
+        return !AnySkillOnBar(skills, player);
     }
 
     bool MatchesTeamSize(const PlaybookFile::Playbook& playbook)
@@ -101,9 +77,9 @@ namespace {
         return team_players >= playbook.min_team_size && team_players <= playbook.max_team_size;
     }
 
-    bool MatchesBuilds(const PlaybookFile::Playbook& playbook, const Player& player)
+    bool MatchesSkills(const PlaybookFile::Playbook& playbook, const Player& player)
     {
-        return MatchesIncludeBuilds(playbook.include_builds, player) && MatchesExcludeBuilds(playbook.exclude_builds, player);
+        return MatchesIncludeSkills(playbook.include_skills, player) && MatchesExcludeSkills(playbook.exclude_skills, player);
     }
 
     std::vector<const PlaybookFile::Entry*> FindPlaybooks(const uint32_t map_id, const GW::Constants::InstanceType instance, const Player& player)
@@ -113,7 +89,7 @@ namespace {
         for (const auto& entry : PlaybookFile::Library()) {
             const auto& playbook = entry.playbook;
             if (!playbook.enabled || playbook.map_id != map_id) continue;
-            if (!MatchesTeamSize(playbook) || !MatchesProfessions(playbook.professions, player) || !MatchesBuilds(playbook, player)) continue;
+            if (!MatchesTeamSize(playbook) || !MatchesProfessions(playbook.professions, player) || !MatchesSkills(playbook, player)) continue;
             found.push_back(&entry);
         }
         return found;
@@ -181,7 +157,7 @@ namespace {
         return TextUtils::WStringToString(std::filesystem::path(TextUtils::StringToWString(entry.file_name)).stem().wstring());
     }
 
-    void DrawProfessionIcons(const std::vector<std::string>& professions)
+    void DrawProfessionIcons(const std::vector<GW::Constants::Profession>& professions)
     {
         if (professions.empty()) {
             ImGui::TextUnformatted("Any");
@@ -190,14 +166,14 @@ namespace {
         const float size = ImGui::GetTextLineHeight();
         for (size_t i = 0; i < professions.size(); i++) {
             if (i > 0) ImGui::SameLine();
-            const auto profession = PlaybookFile::ProfessionByName(professions[i]);
-            if (const auto icon = *Resources::GetProfessionIcon(profession)) {
+            const auto name = ToolboxUtils::GetProfessionName(professions[i])->string();
+            if (const auto icon = *Resources::GetProfessionIcon(professions[i])) {
                 ImGui::Image(reinterpret_cast<ImTextureID>(icon), ImVec2(size, size));
             }
             else {
-                ImGui::TextUnformatted(professions[i].c_str());
+                ImGui::TextUnformatted(name.c_str());
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", professions[i].c_str());
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", name.c_str());
         }
     }
 
@@ -237,7 +213,7 @@ namespace {
         ImGui::TableSetupColumn("Map");
         ImGui::TableSetupColumn("Team");
         ImGui::TableSetupColumn("Professions");
-        ImGui::TableSetupColumn("Builds");
+        ImGui::TableSetupColumn("Skills");
         ImGui::TableSetupColumn("Entries");
         ImGui::TableSetupColumn("##actions", ImGuiTableColumnFlags_WidthFixed, 4.f * button_size + 4.f * spacing);
         ImGui::TableHeadersRow();
@@ -279,10 +255,9 @@ namespace {
             DrawProfessionIcons(playbook.professions);
 
             ImGui::TableNextColumn();
-            MarkIfMatches(player && MatchesBuilds(playbook, *player));
-            const auto build_count = std::ranges::count_if(playbook.include_builds, [](const std::string& code) { return !code.empty(); });
-            const auto builds_text = build_count == 0 ? std::string("Any") : std::format("{} builds", build_count);
-            ImGui::TextUnformatted(builds_text.c_str());
+            MarkIfMatches(player && MatchesSkills(playbook, *player));
+            const auto skills_text = playbook.include_skills.empty() ? std::string("Any") : std::format("{} skills", playbook.include_skills.size());
+            ImGui::TextUnformatted(skills_text.c_str());
 
             ImGui::TableNextColumn();
             ImGui::Text("%zu", playbook.cards.size());

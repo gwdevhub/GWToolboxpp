@@ -18,8 +18,8 @@
 #include <Windows/Playbooks/ContinentTiles.h>
 #include <Windows/Playbooks/PlaybookFile.h>
 #include <Windows/Playbooks/PlaybookMap.h>
-#include <Utils/TeamBuild.h>
-#include <Windows/RerollWindow.h>
+#include <Utils/ProfessionPicker.h>
+#include <Utils/SkillPicker.h>
 #include <Windows/Pathfinding/PathfindingWindow.h>
 #include <Utils/TextUtils.h>
 #include <Modules/GwDatModule.h>
@@ -47,9 +47,6 @@ namespace {
     constexpr float drag_threshold = 4.f;
     constexpr size_t lines_max_length = 4096;
     constexpr size_t name_max_length = 128;
-    constexpr size_t build_codes_max_length = 1024;
-
-    std::unordered_map<std::string, Build> row_builds;
     constexpr Color default_drawing_color = IM_COL32(255, 200, 60, 230);
     constexpr size_t min_polygon_points = 3;
 
@@ -256,7 +253,6 @@ namespace {
         void DrawCardBody(size_t index);
         void DrawCardList();
         void DrawBody();
-        void DrawBuildList(const char* label, std::vector<std::string>& codes, const char* help);
         bool Commit();
         void DrawTeamSizeControls();
         void DrawLocationControls(PlaybookFile::Card& card);
@@ -514,7 +510,8 @@ namespace {
         if (tiles.empty()) return;
 
         GW::GamePos origin, unit;
-        if (!(WorldMapWidget::WorldMapToGamePos({0.f, 0.f}, origin, map_id) && WorldMapWidget::WorldMapToGamePos({1.f, 1.f}, unit, map_id))) return;
+        const auto instance = GW::Constants::InstanceType::Explorable;
+        if (!(WorldMapWidget::WorldMapToGamePos({0.f, 0.f}, origin, map_id, instance) && WorldMapWidget::WorldMapToGamePos({1.f, 1.f}, unit, map_id, instance))) return;
         const GW::Vec2f game_per_world_unit = {unit.x - origin.x, unit.y - origin.y};
 
         const auto to_game = [&](const float world_x, const float world_y) {
@@ -819,7 +816,7 @@ namespace {
     void Editor::DrawTeamSizeControls()
     {
         const float input_width = 60.f * ImGui::FontScale();
-        ImGui::TextUnformatted("Party size between");
+        ImGui::TextUnformatted("...party size is between");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(input_width);
         int min_team = static_cast<int>(playbook.min_team_size);
@@ -838,7 +835,6 @@ namespace {
         }
         ImGui::SameLine();
         ImGui::TextUnformatted("players");
-        ImGui::ShowHelp("The number of players in your party, not counting heroes or henchmen. This playbook only applies when the party size is within this range.");
     }
 
     void Editor::DrawLocationControls(PlaybookFile::Card& card)
@@ -859,119 +855,79 @@ namespace {
         ImGui::ShowHelp("The entry shows when you are within the radius of the location, measured in gwinches. The location is the centre point, in game coordinates.");
     }
 
-    void DrawBuildLoadButton(const std::string& code, const float button_size)
-    {
-        auto& build = row_builds.try_emplace(code, "Playbook build", code).first->second;
-        const auto* skillbar = build.Decode();
-        if (!skillbar) {
-            ImGui::Dummy(ImVec2(button_size, button_size));
-            return;
-        }
-        const auto* me = GW::Agents::GetControlledCharacter();
-        const auto player_profession = me ? static_cast<GW::Constants::Profession>(me->primary) : GW::Constants::Profession::None;
-        const auto build_profession = skillbar->primary;
-        const ImVec2 size(button_size, button_size);
-        if (player_profession != GW::Constants::Profession::None && build_profession == player_profession) {
-            if (GuiUtils::IconButton("##load_build", GuiUtils::GwButtonIcon::LoadFromTemplate, size)) build.Load();
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Load build");
-            return;
-        }
-        const auto* reroll_to = build_profession != GW::Constants::Profession::None ? RerollWindow::FindAvailableCharForProfession(build_profession) : nullptr;
-        if (reroll_to) {
-            if (GuiUtils::IconButtonConfirm("##reroll_build", GuiUtils::GwButtonIcon::ManageTemplates, size)) build.RerollAndLoad(reroll_to);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip(std::format("Reroll to {} and load build", TextUtils::WStringToString(reroll_to)).c_str());
-            return;
-        }
-        ImGui::Dummy(size);
-    }
-
-    void Editor::DrawBuildList(const char* label, std::vector<std::string>& codes, const char* help)
-    {
-        const float button_size = ImGui::GetFrameHeight();
-        const float spacing = ImGui::GetStyle().ItemSpacing.x;
-        ImGui::TextUnformatted(label);
-        ImGui::ShowHelp(help);
-        std::optional<size_t> remove;
-        for (size_t i = 0; i < codes.size(); i++) {
-            ImGui::PushID(static_cast<int>(i));
-            ImGui::SetNextItemWidth(control_width - button_size - spacing);
-            if (ImGui::InputText("##build_code", codes[i], build_codes_max_length)) dirty = true;
-            ImGui::SameLine();
-            if (ImGui::Button(ICON_FA_TRASH, ImVec2(button_size, button_size))) remove = i;
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Remove this build");
-            if (!codes[i].empty()) {
-                if (PlaybookFile::DecodeBuildCode(codes[i])) {
-                    DrawBuildLoadButton(codes[i], ImGui::GetFrameHeight());
-                    ImGui::SameLine();
-                    GuiUtils::DrawSkillbar(codes[i].c_str(), false);
-                }
-                else {
-                    ImGui::TextColored(ImVec4(1.f, 0.4f, 0.4f, 1.f), "Not a build code");
-                }
-            }
-            ImGui::PopID();
-        }
-        if (remove) {
-            codes.erase(codes.begin() + static_cast<std::ptrdiff_t>(*remove));
-            dirty = true;
-        }
-        if (ImGui::Button(ICON_FA_PLUS, ImVec2(button_size, button_size))) {
-            codes.emplace_back();
-            dirty = true;
-        }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Add a build");
-    }
-
     void Editor::DrawBody()
     {
         control_width = std::min(300.f * ImGui::FontScale(), ImGui::GetContentRegionAvail().x);
         const auto problem = PlaybookFile::TitleProblem(playbook.title, is_new ? std::string() : file_name);
-        const float button_size = ImGui::GetFrameHeight();
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - button_size);
-        const float spacing = ImGui::GetStyle().ItemSpacing.x;
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() - button_size - spacing);
-        ImGui::BeginDisabled(!dirty);
-        bool reset_confirmed = false;
-        if (ImGui::ConfirmButton(ICON_FA_UNDO "##reset_playbook", &reset_confirmed, "Discard unsaved changes?")) Load();
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("Discard unsaved changes and reload this playbook from disk");
-        }
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!dirty || !problem.empty());
-        if (ImGui::Button(ICON_FA_SAVE, ImVec2(button_size, button_size))) Commit();
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("Save this playbook to disk");
-        }
         if (!problem.empty()) {
             ImGui::TextColored(ImVec4(1.f, 0.4f, 0.4f, 1.f), "%s", problem.c_str());
         }
         else if (!error_text.empty()) {
             ImGui::TextColored(ImVec4(1.f, 0.4f, 0.4f, 1.f), "%s", error_text.c_str());
         }
-        ImGui::SetNextItemWidth(control_width);
-        if (ImGui::InputText("Title", playbook.title, name_max_length)) dirty = true;
-        ImGui::ShowHelp("The name shown in the playbook table. Changing it renames the file.");
-        ImGui::SetNextItemWidth(control_width);
-        if (ImGui::InputText("Author", playbook.author, name_max_length)) dirty = true;
-        ImGui::ShowHelp("Who made this playbook.");
-        uint32_t picked_map = playbook.map_id;
-        ImGui::SetNextItemWidth(control_width);
-        ImGui::MapPickerOptions map_options;
-        map_options.filter = [](const GW::Constants::MapID map_id) { return PathfindingWindow::GetMapFileId(map_id) != 0; };
-        if (ImGui::MapPicker("Map", &picked_map, map_options) && picked_map != 0) {
-            playbook.map_id = picked_map;
-            dirty = true;
+        ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(12.f * ImGui::FontScale(), ImGui::GetStyle().CellPadding.y));
+        if (ImGui::BeginTable("##playbook_header", 2, ImGuiTableFlags_None)) {
+            ImGui::TableSetupColumn("##playbook_fields", ImGuiTableColumnFlags_WidthFixed, 400.f * ImGui::FontScale());
+            ImGui::TableSetupColumn("##playbook_trigger", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableNextColumn();
+            const float button_size = ImGui::GetFrameHeight();
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - button_size);
+            const float spacing = ImGui::GetStyle().ItemSpacing.x;
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() - button_size - spacing);
+            ImGui::BeginDisabled(!dirty);
+            bool reset_confirmed = false;
+            if (ImGui::ConfirmButton(ICON_FA_UNDO "##reset_playbook", &reset_confirmed, "Discard unsaved changes?")) Load();
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("Discard unsaved changes and reload this playbook from disk");
+            }
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!dirty || !problem.empty());
+            if (ImGui::Button(ICON_FA_SAVE, ImVec2(button_size, button_size))) Commit();
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("Save this playbook to disk");
+            }
+            ImGui::SetNextItemWidth(control_width);
+            if (ImGui::InputText("Title", playbook.title, name_max_length)) dirty = true;
+            ImGui::ShowHelp("The name shown in the playbook table. Changing it renames the file.");
+            ImGui::SetNextItemWidth(control_width);
+            if (ImGui::InputText("Author", playbook.author, name_max_length)) dirty = true;
+            ImGui::ShowHelp("Who made this playbook.");
+            uint32_t picked_map = playbook.map_id;
+            ImGui::SetNextItemWidth(control_width);
+            ImGui::MapPickerOptions map_options;
+            map_options.filter = [](const GW::Constants::MapID map_id) { return PathfindingWindow::GetMapFileId(map_id, GW::Constants::InstanceType::Explorable) != 0; };
+            if (ImGui::MapPicker("Map", &picked_map, map_options) && picked_map != 0) {
+                playbook.map_id = picked_map;
+                dirty = true;
+            }
+            ImGui::ShowHelp("The map this playbook applies to.");
+
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted("Trigger playbook when:");
+            ImGui::Separator();
+            DrawTeamSizeControls();
+            const auto profession_label = "...and when your primary profession is";
+            const auto skills_label = "...when you have these skills on your skillbar";
+            const auto no_skills_label = "...but you don't have any of these skills on your skill bar";
+            const float label_width = std::max({ImGui::CalcTextSize(profession_label).x, ImGui::CalcTextSize(skills_label).x, ImGui::CalcTextSize(no_skills_label).x}) + 16.f * ImGui::FontScale();
+            const float picker_width = 200.f * ImGui::FontScale();
+            ImGui::TextUnformatted(profession_label);
+            ImGui::SameLine(label_width);
+            ImGui::SetNextItemWidth(picker_width);
+            if (ProfessionPicker::MultiSelect("##professions", playbook.professions, "Any")) dirty = true;
+            ImGui::TextUnformatted(skills_label);
+            ImGui::SameLine(label_width);
+            ImGui::SetNextItemWidth(picker_width);
+            if (SkillPicker::MultiSelect("##include_skills", playbook.include_skills, "Any", SkillPickerFlags_NoSelectedCount)) dirty = true;
+            ImGui::TextUnformatted(no_skills_label);
+            ImGui::SameLine(label_width);
+            ImGui::SetNextItemWidth(picker_width);
+            if (SkillPicker::MultiSelect("##exclude_skills", playbook.exclude_skills, "None", SkillPickerFlags_NoSelectedCount)) dirty = true;
+            ImGui::EndTable();
         }
-        ImGui::ShowHelp("The map this playbook applies to.");
-        DrawTeamSizeControls();
-        ImGui::SetNextItemWidth(control_width);
-        if (GuiUtils::MultiSelectCombo("Professions", playbook.professions, PlaybookFile::ProfessionNames(), "Any")) dirty = true;
-        ImGui::ShowHelp("Only apply this playbook when your primary profession is one of these. Leave empty to apply it to any profession.");
-        ImGui::SetNextItemWidth(control_width);
-        DrawBuildList("Include builds", playbook.include_builds, "Apply this playbook when your skillbar has every skill of one of these builds, in any slot. Leave empty to apply it regardless of builds.");
-        DrawBuildList("Exclude builds", playbook.exclude_builds, "Do not apply this playbook when your skillbar has every skill of one of these builds. Leave empty to apply it regardless of builds.");
+        ImGui::PopStyleVar();
         ImGui::Text("%zu entries", playbook.cards.size());
         const float list_width = ImGui::GetContentRegionAvail().x * 0.4f;
         if (ImGui::BeginChild("##playbook_cards", ImVec2(list_width, 0.f), true)) {

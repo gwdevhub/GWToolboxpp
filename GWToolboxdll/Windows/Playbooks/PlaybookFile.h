@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <GWCA/Constants/Constants.h>
+#include <GWCA/Constants/Skills.h>
 
 #include <glaze/glaze.hpp>
 
@@ -49,9 +50,9 @@ namespace PlaybookFile {
         uint32_t max_team_size = max_team_players;
         std::string title;
         std::string author;
-        std::vector<std::string> professions;
-        std::vector<std::string> include_builds;
-        std::vector<std::string> exclude_builds;
+        std::vector<GW::Constants::Profession> professions;
+        std::vector<GW::Constants::SkillID> include_skills;
+        std::vector<GW::Constants::SkillID> exclude_skills;
         std::vector<Card> cards;
     };
 
@@ -68,13 +69,10 @@ namespace PlaybookFile {
     bool Load(const std::string& file_name, Playbook& out, std::string& error);
     bool Save(const std::string& file_name, const Playbook& playbook, std::string& error);
     Playbook NewPlaybook(uint32_t map_id);
-    std::optional<std::vector<GW::Constants::SkillID>> DecodeBuildCode(const std::string& code);
     std::string FileStemFor(const std::string& title);
     std::string TitleProblem(const std::string& title, const std::string& own_file_name);
     bool Rename(const std::string& file_name, const std::string& new_stem, std::string& new_name, std::string& error);
     bool Delete(const std::string& file_name, std::string& error);
-    std::span<const char* const> ProfessionNames();
-    GW::Constants::Profession ProfessionByName(const std::string& name);
 }
 
 template <>
