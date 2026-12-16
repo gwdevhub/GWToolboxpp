@@ -414,7 +414,19 @@ void QuestProgressExportModule::Update(float delta)
                 journey.account_key = progress_.identity().account_key;
                 journey.character_key = progress_.identity().character_key;
                 auto journey_for_archive = journey;
+                const auto journey_events_before = stored
+                    ? stored->journey_events
+                    : std::vector<QuestProgress::JourneyEventRecord>{};
                 progress_.IngestJourneySnapshot(std::move(journey));
+                for (const auto& [key, ch] : progress_.account_store().characters) {
+                    if (key == progress_.identity().character_key) {
+                        QuestProgress::AppendJourneyEventsAddedSince(
+                            journey_for_archive.new_events,
+                            journey_events_before,
+                            ch.journey_events);
+                        break;
+                    }
+                }
 
                 std::vector<JourneyMilestoneHint> hints;
                 observation_.DrainPendingJourneyHints(hints);

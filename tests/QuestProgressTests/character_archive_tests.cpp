@@ -5,6 +5,7 @@
 #include <Modules/QuestCharacterJourney.h>
 #include <Modules/QuestProgressExportPolicy.h>
 #include <Modules/QuestProgressService.h>
+#include <Modules/QuestSessionIdentity.h>
 
 #include "test_assert.h"
 
@@ -436,6 +437,118 @@ void TestA06RawFloodRoundTrip()
     }
     Expect(found_flood, "a06_flood");
     Expect(found_account, "a06_account_skills");
+}
+
+JourneySnapshotResult FloodTick(
+    const QuestProgress::SessionIdentity& id,
+    std::vector<uint32_t> skills,
+    std::vector<uint32_t> maps,
+    std::vector<uint32_t> heroes,
+    const char* observed_at)
+{
+    JourneySnapshotResult journey;
+    journey.raw_flood.observed_at = observed_at;
+    journey.raw_flood.character_skills =
+        QuestProgress::MakeRawIdSetFamilyObservation(true, true, std::move(skills));
+    journey.raw_flood.maps = QuestProgress::MakeRawIdSetFamilyObservation(true, true, std::move(maps));
+    journey.raw_flood.heroes = QuestProgress::MakeRawIdSetFamilyObservation(true, true, std::move(heroes));
+    QuestProgress::NormalizeRawJourneyFloodObservation(journey.raw_flood);
+    journey.identity_captured = true;
+    journey.account_key = id.account_key;
+    journey.character_key = id.character_key;
+    return journey;
+}
+
+void ArchiveJourneyTick(
+    QuestProgress::QuestProgressService& progress,
+    CharacterArchiveService& archive,
+    const QuestProgress::SessionIdentity& id,
+    JourneySnapshotResult journey,
+    const char* observed_at)
+{
+    auto for_archive = journey;
+    const auto& before_chars = progress.account_store().characters;
+    const auto it = before_chars.find(id.character_key);
+    const auto before = it != before_chars.end()
+        ? it->second.journey_events
+        : std::vector<QuestProgress::JourneyEventRecord>{};
+    progress.IngestJourneySnapshot(std::move(journey));
+    QuestProgress::AppendJourneyEventsAddedSince(
+        for_archive.new_events,
+        before,
+        progress.account_store().characters.at(id.character_key).journey_events);
+    IngestOwnedObservations(archive, kAcct, kChar, observed_at, nullptr, nullptr, &for_archive, nullptr,
+        nullptr, nullptr, false);
+}
+
+size_t CountArchivedJourneyEvents(const CharacterArchiveService& archive, std::string_view kind)
+{
+    const auto read = archive.ReadCharacterStreamForTests(kAcct, kChar);
+    size_t n = 0;
+    const auto needle = "\"kind\":\"" + std::string(kind) + "\"";
+    for (const auto& rec : read.records) {
+        if (rec.family == "journey_event" && rec.payload_json.find(needle) != std::string::npos) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+void TestServiceGeneratedFloodEventsReachArchive()
+{
+    FakeArchiveFs fs;
+    CharacterArchiveService archive;
+    archive.Configure(TempRoot("a_flood_events"), fs.Io(), SyncOpts());
+    archive.StartCaptureSession("s1");
+    archive.SetCollecting(true);
+
+    const auto store_dir = TempRoot("a_flood_events_store");
+    const auto id = QuestProgress::MakeSessionIdentity(kAcct, kChar, "Hero", "W", false);
+    QuestProgress::QuestProgressService progress;
+    progress.Initialize();
+    progress.SetStoreDirectory(store_dir);
+    progress.BindIdentity(id);
+
+    for (int i = 0; i < 3; ++i) {
+        ArchiveJourneyTick(progress, archive, id, FloodTick(id, {}, {10, 20}, {}, "2026-10-18T00:00:00.000Z"),
+            "2026-10-18T00:00:00.000Z");
+    }
+    Expect(CountArchivedJourneyEvents(archive, "skill_unlock") == 0, "flood_arch_seal_no_skill_events");
+
+    const auto grow = [&](const char* at) {
+        ArchiveJourneyTick(progress, archive, id, FloodTick(id, {252, 288}, {10, 20, 30}, {5}, at), at);
+    };
+    grow("2026-10-18T00:01:00.000Z");
+    Expect(CountArchivedJourneyEvents(archive, "skill_unlock") == 2, "flood_arch_skill_unlock_two");
+    Expect(CountArchivedJourneyEvents(archive, "map_unlock") == 1, "flood_arch_map_unlock_one");
+    Expect(CountArchivedJourneyEvents(archive, "hero_unlock") == 1, "flood_arch_hero_unlock_one");
+
+    grow("2026-10-18T00:02:00.000Z");
+    grow("2026-10-18T00:03:00.000Z");
+    Expect(CountArchivedJourneyEvents(archive, "skill_unlock") == 2, "flood_arch_repeat_no_dup_skill");
+    Expect(CountArchivedJourneyEvents(archive, "map_unlock") == 1, "flood_arch_repeat_no_dup_map");
+    Expect(CountArchivedJourneyEvents(archive, "hero_unlock") == 1, "flood_arch_repeat_no_dup_hero");
+}
+
+void TestAppendJourneyEventsAddedSinceDedupes()
+{
+    QuestProgress::JourneyEventRecord old_ev;
+    old_ev.kind = "skill_unlock";
+    old_ev.subject_key = "skill:1";
+    old_ev.skill_id = 1;
+    old_ev.observed_at = "2026-10-18T00:00:00.000Z";
+    auto added = old_ev;
+    added.subject_key = "skill:2";
+    added.skill_id = 2;
+    auto already = added;
+
+    std::vector<QuestProgress::JourneyEventRecord> into{already};
+    QuestProgress::AppendJourneyEventsAddedSince(into, {old_ev}, {old_ev, added});
+    Expect(into.size() == 1, "flood_added_since_no_dup_with_existing");
+
+    std::vector<QuestProgress::JourneyEventRecord> empty_into;
+    QuestProgress::AppendJourneyEventsAddedSince(empty_into, {old_ev}, {old_ev, added});
+    Expect(empty_into.size() == 1 && empty_into[0].skill_id == 2u, "flood_added_since_only_new");
 }
 
 void TestA07MapAndSequenceOrder()
@@ -2288,6 +2401,8 @@ void RunCharacterArchiveTests()
     TestA04CrossCharacterIsolation();
     TestA05LoadingAvailability();
     TestA06RawFloodRoundTrip();
+    TestServiceGeneratedFloodEventsReachArchive();
+    TestAppendJourneyEventsAddedSinceDedupes();
     TestA07MapAndSequenceOrder();
     TestA08WriteFailureNoFalseDurable();
     TestA09TruncatedTailUnclean();

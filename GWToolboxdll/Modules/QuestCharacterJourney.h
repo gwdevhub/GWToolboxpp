@@ -317,4 +317,9 @@ void AppendUniqueJourneyEvents(
     std::vector<JourneyEventRecord>& into,
     const std::vector<JourneyEventRecord>& incoming);
 
+void AppendJourneyEventsAddedSince(
+    std::vector<JourneyEventRecord>& into,
+    const std::vector<JourneyEventRecord>& before,
+    const std::vector<JourneyEventRecord>& after);
+
 } // namespace QuestProgress

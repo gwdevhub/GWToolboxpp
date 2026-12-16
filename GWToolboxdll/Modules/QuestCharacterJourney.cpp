@@ -748,4 +748,22 @@ void AppendUniqueJourneyEvents(
     }
 }
 
+void AppendJourneyEventsAddedSince(
+    std::vector<JourneyEventRecord>& into,
+    const std::vector<JourneyEventRecord>& before,
+    const std::vector<JourneyEventRecord>& after)
+{
+    std::set<std::string> known;
+    for (const auto& ev : before) {
+        known.insert(BuildJourneyEventFingerprint(ev));
+    }
+    std::vector<JourneyEventRecord> added;
+    for (const auto& ev : after) {
+        if (!known.count(BuildJourneyEventFingerprint(ev))) {
+            added.push_back(ev);
+        }
+    }
+    AppendUniqueJourneyEvents(into, added);
+}
+
 } // namespace QuestProgress
