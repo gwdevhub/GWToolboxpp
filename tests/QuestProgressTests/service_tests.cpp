@@ -1412,6 +1412,110 @@ void TestMetadataBackfill()
     Expect(svc.identity().character_key == id_empty.character_key, "meta_key_stable");
 }
 
+void TestArchiveIngestDebounceAndCap()
+{
+    const auto t0 = std::chrono::steady_clock::time_point(std::chrono::seconds(1'000'000));
+    const char* kUtc = "2026-07-25T20:00:00.000Z";
+
+    auto open = []() {
+        QuestProgressService svc;
+        svc.Initialize();
+        svc.SetStoreDirectory(MakeTempDir());
+        svc.BindIdentity(PersistentId(kAcct, kCharA, "Hero"));
+        return svc;
+    };
+    auto xp = [](uint32_t value) {
+        JourneySnapshotResult snapshot;
+        snapshot.experience_total = value;
+        return snapshot;
+    };
+
+    {
+        auto svc = open();
+        svc.IngestJourneySnapshot(xp(100), t0);
+        svc.IngestJourneySnapshot(xp(150), t0 + 400ms);
+        svc.Tick(t0 + 1000ms, Wall(1));
+        Expect(svc.successful_save_count() == 0, "debounce_changes_within_1s_wait");
+        svc.Tick(t0 + 1400ms, Wall(2));
+        Expect(svc.successful_save_count() == 1, "debounce_changes_within_1s_one_save");
+        const auto& stored = svc.account_store().characters.at(svc.identity().character_key);
+        Expect(stored.experience_total == 150u, "debounce_keeps_latest_xp");
+    }
+
+    {
+        auto svc = open();
+        bool saved_early = false;
+        for (int step = 0; step <= 20; ++step) {
+            const auto at = t0 + std::chrono::milliseconds(step * 500);
+            svc.IngestJourneySnapshot(xp(1000 + static_cast<uint32_t>(step)), at);
+            svc.Tick(at, Wall(10 + step));
+            if (step < 20 && svc.successful_save_count() != 0) {
+                saved_early = true;
+            }
+        }
+        Expect(!saved_early, "cap_holds_under_continuous_xp");
+        Expect(svc.successful_save_count() == 1, "cap_save_by_10s");
+        const auto& stored = svc.account_store().characters.at(svc.identity().character_key);
+        Expect(stored.experience_total == 1020u, "cap_saves_latest_xp");
+    }
+
+    {
+        auto svc = open();
+        const auto id_b = PersistentId(kAcct, kCharB, "HeroB");
+        svc.IngestJourneySnapshot(xp(5), t0);
+        Expect(svc.successful_save_count() == 0, "switch_still_debouncing");
+        svc.BindIdentity(id_b);
+        Expect(svc.successful_save_count() == 1, "switch_flushes_immediately");
+    }
+
+    {
+        auto svc = open();
+        svc.IngestJourneySnapshot(xp(9), t0);
+        Expect(svc.successful_save_count() == 0, "exit_still_debouncing");
+        svc.SignalTerminate();
+        svc.Terminate();
+        Expect(svc.successful_save_count() == 1, "exit_flushes_immediately");
+    }
+
+    {
+        auto svc = open();
+        MissionRecord row;
+        row.map_id = 248;
+        row.completed_normal = true;
+        row.last_observed_at = kUtc;
+        svc.IngestMissionCompletion({{row.map_id, row}}, t0);
+        svc.Tick(t0 + 100ms, Wall(1));
+        Expect(svc.successful_save_count() == 0, "mission_debounce_waits");
+        svc.Tick(t0 + 1000ms, Wall(2));
+        Expect(svc.successful_save_count() == 1, "mission_debounce_one_save");
+    }
+
+    {
+        auto svc = open();
+        HomSnapshotRecord hom;
+        hom.observed_at = kUtc;
+        hom.resilience_points = 2;
+        svc.IngestHomSnapshot(std::move(hom), t0);
+        svc.Tick(t0 + 100ms, Wall(1));
+        Expect(svc.successful_save_count() == 0, "hom_debounce_waits");
+        svc.Tick(t0 + 1000ms, Wall(2));
+        Expect(svc.successful_save_count() == 1, "hom_debounce_one_save");
+    }
+
+    {
+        auto svc = open();
+        JourneyEventRecord event;
+        event.kind = "map_enter";
+        event.map_id = 81;
+        event.observed_at = kUtc;
+        svc.IngestJourneyEvents({event}, t0);
+        svc.Tick(t0 + 100ms, Wall(1));
+        Expect(svc.successful_save_count() == 0, "events_debounce_waits");
+        svc.Tick(t0 + 1000ms, Wall(2));
+        Expect(svc.successful_save_count() == 1, "events_debounce_one_save");
+    }
+}
+
 void TestTerminalAbsenceViaService()
 {
     const auto dir = MakeTempDir();
@@ -1467,5 +1571,6 @@ void RunBatch2CServiceTests()
     TestBlockedCounterTransitionOnly();
     TestCrossCharacterSnapshotBarrier();
     TestMetadataBackfill();
+    TestArchiveIngestDebounceAndCap();
     TestTerminalAbsenceViaService();
 }

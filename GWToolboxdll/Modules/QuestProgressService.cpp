@@ -207,6 +207,7 @@ void QuestProgressService::Terminate()
     load_status_ = StoreOpStatus::Empty;
     persistence_allowed_ = false;
     semantic_dirty_ = false;
+    semantic_dirty_since_ = {};
     heartbeat_pending_ = false;
     has_reduced_once_ = false;
     last_reduced_revision_ = 0;
@@ -228,6 +229,7 @@ void QuestProgressService::ClearActiveSessionMemory()
 {
     pending_evidence_.clear();
     semantic_dirty_ = false;
+    semantic_dirty_since_ = {};
     heartbeat_pending_ = false;
     dirty_generation_ = 0;
     ClearCharacter(character_);
@@ -295,6 +297,9 @@ void QuestProgressService::ApplyIdentityMetadataBackfill()
 void QuestProgressService::MarkSemanticDirty(std::chrono::steady_clock::time_point steady_now)
 {
     ++dirty_generation_;
+    if (!semantic_dirty_) {
+        semantic_dirty_since_ = steady_now;
+    }
     semantic_dirty_ = true;
     last_semantic_change_ = steady_now;
     heartbeat_pending_ = false;
@@ -1358,7 +1363,9 @@ void QuestProgressService::IngestSnapshot(
     ReduceFromSnapshot(snap, wall_now, steady_now);
 }
 
-void QuestProgressService::IngestMissionCompletion(std::map<uint32_t, MissionRecord> missions)
+void QuestProgressService::IngestMissionCompletion(
+    std::map<uint32_t, MissionRecord> missions,
+    std::chrono::steady_clock::time_point steady_now)
 {
     if (!accept_input_ || missions.empty()) {
         return;
@@ -1376,14 +1383,12 @@ void QuestProgressService::IngestMissionCompletion(std::map<uint32_t, MissionRec
         return;
     }
 
-    semantic_dirty_ = true;
-    heartbeat_pending_ = false;
-    if (!LatchBlocksAutoRetry(persist_latch_)) {
-        persist_latch_ = PersistLatch::DirtyDebouncing;
-    }
+    MarkSemanticDirty(steady_now);
 }
 
-void QuestProgressService::IngestJourneySnapshot(JourneySnapshotResult snapshot)
+void QuestProgressService::IngestJourneySnapshot(
+    JourneySnapshotResult snapshot,
+    std::chrono::steady_clock::time_point steady_now)
 {
     if (!accept_input_) {
         return;
@@ -1438,14 +1443,12 @@ void QuestProgressService::IngestJourneySnapshot(JourneySnapshotResult snapshot)
         return;
     }
 
-    semantic_dirty_ = true;
-    heartbeat_pending_ = false;
-    if (!LatchBlocksAutoRetry(persist_latch_)) {
-        persist_latch_ = PersistLatch::DirtyDebouncing;
-    }
+    MarkSemanticDirty(steady_now);
 }
 
-void QuestProgressService::IngestHomSnapshot(HomSnapshotRecord snapshot)
+void QuestProgressService::IngestHomSnapshot(
+    HomSnapshotRecord snapshot,
+    std::chrono::steady_clock::time_point steady_now)
 {
     if (!accept_input_) {
         return;
@@ -1479,14 +1482,12 @@ void QuestProgressService::IngestHomSnapshot(HomSnapshotRecord snapshot)
         return;
     }
 
-    semantic_dirty_ = true;
-    heartbeat_pending_ = false;
-    if (!LatchBlocksAutoRetry(persist_latch_)) {
-        persist_latch_ = PersistLatch::DirtyDebouncing;
-    }
+    MarkSemanticDirty(steady_now);
 }
 
-void QuestProgressService::IngestJourneyEvents(std::vector<JourneyEventRecord> events)
+void QuestProgressService::IngestJourneyEvents(
+    std::vector<JourneyEventRecord> events,
+    std::chrono::steady_clock::time_point steady_now)
 {
     if (!accept_input_ || events.empty()) {
         return;
@@ -1504,11 +1505,7 @@ void QuestProgressService::IngestJourneyEvents(std::vector<JourneyEventRecord> e
     if (stored->journey_events.size() == before) {
         return;
     }
-    semantic_dirty_ = true;
-    heartbeat_pending_ = false;
-    if (!LatchBlocksAutoRetry(persist_latch_)) {
-        persist_latch_ = PersistLatch::DirtyDebouncing;
-    }
+    MarkSemanticDirty(steady_now);
 }
 
 void QuestProgressService::ScheduleRetryBackoff(std::chrono::steady_clock::time_point steady_now)
@@ -1563,14 +1560,17 @@ void QuestProgressService::Tick(
     }
 
     if (semantic_dirty_) {
-        if (persist_latch_ == PersistLatch::DirtyDebouncing
-            && (steady_now - last_semantic_change_) >= kSemanticSaveDebounce) {
+        const bool idle_elapsed = (steady_now - last_semantic_change_) >= kSemanticSaveDebounce;
+        const bool cap_elapsed = semantic_dirty_since_.time_since_epoch().count() != 0
+            && (steady_now - semantic_dirty_since_) >= kSemanticSaveMaxDelay;
+        const bool due = idle_elapsed || cap_elapsed;
+        if (persist_latch_ == PersistLatch::DirtyDebouncing && due) {
             persist_latch_ = PersistLatch::ReadyToSave;
         }
         if ((persist_latch_ == PersistLatch::ReadyToSave
              || persist_latch_ == PersistLatch::BlockedRetryable
              || persist_latch_ == PersistLatch::DirtyDebouncing)
-            && (steady_now - last_semantic_change_) >= kSemanticSaveDebounce) {
+            && due) {
             if (ShouldAttemptPersist(steady_now, false)) {
                 TryPersist(false, steady_now);
             }
@@ -1709,6 +1709,7 @@ bool QuestProgressService::TryPersist(
 
     if (identity_.kind != IdentityKind::Persistent) {
         semantic_dirty_ = false;
+        semantic_dirty_since_ = {};
         heartbeat_pending_ = false;
         dirty_generation_ = 0;
         persist_latch_ = PersistLatch::Clean;
@@ -1798,6 +1799,7 @@ bool QuestProgressService::TryPersist(
     EnsureCharacterRecord();
     if (dirty_generation_ == gen_at_start) {
         semantic_dirty_ = false;
+        semantic_dirty_since_ = {};
         heartbeat_pending_ = false;
         persist_latch_ = PersistLatch::Clean;
         persist_retry_attempts_ = 0;
@@ -1805,6 +1807,7 @@ bool QuestProgressService::TryPersist(
     }
     else {
         semantic_dirty_ = true;
+        semantic_dirty_since_ = steady_now;
         persist_latch_ = PersistLatch::DirtyDebouncing;
         last_semantic_change_ = steady_now;
     }

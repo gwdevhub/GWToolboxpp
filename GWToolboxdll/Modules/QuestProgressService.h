@@ -21,6 +21,7 @@ namespace QuestProgress {
 
 inline constexpr auto kEvidencePairingWindow = std::chrono::seconds(5);
 inline constexpr auto kSemanticSaveDebounce = std::chrono::milliseconds(1000);
+inline constexpr auto kSemanticSaveMaxDelay = std::chrono::seconds(10);
 inline constexpr auto kHeartbeatInterval = std::chrono::minutes(5);
 inline constexpr auto kPersistRetryInitialBackoff = std::chrono::milliseconds(500);
 inline constexpr auto kPersistRetryMaxBackoff = std::chrono::seconds(30);
@@ -143,11 +144,19 @@ public:
         std::chrono::steady_clock::time_point steady_now);
 
     // Mission completion bitsets (mission_completion_data). Pure merge; GWCA sampling lives in QuestProgressLive.
-    void IngestMissionCompletion(std::map<uint32_t, MissionRecord> missions);
+    void IngestMissionCompletion(
+        std::map<uint32_t, MissionRecord> missions,
+        std::chrono::steady_clock::time_point steady_now = std::chrono::steady_clock::now());
 
-    void IngestJourneySnapshot(JourneySnapshotResult snapshot);
-    void IngestJourneyEvents(std::vector<JourneyEventRecord> events);
-    void IngestHomSnapshot(HomSnapshotRecord snapshot);
+    void IngestJourneySnapshot(
+        JourneySnapshotResult snapshot,
+        std::chrono::steady_clock::time_point steady_now = std::chrono::steady_clock::now());
+    void IngestJourneyEvents(
+        std::vector<JourneyEventRecord> events,
+        std::chrono::steady_clock::time_point steady_now = std::chrono::steady_clock::now());
+    void IngestHomSnapshot(
+        HomSnapshotRecord snapshot,
+        std::chrono::steady_clock::time_point steady_now = std::chrono::steady_clock::now());
 
     CharacterJourneyBaselineCandidates* MutableJourneyBaselineCandidates();
     const CharacterJourneyBaselineCandidates* JourneyBaselineCandidates() const;
@@ -276,6 +285,7 @@ private:
     std::chrono::steady_clock::time_point next_persist_retry_at_{};
     uint32_t persist_retry_attempts_ = 0;
     std::chrono::steady_clock::time_point last_semantic_change_{};
+    std::chrono::steady_clock::time_point semantic_dirty_since_{};
     std::chrono::steady_clock::time_point last_heartbeat_save_{};
     std::chrono::steady_clock::time_point last_tick_steady_{};
 
