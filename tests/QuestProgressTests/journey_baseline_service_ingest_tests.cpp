@@ -752,7 +752,7 @@ void TestPreexistingNonEmptySetsSealWithoutEvents()
     Expect(CountEvents(ActiveCharacter(svc, id), "hero_unlock") == 1, "pre_new_hero_after_seal");
 }
 
-void TestEmptyBaselineNotAppliedToMapsAndSkills()
+void TestEmptyBaselineNotAppliedToMaps()
 {
     const auto dir = MakeTempDir();
     auto id = PersistentId(kAcct, kCharA, "Hero");
@@ -765,15 +765,11 @@ void TestEmptyBaselineNotAppliedToMapsAndSkills()
         JourneySnapshotResult snapshot;
         snapshot.raw_flood.observed_at = kTs;
         snapshot.raw_flood.maps = MakeRawIdSetFamilyObservation(true, true, {});
-        snapshot.raw_flood.character_skills = MakeRawIdSetFamilyObservation(true, true, {});
         NormalizeRawJourneyFloodObservation(snapshot.raw_flood);
         svc.IngestJourneySnapshot(Stamp(std::move(snapshot), id));
     }
     Expect(ActiveCharacter(svc, id).journey_baselines.maps.state == JourneyBaselineSealState::Unset,
         "ebm_maps_not_sealed_empty");
-    Expect(ActiveCharacter(svc, id).journey_baselines.character_skills.state
-            == JourneyBaselineSealState::Unset,
-        "ebm_skills_not_sealed_empty");
 }
 
 void TestUnusableRareFamiliesNeverSealEmpty()
@@ -801,6 +797,100 @@ void TestUnusableRareFamiliesNeverSealEmpty()
     Expect(character.journey_baselines.professions.state == JourneyBaselineSealState::Unset,
         "unusable_prof_unset");
 }
+JourneySnapshotResult SkillsSample(
+    const SessionIdentity& id,
+    std::vector<uint32_t> skills,
+    bool usable,
+    std::string_view observed_at)
+{
+    JourneySnapshotResult snapshot;
+    snapshot.raw_flood.observed_at = std::string(observed_at);
+    snapshot.raw_flood.character_skills = MakeRawIdSetFamilyObservation(true, usable, std::move(skills));
+    NormalizeRawJourneyFloodObservation(snapshot.raw_flood);
+    return Stamp(std::move(snapshot), id);
+}
+
+void TestEmptySkillBaselineSealsThenFirstSkillUnlockEmits()
+{
+    const auto dir = MakeTempDir();
+    auto id = PersistentId(kAcct, kCharA, "Hero");
+    QuestProgressService svc;
+    svc.Initialize();
+    svc.SetStoreDirectory(dir);
+    svc.BindIdentity(id);
+
+    for (int i = 0; i < 3; ++i) {
+        svc.IngestJourneySnapshot(SkillsSample(id, {}, true, kTs));
+    }
+    const auto& sealed = ActiveCharacter(svc, id);
+    Expect(sealed.journey_baselines.character_skills.state == JourneyBaselineSealState::Sealed,
+        "es_skills_sealed");
+    Expect(sealed.journey_baselines.character_skills.ids.empty(), "es_skills_empty_ids");
+    Expect(sealed.journey_events.empty(), "es_seal_no_events");
+
+    svc.IngestJourneySnapshot(SkillsSample(id, {1, 2}, true, kTs2));
+    const auto& after = ActiveCharacter(svc, id);
+    Expect(CountEvents(after, "skill_unlock") == 2, "es_first_skill_unlock_events");
+    Expect(after.journey_baselines.character_skills.ids == (std::vector<uint32_t>{1, 2}), "es_baseline_grows");
+
+    svc.IngestJourneySnapshot(SkillsSample(id, {1, 2}, true, kTs3));
+    Expect(CountEvents(ActiveCharacter(svc, id), "skill_unlock") == 2, "es_repeat_no_duplicates");
+
+    svc.IngestJourneySnapshot(SkillsSample(id, {1, 2, 3}, true, kTs4));
+    Expect(CountEvents(ActiveCharacter(svc, id), "skill_unlock") == 3, "es_later_skill_unlock");
+}
+
+void TestPreexistingSkillSetSealsWithoutEvents()
+{
+    const auto dir = MakeTempDir();
+    auto id = PersistentId(kAcct, kCharA, "Hero");
+    QuestProgressService svc;
+    svc.Initialize();
+    svc.SetStoreDirectory(dir);
+    svc.BindIdentity(id);
+
+    for (int i = 0; i < 4; ++i) {
+        svc.IngestJourneySnapshot(SkillsSample(id, {1, 2, 318}, true, kTs));
+    }
+    const auto& character = ActiveCharacter(svc, id);
+    Expect(character.journey_baselines.character_skills.state == JourneyBaselineSealState::Sealed,
+        "ps_skills_sealed");
+    Expect(character.journey_baselines.character_skills.ids == (std::vector<uint32_t>{1, 2, 318}),
+        "ps_skills_ids");
+    Expect(character.journey_events.empty(), "ps_no_spurious_events");
+
+    svc.IngestJourneySnapshot(SkillsSample(id, {1, 2, 318, 320}, true, kTs2));
+    Expect(CountEvents(ActiveCharacter(svc, id), "skill_unlock") == 1, "ps_new_skill_after_seal");
+}
+
+void TestUnusableEmptySkillSamplesNeverSeal()
+{
+    const auto dir = MakeTempDir();
+    auto id = PersistentId(kAcct, kCharA, "Hero");
+    QuestProgressService svc;
+    svc.Initialize();
+    svc.SetStoreDirectory(dir);
+    svc.BindIdentity(id);
+
+    for (int i = 0; i < 4; ++i) {
+        svc.IngestJourneySnapshot(SkillsSample(id, {}, false, kTs));
+    }
+    Expect(ActiveCharacter(svc, id).journey_baselines.character_skills.state
+            == JourneyBaselineSealState::Unset,
+        "us_unusable_empty_not_sealed");
+
+    svc.IngestJourneySnapshot(SkillsSample(id, {}, true, kTs2));
+    svc.IngestJourneySnapshot(SkillsSample(id, {}, true, kTs2));
+    Expect(ActiveCharacter(svc, id).journey_baselines.character_skills.state
+            == JourneyBaselineSealState::Unset,
+        "us_two_usable_empty_not_sealed");
+    svc.IngestJourneySnapshot(SkillsSample(id, {}, true, kTs2));
+    Expect(ActiveCharacter(svc, id).journey_baselines.character_skills.state
+            == JourneyBaselineSealState::Sealed,
+        "us_three_usable_empty_sealed");
+    Expect(ActiveCharacter(svc, id).journey_events.empty(), "us_no_events");
+}
+
 } // namespace
 
 void RunJourneyBaselineServiceIngestTests()
@@ -820,6 +910,9 @@ void RunJourneyBaselineServiceIngestTests()
     TestEmptyBaselineSealsThenFirstUnlocksEmit();
     TestEmptyBaselineNeedsThreeStableSamples();
     TestPreexistingNonEmptySetsSealWithoutEvents();
-    TestEmptyBaselineNotAppliedToMapsAndSkills();
+    TestEmptyBaselineNotAppliedToMaps();
+    TestEmptySkillBaselineSealsThenFirstSkillUnlockEmits();
+    TestPreexistingSkillSetSealsWithoutEvents();
+    TestUnusableEmptySkillSamplesNeverSeal();
     TestUnusableRareFamiliesNeverSealEmpty();
 }

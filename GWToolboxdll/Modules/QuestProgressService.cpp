@@ -1276,7 +1276,8 @@ void QuestProgressService::ApplyCharacterJourneyBaselineTransitions(
         stored.journey_baselines.character_skills,
         candidates.character_skills,
         "skill_unlock",
-        JourneyUnlockIdKind::Skill);
+        JourneyUnlockIdKind::Skill,
+        true);
     apply_id_set(
         raw_flood.heroes,
         stored.journey_baselines.heroes,

@@ -428,6 +428,34 @@ void TestEmptyBitsetUsableOnlyWhenAllowed()
     Expect(populated.sample_usable && populated.value.size() == 2, "eb_obs_populated_unchanged");
 }
 
+void TestEmptySkillBitsetUsableWhenLevelKnown()
+{
+    const uint32_t zero_words[1] = {0};
+    const uint32_t skill_words[2] = {0x6u, 0u};
+
+    const auto level_unknown = AssembleRawIdSetBitsetObservation(true, nullptr, 0, 0, false);
+    Expect(level_unknown.context_available && !level_unknown.sample_usable, "es_obs_level_unknown_unusable");
+
+    const auto empty_valid = AssembleRawIdSetBitsetObservation(true, nullptr, 0, 0, true);
+    Expect(empty_valid.context_available && empty_valid.sample_usable, "es_obs_empty_valid_usable");
+    Expect(empty_valid.value.empty(), "es_obs_empty_valid_value");
+
+    const auto zero_bits = AssembleRawIdSetBitsetObservation(true, zero_words, 1, 1, true);
+    Expect(zero_bits.sample_usable && zero_bits.value.empty(), "es_obs_zero_bits_usable_empty");
+
+    const auto unreadable = AssembleRawIdSetBitsetObservation(true, nullptr, 3, 3, true);
+    Expect(unreadable.context_available && !unreadable.sample_usable, "es_obs_unreadable_unusable");
+
+    const auto oversize = AssembleRawIdSetBitsetObservation(true, skill_words, 3, 2, true);
+    Expect(!oversize.sample_usable, "es_obs_oversize_unusable");
+
+    const auto no_context = AssembleRawIdSetBitsetObservation(false, nullptr, 0, 0, true);
+    Expect(!no_context.context_available && !no_context.sample_usable, "es_obs_no_context");
+
+    const auto learned = AssembleRawIdSetBitsetObservation(true, skill_words, 2, 2, true);
+    Expect(learned.sample_usable && learned.value == (std::vector<uint32_t>{1, 2}), "es_obs_learned_ids");
+}
+
 } // namespace
 
 void RunJourneyRawObservationTests()
@@ -442,4 +470,5 @@ void RunJourneyRawObservationTests()
     TestCartographyUsabilityHelper();
     TestStructuralBitsetAndListUsability();
     TestEmptyBitsetUsableOnlyWhenAllowed();
+    TestEmptySkillBitsetUsableWhenLevelKnown();
 }

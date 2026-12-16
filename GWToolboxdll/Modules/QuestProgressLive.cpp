@@ -226,7 +226,8 @@ JourneySnapshotResult SampleLiveJourneySnapshot(
         true,
         world->unlocked_character_skills.m_buffer,
         world->unlocked_character_skills.m_size,
-        world->unlocked_character_skills.m_capacity);
+        world->unlocked_character_skills.m_capacity,
+        ReadPlayerLevel(*world) > 0);
 
     if (const auto* account = game->account) {
         const auto& account_skills = account->unlocked_account_skills;
