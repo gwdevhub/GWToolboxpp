@@ -11,13 +11,13 @@ public:
 
 private:
     using Shape_e = AgentAppearanceWindow::Shape_e;
+    using CircleStyle = AgentAppearanceWindow::CircleStyle;
+    using MarkerAppearance = AgentAppearanceWindow::MarkerAppearance;
     static constexpr auto Shape_None = AgentAppearanceWindow::Shape_None;
     static constexpr auto Tear = AgentAppearanceWindow::Tear;
     static constexpr auto Circle = AgentAppearanceWindow::Circle;
     static constexpr auto Quad = AgentAppearanceWindow::Quad;
-    static constexpr auto BigCircle = AgentAppearanceWindow::BigCircle;
     static constexpr auto Star = AgentAppearanceWindow::Star;
-    static constexpr int num_triangles = 32;
     static constexpr size_t shape_size = 5;
 
     enum Color_Modifier { None, Dark, Light, CircleCenter };
@@ -44,7 +44,8 @@ private:
 
     void Initialize(IDirect3DDevice9* device) override;
     void Enqueue(const GW::Agent* agent);
-    void Enqueue(Shape_e shape, const GW::Agent* agent, float size, Color color, Color border_color = 0, float border_thickness = 0.f);
-    void Enqueue(Shape_e shape, const GW::MapProp* agent, float size, Color color);
-    void Enqueue(Shape_e shape, const RenderPosition& pos, float size, Color color, Color modifier = 0);
+    void Enqueue(const GW::Agent* agent, const MarkerAppearance& marker);
+    void Enqueue(Shape_e shape, const GW::MapProp* agent, float size, Color color, const CircleStyle& circle);
+    void Enqueue(Shape_e shape, const RenderPosition& pos, float size, Color color, Color modifier = 0, const CircleStyle& circle = {});
+    void EnqueueCircle(const RenderPosition& pos, float radius, Color color, Color modifier, const CircleStyle& circle);
 };

@@ -1,5 +1,8 @@
 #include "stdafx.h"
 
+#include <bit>
+#include <set>
+
 #include <GWCA/Context/GuildContext.h>
 
 #include <GWCA/Constants/AgentIDs.h>
@@ -30,6 +33,8 @@
 #include <Utils/ToolboxUtils.h>
 #include <Utils/TextUtils.h>
 #include <Utils/SettingsDoc.h>
+#include <Modules/Resources.h>
+#include <GWCA/Managers/GameThreadMgr.h>
 
 namespace AgentAppearanceLegacy {
     struct RuleFields {
@@ -37,6 +42,12 @@ namespace AgentAppearanceLegacy {
         float size = 0.f;
         std::optional<bool> override_color;
         std::optional<bool> override_border_thickness;
+        std::optional<bool> override_shape;
+        std::optional<bool> override_scale;
+        std::optional<uint32_t> agent_types;
+        std::optional<int> agent_type;
+        std::optional<uint32_t> allegiances;
+        std::optional<int> allegiance;
         int gadget_state = 0;
     };
 }
@@ -48,6 +59,7 @@ namespace {
     using AgentAppearance = AgentAppearanceWindow::AgentAppearance;
     using MarkerAppearance = AgentAppearanceWindow::MarkerAppearance;
     using Shape_e = AgentAppearanceWindow::Shape_e;
+    using CircleStyle = AgentAppearanceWindow::CircleStyle;
     using enum AgentAppearanceWindow::Shape_e;
     using AgentType = AgentAppearanceWindow::AgentType;
     using DeadState = AgentAppearanceWindow::DeadState;
@@ -61,9 +73,47 @@ namespace {
     constexpr auto LayerCount = AgentAppearanceWindow::LayerCount;
 
     constexpr const char* profession_names[] = {"Any", "Warrior", "Ranger", "Monk", "Necromancer", "Mesmer", "Elementalist", "Assassin", "Ritualist", "Paragon", "Dervish"};
-    constexpr const char* allegiance_names[] = {"Any", "Ally", "Neutral", "Enemy", "Spirit/Pet", "Minion", "NPC/Minipet"};
-    constexpr const char* shape_names[] = {"Tear", "Circle", "Square", "Big Circle", "Star"};
-    constexpr const char* layer_names[] = {"1 (Primary)", "2", "3", "4", "5 (Back)"};
+    struct AllegianceChoice {
+        const char* label;
+        GW::Constants::Allegiance value;
+    };
+    constexpr AllegianceChoice allegiance_choices[] = {
+        {"Ally", GW::Constants::Allegiance::Ally_NonAttackable},
+        {"Neutral", GW::Constants::Allegiance::Neutral},
+        {"Enemy", GW::Constants::Allegiance::Enemy},
+        {"Spirit/Pet", GW::Constants::Allegiance::Spirit_Pet},
+        {"Minion", GW::Constants::Allegiance::Minion},
+        {"NPC/Minipet", GW::Constants::Allegiance::Npc_Minipet},
+    };
+    constexpr uint32_t AllegianceBit(const GW::Constants::Allegiance value)
+    {
+        return 1u << static_cast<uint32_t>(value);
+    }
+    std::string AllegianceLabel(const uint32_t allegiances)
+    {
+        std::string names;
+        for (const auto& choice : allegiance_choices) {
+            if (!(allegiances & AllegianceBit(choice.value))) continue;
+            if (!names.empty()) names += ", ";
+            names += choice.label;
+        }
+        return names.empty() ? "Any" : names;
+    }
+    constexpr Shape_e selectable_shapes[] = {Tear, Circle, Quad, Star};
+    constexpr const char* shape_names[] = {"Tear", "Circle", "Square", "Star"};
+    constexpr const char* layer_names[] = {"1 (Interactive)", "2", "3", "4", "5 (Back)"};
+    constexpr auto AllAgentTypes = AgentAppearanceWindow::AllAgentTypes;
+    constexpr auto rule_drag_payload = "AppearanceRule";
+    struct AgentTypeChoice {
+        const char* label;
+        AgentType type;
+    };
+    constexpr AgentTypeChoice agent_type_choices[] = {{"Item", Item}, {"Gadget", Gadget}, {"NPC", NPC}, {"Player", Player}, {"Other", Any}};
+    constexpr const char* player_relation_names[] = {"Any", "Self", "Other player", "Friend", "Guild member", "My party", "In a party"};
+    constexpr uint32_t TypeBit(const AgentType type)
+    {
+        return 1u << type;
+    }
     constexpr Color default_profession_colors[] = {0xFF666666, 0xFFEEAA33, 0xFF55AA00, 0xFF4444BB, 0xFF00AA55, 0xFF8800AA,
                                                    0xFFBB3333, 0xFFAA0088, 0xFF00AAAA, 0xFF996600, 0xFF7777CC};
 
@@ -89,6 +139,7 @@ namespace {
         FlagMarked = 256u,
         FlagTargettable = 512u
     };
+    constexpr uint32_t TargetFlags = FlagTargeted | FlagMarked;
     enum RelationFlag : uint32_t {
         RelationSelf = 1u,
         RelationFriend = 2u,
@@ -114,7 +165,8 @@ namespace {
         PropBorderColor = 4u,
         PropScale = 8u,
         PropBorderThickness = 16u,
-        AllProperties = 31u
+        PropBrightness = 32u,
+        AllProperties = 63u
     };
     constexpr uint32_t relation_flags[] = {0u, RelationSelf, RelationSelf, RelationFriend, RelationGuild, RelationMyParty, RelationInParty};
     constexpr uint32_t relation_checks[] = {0u, CheckSelf, CheckSelf, CheckFriend, CheckGuild, CheckMyParty, CheckAnyParty};
@@ -165,6 +217,17 @@ namespace {
         return std::ranges::equal(enc_name, encoded, [](const uint16_t a, const wchar_t b) { return a == b; });
     }
 
+    struct DecodedName {
+        std::wstring text;
+        bool requested = false;
+    };
+
+    struct PendingName {
+        uint32_t agent_id = 0;
+        uint32_t generation = 0;
+        GW::Constants::Language language = GW::Constants::Language::Unknown;
+    };
+
     struct MatchCache {
         const GW::Agent* agent = nullptr;
         uint32_t generation = 0;
@@ -172,9 +235,9 @@ namespace {
         uint32_t relations_generation = 0;
         MatchKey key;
         bool valid = false;
-        bool name_requested = false;
-        std::wstring name;
+        std::unordered_map<GW::Constants::Language, DecodedName> names;
         std::wstring encoded_name;
+        std::array<bool, LayerCount> selectable_layers{true, true, true, true, true};
         std::vector<const CustomAgent*> matches;
     };
 
@@ -183,6 +246,7 @@ namespace {
     bool custom_agents_loaded = false;
     float size_default = 100.f;
     Shape_e default_shape = Tear;
+    CircleStyle default_circle;
     float agent_border_thickness = 0.f;
     float target_border_thickness = 50.f;
     Color color_agent_modifier = 0x001E1E1E;
@@ -193,7 +257,7 @@ namespace {
     uint32_t matcher_instance_type = UINT32_MAX;
     bool matcher_context_valid = false;
     std::unordered_map<uint32_t, MatchCache> match_cache;
-    std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> pending_names;
+    std::unordered_map<uint32_t, PendingName> pending_names;
     uint32_t next_name_token = 0;
     uint32_t relations_generation = 1;
     std::array<RuleBucket, 6> rule_buckets;
@@ -227,6 +291,74 @@ namespace {
             return 0;
         };
         return ImGui::InputTextWithHint(label, hint, value.data(), value.capacity() + 1, ImGuiInputTextFlags_CallbackResize, resize, &value);
+    }
+
+    int ShapeOptionIndex(const Shape_e shape)
+    {
+        const auto found = std::ranges::find(selectable_shapes, shape);
+        return found == std::end(selectable_shapes) ? -1 : static_cast<int>(found - std::begin(selectable_shapes));
+    }
+
+    void DrawShapeSwatch(ImDrawList* draw_list, const ImVec2 min, const ImVec2 max, const Shape_e shape, const CircleStyle& circle,
+        const ImU32 fill, const ImU32 outline, const float outline_thickness)
+    {
+        const ImVec2 center((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f);
+        const auto radius = (max.x - min.x) * 0.5f;
+        constexpr auto segments = 24;
+        switch (shape) {
+            case Circle: {
+                if (circle.filled) {
+                    draw_list->AddCircleFilled(center, radius, fill, segments);
+                }
+                else {
+                    const auto ring = std::max(1.f, radius * 0.25f);
+                    draw_list->AddCircle(center, radius - ring * 0.5f, fill, segments, ring);
+                }
+                draw_list->AddCircle(center, radius, outline, segments, outline_thickness);
+                break;
+            }
+            case Quad:
+                draw_list->AddRectFilled(min, max, fill);
+                draw_list->AddRect(min, max, outline, 0.f, ImDrawFlags_None, outline_thickness);
+                break;
+            case Tear: {
+                std::array<ImVec2, segments> points{};
+                points[0] = ImVec2(center.x + radius, center.y);
+                for (int i = 1; i < segments; ++i) {
+                    const auto angle = 2.f * DirectX::XM_PI * static_cast<float>(i) / static_cast<float>(segments);
+                    points[i] = ImVec2(center.x + std::cos(angle) * radius * 0.6f, center.y + std::sin(angle) * radius * 0.6f);
+                }
+                draw_list->AddConvexPolyFilled(points.data(), segments, fill);
+                draw_list->AddPolyline(points.data(), segments, outline, ImDrawFlags_Closed, outline_thickness);
+                break;
+            }
+            case Star: {
+                constexpr auto points_count = 32;
+                std::array<ImVec2, points_count> points{};
+                for (int i = 0; i < points_count; ++i) {
+                    const auto angle = 2.f * DirectX::XM_PI * static_cast<float>(i) / static_cast<float>(points_count);
+                    const auto point_radius = i % 2 == 0 ? radius : radius * 0.67f;
+                    points[i] = ImVec2(center.x + std::cos(angle) * point_radius, center.y + std::sin(angle) * point_radius);
+                }
+                for (int i = 0; i < points_count; ++i) {
+                    draw_list->AddTriangleFilled(center, points[i], points[(i + 1) % points_count], fill);
+                }
+                draw_list->AddPolyline(points.data(), points_count, outline, ImDrawFlags_Closed, outline_thickness);
+                break;
+            }
+            default:
+                break;
+        }
+    }
+
+    bool DrawCircleStyle(CircleStyle& circle)
+    {
+        bool changed = ImGui::CheckboxWithHelp("Filled", &circle.filled, "Fill the whole circle. Turn off to draw only a ring.");
+        ImGui::BeginDisabled(circle.filled);
+        changed |= ImGui::SliderFloat("Line thickness", &circle.line_thickness, 0.f, 100.f, "%.0f");
+        ImGui::EndDisabled();
+        ImGui::ShowHelp("Width of the ring in game units, drawn inside the circle's size. Only used when Filled is off.");
+        return changed;
     }
 
     GW::Constants::Profession GetAgentProfession(const GW::AgentLiving* agent)
@@ -302,13 +434,191 @@ namespace {
         if (found != marked_targets.end() && !found->second.Matches(GW::Agents::GetAgentByID(agent_id))) marked_targets.erase(found);
     }
 
+    std::unique_ptr<CustomAgent> rule_draft;
+    ImGui::TableRowSelection rule_selection;
+    std::optional<RuleSettings> bulk_snapshot;
+    std::set<uint64_t> bulk_ids;
+
+    void CloseRuleEditor()
+    {
+        rule_draft.reset();
+        bulk_snapshot.reset();
+        bulk_ids.clear();
+    }
+
+    void SetSelectedEnabled(const bool enabled)
+    {
+        for (auto* rule : custom_agents) {
+            if (rule_selection.ids.contains(rule->ui_id)) rule->active = enabled;
+        }
+    }
+
+    std::vector<RuleSettings> SelectedRules()
+    {
+        std::vector<RuleSettings> entries;
+        for (const auto* rule : custom_agents) {
+            if (rule_selection.ids.contains(rule->ui_id)) entries.push_back(*rule);
+        }
+        return entries;
+    }
+
+    std::string SerializeRule(const RuleSettings& rule)
+    {
+        const auto buffer = glz::write<SizeOptimisedJson{}>(rule);
+        return buffer ? *buffer : std::string{};
+    }
+
+    bool IsDraftDirty()
+    {
+        if (!rule_draft) return false;
+        if (bulk_snapshot) return SerializeRule(*rule_draft) != SerializeRule(*bulk_snapshot);
+        return rule_draft->source && SerializeRule(*rule_draft) != SerializeRule(*rule_draft->source);
+    }
+
+    enum class BulkField { Active, Group, Layer, StopProcessing, Selectable, Colour, NameTagColour, BorderColour, BorderThickness, Shape, Scale, Brightness };
+
+    constexpr BulkField bulk_fields[] = {BulkField::Active, BulkField::Group, BulkField::Layer, BulkField::StopProcessing, BulkField::Selectable,
+        BulkField::Colour, BulkField::NameTagColour, BulkField::BorderColour, BulkField::BorderThickness, BulkField::Shape, BulkField::Scale, BulkField::Brightness};
+
+    void CopyBulkField(const BulkField field, const RuleSettings& from, RuleSettings& to)
+    {
+        switch (field) {
+            case BulkField::Active:
+                to.active = from.active;
+                break;
+            case BulkField::Group:
+                to.group = from.group;
+                break;
+            case BulkField::Layer:
+                to.layer = from.layer;
+                break;
+            case BulkField::StopProcessing:
+                to.stop_processing_rules = from.stop_processing_rules;
+                break;
+            case BulkField::Selectable:
+                to.selectable = from.selectable;
+                break;
+            case BulkField::Colour:
+                to.color = from.color;
+                to.override_color = from.override_color;
+                break;
+            case BulkField::NameTagColour:
+                to.color_text = from.color_text;
+                to.override_text_color = from.override_text_color;
+                break;
+            case BulkField::BorderColour:
+                to.border_color = from.border_color;
+                to.override_border_color = from.override_border_color;
+                break;
+            case BulkField::BorderThickness:
+                to.border_thickness = from.border_thickness;
+                to.override_border_thickness = from.override_border_thickness;
+                break;
+            case BulkField::Shape:
+                to.shape = from.shape;
+                to.circle = from.circle;
+                to.override_shape = from.override_shape;
+                break;
+            case BulkField::Scale:
+                to.scale = from.scale;
+                to.override_scale = from.override_scale;
+                break;
+            case BulkField::Brightness:
+                to.brightness = from.brightness;
+                to.override_brightness = from.override_brightness;
+                break;
+        }
+    }
+
+    std::vector<BulkField> ChangedBulkFields(const RuleSettings& before, const RuleSettings& after)
+    {
+        std::vector<BulkField> changed;
+        const auto before_json = SerializeRule(before);
+        for (const auto field : bulk_fields) {
+            RuleSettings applied = before;
+            CopyBulkField(field, after, applied);
+            if (SerializeRule(applied) != before_json) changed.push_back(field);
+        }
+        return changed;
+    }
+
+    void ChangeRuleEditor(const CustomAgent* next)
+    {
+        if (next && rule_draft && rule_draft->source == next) return;
+        CloseRuleEditor();
+        if (!next || std::ranges::find(custom_agents, next) == custom_agents.end()) return;
+        rule_draft = std::make_unique<CustomAgent>(static_cast<const RuleSettings&>(*next));
+        rule_draft->source = next;
+        rule_draft->focus_editor = true;
+    }
+
+    void StartBulkEdit()
+    {
+        const auto first = std::ranges::find_if(custom_agents, [](const CustomAgent* rule) { return rule_selection.ids.contains(rule->ui_id); });
+        if (first == custom_agents.end()) return;
+        CloseRuleEditor();
+        rule_draft = std::make_unique<CustomAgent>(static_cast<const RuleSettings&>(**first));
+        rule_draft->focus_editor = true;
+        bulk_snapshot = static_cast<const RuleSettings&>(*rule_draft);
+        bulk_ids = rule_selection.ids;
+    }
+
+    void RequestBulkEdit()
+    {
+        if (!IsDraftDirty()) {
+            StartBulkEdit();
+            return;
+        }
+        ImGui::ConfirmDialog("Discard unsaved changes to this appearance rule?", [](const bool confirmed, void*) {
+            if (confirmed) StartBulkEdit();
+        });
+    }
     void EditRule(const CustomAgent* rule)
     {
-        for (auto* custom : custom_agents) custom->edit_open = custom->focus_editor = custom == rule;
+        if (!IsDraftDirty()) {
+            ChangeRuleEditor(rule);
+            return;
+        }
+        ImGui::ConfirmDialog("Discard unsaved changes to this appearance rule?", [](const bool confirmed, void* wparam) {
+            if (confirmed) ChangeRuleEditor(static_cast<const CustomAgent*>(wparam));
+        }, const_cast<CustomAgent*>(rule));
+    }
+
+    void SaveBulkDraft()
+    {
+        const auto& draft = static_cast<const RuleSettings&>(*rule_draft);
+        const auto fields = ChangedBulkFields(*bulk_snapshot, draft);
+        for (auto* target : custom_agents) {
+            if (!bulk_ids.contains(target->ui_id)) continue;
+            for (const auto field : fields) CopyBulkField(field, draft, *target);
+        }
+        bulk_snapshot = draft;
+        AgentAppearanceWindow::RebuildRuleMatchers();
+    }
+
+    void SaveRuleDraft()
+    {
+        if (bulk_snapshot) {
+            SaveBulkDraft();
+            return;
+        }
+        auto* target = const_cast<CustomAgent*>(rule_draft->source);
+        static_cast<RuleSettings&>(*target) = static_cast<const RuleSettings&>(*rule_draft);
+        target->enc_name_text.clear();
+        rule_draft->enc_name_text.clear();
+        AgentAppearanceWindow::RebuildRuleMatchers();
+    }
+
+    void ResetRuleDraft()
+    {
+        if (bulk_snapshot) static_cast<RuleSettings&>(*rule_draft) = *bulk_snapshot;
+        else static_cast<RuleSettings&>(*rule_draft) = static_cast<const RuleSettings&>(*rule_draft->source);
+        rule_draft->enc_name_text.clear();
     }
 
     void DeleteRules()
     {
+        CloseRuleEditor();
         for (const auto* rule : custom_agents) delete rule;
         custom_agents.clear();
         match_cache.clear();
@@ -320,9 +630,28 @@ namespace {
         return std::isfinite(size_default) && size_default > 0.f ? size_default : 100.f;
     }
 
-    bool MatchesTypeOption(const CustomAgent& rule, const CustomAgent::AgentTypeOption& option)
+    bool IsSpiritName(const std::vector<uint16_t>& enc_name)
     {
-        return option.type == rule.agent_type && (rule.agent_type != Player || option.relation == rule.player_relation);
+        return std::ranges::any_of(spirit_defaults, [&enc_name](const SpiritDefault& spirit) { return EncNameIs(enc_name, spirit.enc_name); });
+    }
+
+    void PlaceSpiritRange(RuleSettings& rule)
+    {
+        rule.layer = 1;
+        rule.scale = GW::Constants::Range::SpiritExtended / BaseMarkerSize();
+        rule.override_scale = true;
+        rule.selectable = false;
+    }
+
+    uint32_t EffectiveTypes(const RuleSettings& rule)
+    {
+        const auto requires_living = rule.allegiances != 0 || rule.dead_states || rule.quest_states || rule.boss_states
+            || rule.profession != GW::Constants::Profession::None || rule.combat_state != EitherCombat || rule.weapon_state != EitherWeapon;
+        auto types = rule.agent_types;
+        if (rule.player_relation != AnyRelation) types &= TypeBit(Player);
+        if (requires_living) types &= TypeBit(NPC) | TypeBit(Player);
+        if (rule.targettable_states) types &= TypeBit(Gadget);
+        return types;
     }
 
     void EnsureRuleMatchers()
@@ -338,13 +667,14 @@ namespace {
         const auto token = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(context));
         const auto pending = pending_names.find(token);
         if (pending == pending_names.end()) return;
-        const auto [id, generation] = pending->second;
+        const auto [id, generation, language] = pending->second;
         pending_names.erase(pending);
         const auto it = match_cache.find(id);
         if (it == match_cache.end() || it->second.generation != generation || it->second.agent != GW::Agents::GetAgentByID(id)) return;
-        it->second.name = TextUtils::StripTags(TextUtils::Replace(decoded ? decoded : L"", L"<brx>", L"\n"));
+        auto& name = it->second.names[language];
+        name.text = TextUtils::StripTags(TextUtils::Replace(decoded ? decoded : L"", L"<brx>", L"\n"));
         it->second.valid = false;
-        if (it->second.name.size()) GW::Agents::RefreshAgentNameTag(it->second.agent);
+        if (name.text.size()) GW::Agents::RefreshAgentNameTag(it->second.agent);
     }
 
     void RefreshMatches(const GW::Agent* agent)
@@ -363,6 +693,7 @@ namespace {
         }
         if (bucket.rules.empty()) {
             cached.matches.clear();
+            cached.selectable_layers.fill(true);
             cached.valid = true;
             return;
         }
@@ -416,47 +747,77 @@ namespace {
             if (wcscmp(cached.encoded_name.c_str(), encoded) != 0) {
                 cached.encoded_name = encoded;
                 cached.generation = ++next_name_token;
-                cached.name.clear();
-                cached.name_requested = false;
+                cached.names.clear();
             }
-            if ((checks & CheckName) && cached.name.empty() && !cached.name_requested && *encoded) {
-                cached.name_requested = true;
-                const auto token = ++next_name_token;
-                pending_names.emplace(token, std::pair{agent->agent_id, cached.generation});
-                GW::UI::AsyncDecodeStr(encoded, OnNameDecoded, reinterpret_cast<void*>(static_cast<uintptr_t>(token)));
+            if (checks & CheckName) {
+                for (const auto& entry : bucket.rules) {
+                    if (!entry.name_pattern || !*encoded) continue;
+                    auto& name = cached.names[entry.rule->match_language];
+                    if (!name.text.empty() || name.requested) continue;
+                    name.requested = true;
+                    const auto token = ++next_name_token;
+                    pending_names.emplace(token, PendingName{agent->agent_id, cached.generation, entry.rule->match_language});
+                    GW::UI::AsyncDecodeStr(encoded, OnNameDecoded, reinterpret_cast<void*>(static_cast<uintptr_t>(token)), entry.rule->match_language);
+                }
             }
+        }
+        const auto matches_entry = [&](const CompiledRule& entry, const uint32_t flags) {
+            const auto* rule = entry.rule;
+            if (entry.identifier && entry.identifier != key.identifier) return false;
+            if (rule->allegiances && (key.allegiance < 0 || !(rule->allegiances & (1u << key.allegiance)))) return false;
+            if (rule->profession != GW::Constants::Profession::None && rule->profession != key.profession) return false;
+            if ((flags & entry.required_flags) != entry.required_flags || (flags & entry.rejected_flags)) return false;
+            if ((key.relations & entry.required_relations) != entry.required_relations || (key.relations & entry.rejected_relations)) return false;
+            if (!rule->enc_name.empty() && !EncNameIs(rule->enc_name, cached.encoded_name)) return false;
+            if (entry.name_pattern && !entry.name_pattern->Matches(cached.names[rule->match_language].text)) return false;
+            return true;
+        };
+        const auto untargeted_flags = key.flags & ~TargetFlags;
+        for (size_t layer = 0; layer < LayerCount; ++layer) {
+            cached.selectable_layers[layer] = std::ranges::none_of(bucket.rules, [&](const CompiledRule& entry) {
+                return static_cast<size_t>(entry.rule->layer) == layer && !entry.rule->selectable && matches_entry(entry, untargeted_flags);
+            });
         }
         for (const auto& entry : bucket.rules) {
-            const auto* rule = entry.rule;
-            if (entry.identifier && entry.identifier != key.identifier) continue;
-            if (rule->allegiance >= 0 && rule->allegiance != key.allegiance) continue;
-            if (rule->profession != GW::Constants::Profession::None && rule->profession != key.profession) continue;
-            if ((key.flags & entry.required_flags) != entry.required_flags || (key.flags & entry.rejected_flags)) continue;
-            if ((key.relations & entry.required_relations) != entry.required_relations || (key.relations & entry.rejected_relations)) continue;
-            if (!rule->enc_name.empty() && !EncNameIs(rule->enc_name, cached.encoded_name)) continue;
-            if (entry.name_pattern) {
-                if (cached.name.empty()) continue;
-                if (!entry.name_pattern->Matches(cached.name)) continue;
-            }
-            cached.matches.push_back(rule);
+            const auto layer = static_cast<size_t>(entry.rule->layer);
+            const auto flags = cached.selectable_layers[layer] ? key.flags : untargeted_flags;
+            if (matches_entry(entry, flags)) cached.matches.push_back(entry.rule);
         }
+    }
+
+    Color ApplyBrightness(const Color color, const float brightness)
+    {
+        if (brightness == 0.f) return color;
+        const auto amount = std::clamp(brightness, -1.f, 1.f);
+        const auto shift = [amount](const Color channel) {
+            const auto value = static_cast<float>(channel);
+            return static_cast<Color>(amount < 0.f ? value * (1.f + amount) : value + (255.f - value) * amount);
+        };
+        const auto red = shift(color >> IM_COL32_R_SHIFT & 0xFFu);
+        const auto green = shift(color >> IM_COL32_G_SHIFT & 0xFFu);
+        const auto blue = shift(color >> IM_COL32_B_SHIFT & 0xFFu);
+        return (color & IM_COL32_A_MASK) | red << IM_COL32_R_SHIFT | green << IM_COL32_G_SHIFT | blue << IM_COL32_B_SHIFT;
     }
 
     void CopyProperties(MarkerAppearance& marker, const MarkerAppearance& source, const uint32_t properties)
     {
-        if (properties & PropShape) marker.shape = source.shape;
+        if (properties & PropShape) {
+            marker.shape = source.shape;
+            marker.circle = source.circle;
+        }
         if (properties & PropColor) marker.color = source.color;
         if (properties & PropBorderColor) marker.border_color = source.border_color;
         if (properties & PropScale) marker.size = source.size;
         if (properties & PropBorderThickness) marker.border_thickness = source.border_thickness;
+        if (properties & PropBrightness) marker.brightness = source.brightness;
     }
 
     size_t ResolveAppearance(const GW::Agent* agent, AgentAppearance& appearance)
     {
         appearance = {};
         if (!agent) return 0;
-        const auto is_target = agent->agent_id == GW::Agents::GetTargetId() || agent->agent_id == AgentAppearanceWindow::auto_target_id;
-        appearance.layers[0] = {default_shape, color_default, color_default, is_target ? target_border_thickness : agent_border_thickness, BaseMarkerSize()};
+        const auto is_target = (agent->agent_id == GW::Agents::GetTargetId() || agent->agent_id == AgentAppearanceWindow::auto_target_id) && AgentAppearanceWindow::IsSelectable(agent);
+        appearance.layers[0] = {default_shape, color_default, color_default, is_target ? target_border_thickness : agent_border_thickness, BaseMarkerSize(), default_circle};
         appearance.active_layers = 1u;
         std::array<uint32_t, LayerCount> resolved{};
         std::array<const AppearanceRule*, LayerCount> color_rules{};
@@ -469,11 +830,11 @@ namespace {
             const auto layer = static_cast<size_t>(rule->layer);
             const auto bit = static_cast<uint8_t>(1u << layer);
             if (!(stopped_layers & bit)) {
-                const auto set_properties = (rule->shape != Shape_None ? PropShape : 0u) | (rule->override_color ? PropColor : 0u)
-                    | (rule->override_border_color ? PropBorderColor : 0u) | (rule->scale > 0.f ? PropScale : 0u)
-                    | (rule->override_border_thickness ? PropBorderThickness : 0u);
+                const auto set_properties = (rule->override_shape && rule->shape != Shape_None ? PropShape : 0u) | (rule->override_color ? PropColor : 0u)
+                    | (rule->override_border_color ? PropBorderColor : 0u) | (rule->override_scale && rule->scale > 0.f ? PropScale : 0u)
+                    | (rule->override_border_thickness ? PropBorderThickness : 0u) | (rule->override_brightness ? PropBrightness : 0u);
                 const auto properties = set_properties & ~resolved[layer];
-                CopyProperties(appearance.layers[layer], {rule->shape, rule->color, rule->border_color, rule->border_thickness, BaseMarkerSize() * rule->scale}, properties);
+                CopyProperties(appearance.layers[layer], {rule->shape, rule->color, rule->border_color, rule->border_thickness, BaseMarkerSize() * rule->scale, rule->circle, rule->brightness}, properties);
                 if (properties & PropColor) color_rules[layer] = rule;
                 resolved[layer] |= properties;
                 if (resolved[layer]) appearance.active_layers |= bit;
@@ -494,6 +855,8 @@ namespace {
         for (size_t layer = 0; layer < LayerCount; ++layer) {
             auto& marker = appearance.layers[layer];
             if (damaged_enemy && color_rules[layer] && color_rules[layer]->target_state != Marked) marker.color = Colors::Sub(marker.color, color_agent_damaged_modifier);
+            marker.color = ApplyBrightness(marker.color, marker.brightness);
+            marker.border_color = ApplyBrightness(marker.border_color, marker.brightness);
             if (hidden_dead_spirit) marker.color = 0;
         }
         return applied_rules;
@@ -529,16 +892,18 @@ namespace {
     }
 
     CustomAgent* AddDefaultRule(const AgentType agent_type, const std::optional<Color> color = std::nullopt, const float scale = 0.f,
-                                const Shape_e shape = Shape_None, const int allegiance = -1, const DeadState dead = EitherDeadState)
+                                const Shape_e shape = Shape_None, const uint32_t allegiances = 0, const DeadState dead = EitherDeadState)
     {
         auto* rule = new CustomAgent();
         rule->color = color.value_or(0);
         rule->override_color = color.has_value();
-        rule->agent_type = agent_type;
-        rule->allegiance = allegiance;
+        rule->agent_types = agent_type == Any ? AllAgentTypes : TypeBit(agent_type);
+        rule->allegiances = allegiances;
         rule->dead_states = StateMask(dead);
         rule->scale = scale;
+        rule->override_scale = scale > 0.f;
         rule->shape = shape;
+        rule->override_shape = shape != Shape_None;
         rule->group = "Defaults";
         custom_agents.push_back(rule);
         return rule;
@@ -547,13 +912,16 @@ namespace {
     void SeedDefaults()
     {
         using GW::Constants::Allegiance;
-        constexpr auto enemy = static_cast<int>(Allegiance::Enemy);
+        constexpr auto enemy = AllegianceBit(Allegiance::Enemy);
+        auto* spirit_marker = AddDefaultRule(NPC, std::nullopt, 0.f, Circle, 0, Alive);
+        spirit_marker->match_name = "/Spirit/";
         for (const auto& spirit : spirit_defaults) {
-            auto* rule = AddDefaultRule(NPC, spirit.color, 0.f, BigCircle, -1, Alive);
-            rule->active = Colors::IsVisible(spirit.color);
             const std::wstring_view enc = spirit.enc_name;
+            auto* rule = AddDefaultRule(NPC, spirit.color, 0.f, Circle, 0, Alive);
+            rule->active = Colors::IsVisible(spirit.color);
             rule->enc_name.assign(enc.begin(), enc.end());
             rule->stop_processing_rules = true;
+            PlaceSpiritRange(*rule);
         }
         struct NpcDefault {
             Allegiance allegiance;
@@ -569,7 +937,7 @@ namespace {
             {Allegiance::Minion, 1u << NotQuestGiver, 0xFF008060, .5f},
         };
         for (const auto& npc : npc_defaults) {
-            AddDefaultRule(NPC, npc.color, npc.scale, Shape_None, static_cast<int>(npc.allegiance), Alive)->quest_states = npc.quest_states;
+            AddDefaultRule(NPC, npc.color, npc.scale, Shape_None, AllegianceBit(npc.allegiance))->quest_states = npc.quest_states;
         }
         auto* target = AddDefaultRule(Any);
         target->target_state = Targeted;
@@ -577,29 +945,22 @@ namespace {
         target->override_border_color = true;
         AddDefaultRule(Any, 0xFFFFFC00, 1.f)->target_state = Marked;
         AddDefaultRule(NPC, std::nullopt, 1.25f)->boss_states = 1u;
-        AddDefaultRule(NPC, 0xFF320000, 1.f, Shape_None, enemy, Dead);
         for (size_t i = 1; i < std::size(profession_names); ++i) {
-            auto* rule = AddDefaultRule(NPC, default_profession_colors[i], 0.f, Shape_None, enemy, Alive);
+            auto* rule = AddDefaultRule(NPC, default_profession_colors[i], 0.f, Shape_None, enemy);
             rule->profession = static_cast<GW::Constants::Profession>(i);
             rule->boss_states = 1u;
         }
-        AddDefaultRule(NPC, 0xFFF00000, 1.f, Shape_None, enemy, Alive);
-        for (const auto allegiance : {Allegiance::Ally_NonAttackable, Allegiance::Npc_Minipet, Allegiance::Spirit_Pet, Allegiance::Minion}) {
-            AddDefaultRule(NPC, 0x64006400, 1.f, Shape_None, static_cast<int>(allegiance), Dead);
-            AddDefaultRule(NPC, 0xFF99FF99, 1.f, Shape_None, static_cast<int>(allegiance), Alive)->quest_states = 1u << QuestGiver;
-        }
+        AddDefaultRule(NPC, 0xFFF00000, 1.f, Shape_None, enemy);
+        constexpr auto quest_giver_allegiances = AllegianceBit(Allegiance::Ally_NonAttackable) | AllegianceBit(Allegiance::Npc_Minipet)
+            | AllegianceBit(Allegiance::Spirit_Pet) | AllegianceBit(Allegiance::Minion);
+        AddDefaultRule(NPC, 0xFF99FF99, 1.f, Shape_None, quest_giver_allegiances)->quest_states = 1u << QuestGiver;
+        auto* dead = AddDefaultRule(Any, std::nullopt, 0.f, Shape_None, 0, Dead);
+        dead->override_brightness = true;
+        dead->brightness = -0.5f;
         AddDefaultRule(Item, 0xFF0000F0, .25f, Quad);
-        const std::wstring_view locked_chest = GW::EncStrings::LockedChest;
-        for (const uint32_t targettable : {1u, 2u}) {
-            auto* rule = AddDefaultRule(Gadget, 0xFF0000C8, .5f, Quad);
-            rule->enc_name.assign(locked_chest.begin(), locked_chest.end());
-            rule->targettable_states = targettable;
-        }
         AddDefaultRule(Gadget, 0xFF0000C8, .5f, Quad);
-        AddDefaultRule(Player, 0xFFFF8000, 1.f, Shape_None, -1, Alive)->player_relation = Self;
-        AddDefaultRule(Player, 0x64FF8000, 1.f, Shape_None, -1, Dead)->player_relation = Self;
-        AddDefaultRule(Player, 0xFF00B300, 1.f, Shape_None, -1, Alive)->player_relation = Other;
-        AddDefaultRule(Any);
+        AddDefaultRule(Player, 0xFFFF8000, 1.f, Shape_None, 0)->player_relation = Self;
+        AddDefaultRule(Player, 0xFF00B300, 1.f, Shape_None, 0)->player_relation = Other;
     }
 }
 
@@ -660,6 +1021,8 @@ void AgentAppearanceWindow::RegisterSettings(ToolboxModule* module)
     SettingsRegistry::RegisterField(module, "agent_border_thickness", &agent_border_thickness);
     SettingsRegistry::RegisterField(module, "target_border_thickness", &target_border_thickness);
     SettingsRegistry::RegisterField(module, "default_shape", reinterpret_cast<int*>(&default_shape));
+    SettingsRegistry::RegisterField(module, "default_circle_filled", &default_circle.filled);
+    SettingsRegistry::RegisterField(module, "default_circle_line_thickness", &default_circle.line_thickness);
 }
 
 void AgentAppearanceWindow::Initialize()
@@ -707,21 +1070,8 @@ void AgentAppearanceWindow::RegisterMinimapSettings(ToolboxModule* module)
 #endif
 }
 
-void AgentAppearanceWindow::LoadCustomAgents(const SettingsDoc& doc)
+void AppendRules(std::vector<RuleSettings> saved, const std::vector<AgentAppearanceLegacy::RuleFields>& legacy)
 {
-    custom_agents_loaded = false;
-    matcher_context_valid = false;
-    DeleteRules();
-    std::vector<RuleSettings> saved;
-    if (!doc.Has("Game Settings", "appearance_rules")) {
-        SeedDefaults();
-    }
-    else if (!doc.Get("Game Settings", "appearance_rules", saved)) {
-        Log::Error("Failed to parse appearance rules");
-        return;
-    }
-    std::vector<AgentAppearanceLegacy::RuleFields> legacy;
-    doc.Get("Game Settings", "appearance_rules", legacy);
     const std::wstring_view locked_chest = GW::EncStrings::LockedChest;
     for (size_t i = 0; i < saved.size() && i < legacy.size(); ++i) {
         if (legacy[i].gadget_state != 1 && legacy[i].gadget_state != 2) continue;
@@ -731,6 +1081,16 @@ void AgentAppearanceWindow::LoadCustomAgents(const SettingsDoc& doc)
     }
     for (size_t i = 0; i < saved.size() && i < legacy.size(); ++i) {
         if (!legacy[i].override_border_thickness) saved[i].override_border_thickness = saved[i].border_thickness > 0.f;
+        if (!legacy[i].override_shape) saved[i].override_shape = saved[i].shape != Shape_None;
+        if (!legacy[i].override_scale) saved[i].override_scale = saved[i].scale > 0.f;
+        if (!legacy[i].allegiances) {
+            const auto legacy_allegiance = legacy[i].allegiance.value_or(-1);
+            saved[i].allegiances = legacy_allegiance > 0 ? 1u << legacy_allegiance : 0u;
+        }
+        if (!legacy[i].agent_types) {
+            const auto legacy_type = legacy[i].agent_type.value_or(NPC);
+            saved[i].agent_types = legacy_type == Any ? AllAgentTypes : TypeBit(static_cast<AgentType>(legacy_type));
+        }
         if (legacy[i].override_color) continue;
         auto& rule = saved[i];
         rule.override_color = Colors::IsVisible(rule.color.value);
@@ -739,18 +1099,103 @@ void AgentAppearanceWindow::LoadCustomAgents(const SettingsDoc& doc)
         if (legacy[i].mapId) rule.map_ids = {legacy[i].mapId};
         if (legacy[i].size > 0.f) rule.scale = legacy[i].size / BaseMarkerSize();
     }
+    for (auto& settings : saved) {
+        if (settings.shape == LegacyBigCircle) settings.shape = Circle;
+    }
+    for (auto& settings : saved) {
+        const auto unscaled_spirit_ring = settings.layer == 0 && settings.scale == 0.f && settings.override_color && settings.shape == Circle && IsSpiritName(settings.enc_name);
+        if (unscaled_spirit_ring) PlaceSpiritRange(settings);
+    }
     for (const auto& settings : saved) custom_agents.push_back(new CustomAgent(settings));
+}
+
+std::filesystem::path RulesFilePath()
+{
+    return Resources::GetSettingFile("agent_appearance_rules.json");
+}
+
+constexpr SizeOptimisedJson rule_file_opts{{.error_on_unknown_keys = false}};
+
+std::vector<RuleSettings> CurrentRules()
+{
+    std::vector<RuleSettings> entries;
+    entries.reserve(custom_agents.size());
+    for (const auto* rule : custom_agents) entries.push_back(*rule);
+    return entries;
+}
+
+bool ReadRuleFile(const std::filesystem::path& path, std::vector<RuleSettings>& saved, std::vector<AgentAppearanceLegacy::RuleFields>& legacy)
+{
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return false;
+    const std::string buffer{std::istreambuf_iterator(file), {}};
+    return !glz::read<rule_file_opts>(saved, buffer) && !glz::read<rule_file_opts>(legacy, buffer);
+}
+
+bool WriteRuleFile(const std::filesystem::path& path, const std::vector<RuleSettings>& entries)
+{
+    std::string buffer;
+    if (glz::write<SizeOptimisedJson{{.prettify = true}}>(entries, buffer)) return false;
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    if (!file) return false;
+    file.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+    return file.good();
+}
+
+void ExportRules(const std::filesystem::path& path, const std::vector<RuleSettings>& entries)
+{
+    if (!WriteRuleFile(path, entries)) Log::Error("Failed to export appearance rules to \"%s\"", path.string().c_str());
+}
+
+void ImportRules(const std::filesystem::path& path)
+{
+    if (!AgentAppearanceWindow::AppearanceRulesLoaded()) return;
+    std::vector<RuleSettings> saved;
+    std::vector<AgentAppearanceLegacy::RuleFields> legacy;
+    if (!ReadRuleFile(path, saved, legacy)) {
+        Log::Error("Failed to import appearance rules from \"%s\"", path.string().c_str());
+        return;
+    }
+    AppendRules(std::move(saved), legacy);
+    AgentAppearanceWindow::RebuildRuleMatchers();
+    AgentAppearanceWindow::SaveCustomAgents();
+}
+
+void AgentAppearanceWindow::LoadCustomAgents(const SettingsDoc& doc)
+{
+    custom_agents_loaded = false;
+    matcher_context_valid = false;
+    DeleteRules();
+    const auto path = RulesFilePath();
+    std::error_code ec;
+    std::vector<RuleSettings> saved;
+    std::vector<AgentAppearanceLegacy::RuleFields> legacy;
+    if (std::filesystem::exists(path, ec)) {
+        if (!ReadRuleFile(path, saved, legacy)) {
+            Log::Error("Failed to parse appearance rules");
+            return;
+        }
+        AppendRules(std::move(saved), legacy);
+    }
+    else if (doc.Has("Game Settings", "appearance_rules")) {
+        if (!doc.Get("Game Settings", "appearance_rules", saved)) {
+            Log::Error("Failed to parse appearance rules");
+            return;
+        }
+        doc.Get("Game Settings", "appearance_rules", legacy);
+        AppendRules(std::move(saved), legacy);
+    }
+    else {
+        SeedDefaults();
+    }
+    if (default_shape == LegacyBigCircle) default_shape = Circle;
     custom_agents_loaded = true;
     RebuildRuleMatchers();
 }
 
-void AgentAppearanceWindow::SaveCustomAgents(SettingsDoc& doc)
+bool AgentAppearanceWindow::SaveCustomAgents()
 {
-    if (!custom_agents_loaded) return;
-    std::vector<RuleSettings> entries;
-    entries.reserve(custom_agents.size());
-    for (const auto* rule : custom_agents) entries.push_back(*rule);
-    doc.Set("Game Settings", "appearance_rules", entries);
+    return custom_agents_loaded && WriteRuleFile(RulesFilePath(), CurrentRules());
 }
 
 void AgentAppearanceWindow::ResetAppearanceSettings()
@@ -762,6 +1207,7 @@ void AgentAppearanceWindow::ResetAppearanceSettings()
     agent_border_thickness = 0.f;
     target_border_thickness = 50.0f;
     default_shape = Tear;
+    default_circle = {};
 }
 
 void AgentAppearanceWindow::DrawSettings()
@@ -770,8 +1216,14 @@ void AgentAppearanceWindow::DrawSettings()
         size_default = std::isfinite(size_default) ? std::max(1.f, size_default) : 100.f;
     }
     ImGui::ShowHelp("Base minimap marker size. Each rule's scale multiplies this value.");
-    ImGui::Combo("Default Shape", reinterpret_cast<int*>(&default_shape), shape_names, _countof(shape_names));
+    int default_shape_index = std::max(0, ShapeOptionIndex(default_shape));
+    if (ImGui::Combo("Default Shape", &default_shape_index, shape_names, _countof(shape_names))) {
+        default_shape = selectable_shapes[default_shape_index];
+    }
     ImGui::ShowHelp("The default shape of agents.");
+    if (default_shape == Circle) {
+        DrawCircleStyle(default_circle);
+    }
     Colors::DrawSettingHueWheel("Default Color", &color_default);
     ImGui::ShowHelp("Used for marker and border colours when no matching rule overrides them.");
     ImGui::SliderFloat("Agent Border thickness", &agent_border_thickness, 0.f, 100.f, "%.0f");
@@ -815,13 +1267,51 @@ void AgentAppearanceWindow::DrawSettings()
     bool changed = false;
     auto move_from = custom_agents.size();
     auto move_to = move_from;
+    auto clone_from = custom_agents.size();
+    unsigned int reorder_id = 0;
+    auto reorder_to = custom_agents.size();
+    std::vector<uint64_t> visible_ids;
+    for (const auto* custom : custom_agents) {
+        if (matches_filter(custom)) visible_ids.push_back(custom->ui_id);
+    }
+    std::erase_if(rule_selection.ids, [](const unsigned int id) { return std::ranges::find(custom_agents, id, &CustomAgent::ui_id) == custom_agents.end(); });
+    if (rule_selection.ids.empty()) {
+        ImGui::TextDisabled("Tick rules to select them for bulk actions.");
+    }
+    else {
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%zu selected", rule_selection.ids.size());
+        ImGui::SameLine();
+        if (ImGui::Button("Bulk actions")) ImGui::OpenPopup("##bulk_actions");
+        if (ImGui::BeginPopup("##bulk_actions")) {
+            if (ImGui::MenuItem("Enable")) {
+                SetSelectedEnabled(true);
+                changed = true;
+            }
+            if (ImGui::MenuItem("Disable")) {
+                SetSelectedEnabled(false);
+                changed = true;
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Bulk edit...")) RequestBulkEdit();
+            if (ImGui::MenuItem("Export...")) {
+                Resources::SaveFileDialog([entries = SelectedRules()](const char* path) {
+                    if (!path) return;
+                    GW::GameThread::Enqueue([chosen = std::filesystem::path(path), entries] { ExportRules(chosen, entries); });
+                }, "json", Resources::GetPath("agent_appearance_rules.json").string().c_str());
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Clear selection")) rule_selection.ids.clear();
+            ImGui::EndPopup();
+        }
+    }
     const auto footer_height = ImGui::GetTextLineHeightWithSpacing() * (target ? 8.f : 2.f) + ImGui::GetStyle().ItemSpacing.y + 1.f;
     ImGui::BeginChild("##custom_agents_scroll", ImVec2(0.f, -footer_height), true);
     if (ImGui::BeginTable("AppearanceRules", 2, ImGuiTableFlags_SizingStretchProp)) {
         const auto button_size = ImGui::GetFrameHeight();
         const ImVec2 button(button_size, button_size);
         ImGui::TableSetupColumn("Rule", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Actions", ImGuiTableColumnFlags_WidthFixed, button_size * 4.f + ImGui::GetStyle().ItemSpacing.x * 3.f);
+        ImGui::TableSetupColumn("Actions", ImGuiTableColumnFlags_WidthFixed, button_size * 5.f + ImGui::GetStyle().ItemSpacing.x * 4.f);
         for (size_t i = 0; i < custom_agents.size(); ++i) {
             auto* custom = custom_agents[i];
             if (!matches_filter(custom)) continue;
@@ -830,10 +1320,32 @@ void AgentAppearanceWindow::DrawSettings()
             if (std::ranges::contains(target_rules, custom)) {
                 ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_Header));
             }
+            else if (rule_selection.ids.contains(custom->ui_id)) {
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_HeaderActive));
+            }
             ImGui::TableNextColumn();
+            const auto row_start = ImGui::GetCursorPos();
+            if (ImGui::Selectable("##row_drag", false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, ImVec2(0.f, ImGui::GetFrameHeight()))) {
+                ImGui::HandleTableRowClick(rule_selection, custom->ui_id, visible_ids);
+            }
+            if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoHoldToOpenOthers)) {
+                ImGui::SetDragDropPayload(rule_drag_payload, &custom->ui_id, sizeof(custom->ui_id));
+                ImGui::TextUnformatted(custom->Label().c_str());
+                ImGui::EndDragDropSource();
+            }
+            if (ImGui::BeginDragDropTarget()) {
+                if (const auto* payload = ImGui::AcceptDragDropPayload(rule_drag_payload)) {
+                    reorder_id = *static_cast<const unsigned int*>(payload->Data);
+                    reorder_to = i;
+                }
+                ImGui::EndDragDropTarget();
+            }
+            ImGui::SetCursorPos(row_start);
             changed |= custom->DrawHeader();
             ImGui::TableNextColumn();
             if (ImGui::ButtonWithHint(ICON_FA_EDIT, "Edit appearance rule", button)) EditRule(custom);
+            ImGui::SameLine();
+            if (ImGui::ButtonWithHint(ICON_FA_COPY, "Clone appearance rule", button)) clone_from = i;
             ImGui::SameLine();
             ImGui::BeginDisabled(i == 0);
             if (ImGui::ButtonWithHint(ICON_FA_ARROW_UP, "Move rule up", button)) {
@@ -855,6 +1367,7 @@ void AgentAppearanceWindow::DrawSettings()
                     if (!confirmed) return;
                     const auto it = std::ranges::find(custom_agents, rule_id, &CustomAgent::ui_id);
                     if (it == custom_agents.end()) return;
+                    if (rule_draft && rule_draft->source == *it) rule_draft.reset();
                     delete *it;
                     custom_agents.erase(it);
                     RebuildRuleMatchers();
@@ -869,7 +1382,34 @@ void AgentAppearanceWindow::DrawSettings()
         std::swap(custom_agents[move_from], custom_agents[move_to]);
         changed = true;
     }
+    const auto reorder_from = std::ranges::find(custom_agents, reorder_id, &CustomAgent::ui_id);
+    if (reorder_to < custom_agents.size() && reorder_from != custom_agents.end()) {
+        const auto from = static_cast<size_t>(reorder_from - custom_agents.begin());
+        if (from < reorder_to) std::rotate(custom_agents.begin() + from, custom_agents.begin() + from + 1, custom_agents.begin() + reorder_to + 1);
+        else if (from > reorder_to) std::rotate(custom_agents.begin() + reorder_to, custom_agents.begin() + from, custom_agents.begin() + from + 1);
+        changed |= from != reorder_to;
+    }
+    if (clone_from < custom_agents.size()) {
+        auto* copy = new CustomAgent(static_cast<const RuleSettings&>(*custom_agents[clone_from]));
+        custom_agents.insert(custom_agents.begin() + static_cast<std::ptrdiff_t>(clone_from) + 1, copy);
+        EditRule(copy);
+        changed = true;
+    }
     if (changed) RebuildRuleMatchers();
+    if (ImGui::Button("Export rules...")) {
+        Resources::SaveFileDialog([](const char* path) {
+            if (!path) return;
+            GW::GameThread::Enqueue([chosen = std::filesystem::path(path), entries = CurrentRules()] { ExportRules(chosen, entries); });
+        }, "json", Resources::GetPath("agent_appearance_rules.json").string().c_str());
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Import rules...")) {
+        Resources::OpenFileDialog([](const char* path) {
+            if (!path) return;
+            GW::GameThread::Enqueue([chosen = std::filesystem::path(path)] { ImportRules(chosen); });
+        }, "json", Resources::GetPath("agent_appearance_rules.json").string().c_str());
+    }
+    ImGui::SameLine();
     ImGui::SmallConfirmButton("Restore Defaults", "Replace all appearance rules with defaults?\nColours, sizes and border thickness will also be reset.\nThis cannot be undone.", [](const bool confirmed, void*) {
         if (!confirmed) return;
         DeleteRules();
@@ -891,7 +1431,8 @@ void AgentAppearanceWindow::DrawSettings()
     ImGui::Combo("Preview layer", &preview_layer, layer_names, static_cast<int>(LayerCount));
     const auto& marker = target_appearance.layers[preview_layer];
     if (!(target_appearance.active_layers & (1u << preview_layer))) ImGui::TextDisabled("No marker in this layer.");
-    const auto shape_name = marker.shape >= Tear && marker.shape <= Star ? shape_names[marker.shape] : "None";
+    const auto shape_index = ShapeOptionIndex(marker.shape);
+    const auto shape_name = shape_index < 0 ? "None" : shape_names[shape_index];
     ImGui::Text("Size: %.1f (%.2fx)    Shape: %s", marker.size, marker.size / BaseMarkerSize(), shape_name);
     const auto draw_color_readout = [](const char* label, const Color color) {
         ImGui::PushID(label);
@@ -903,8 +1444,8 @@ void AgentAppearanceWindow::DrawSettings()
         ImGui::PopID();
     };
     draw_color_readout("Marker", marker.color);
-    if (marker.shape == BigCircle || !Colors::IsVisible(marker.color)) {
-        ImGui::TextDisabled("Border: none (%s)", marker.shape == BigCircle ? "Big Circle" : "transparent marker");
+    if (!Colors::IsVisible(marker.color)) {
+        ImGui::TextDisabled("Border: none (transparent marker)");
     }
     else {
         draw_color_readout("Border", marker.border_color);
@@ -917,11 +1458,20 @@ void AgentAppearanceWindow::DrawSettings()
 
 void AgentAppearanceWindow::DrawRuleEditor()
 {
-    bool changed = false;
-    for (auto* rule : custom_agents) {
-        if (rule->edit_open) changed |= rule->DrawSettings();
+    if (!rule_draft) return;
+    switch (rule_draft->DrawSettings()) {
+        case CustomAgent::EditorAction::Save:
+            SaveRuleDraft();
+            break;
+        case CustomAgent::EditorAction::Reset:
+            ResetRuleDraft();
+            break;
+        case CustomAgent::EditorAction::Close:
+            EditRule(nullptr);
+            break;
+        case CustomAgent::EditorAction::None:
+            break;
     }
-    if (changed) RebuildRuleMatchers();
 }
 
 void AgentAppearanceWindow::ReleaseAppearanceHooks()
@@ -940,6 +1490,13 @@ Color AgentAppearanceWindow::GetProfessionColor(const GW::Constants::Profession 
     if (!index || index >= profession_rules.size()) return color_default;
     EnsureRuleMatchers();
     return profession_rules[index] ? profession_rules[index]->color.value : color_default;
+}
+
+bool AgentAppearanceWindow::IsSelectable(const GW::Agent* agent)
+{
+    if (!agent) return true;
+    RefreshMatches(agent);
+    return match_cache.at(agent->agent_id).selectable_layers[0];
 }
 
 const std::vector<const AgentAppearanceWindow::AppearanceRule*>* AgentAppearanceWindow::GetAppearanceRules(const GW::Agent* agent)
@@ -979,6 +1536,11 @@ float AgentAppearanceWindow::GetBaseSize()
 AgentAppearanceWindow::Shape_e AgentAppearanceWindow::GetDefaultShape()
 {
     return default_shape;
+}
+
+AgentAppearanceWindow::CircleStyle AgentAppearanceWindow::GetDefaultCircle()
+{
+    return default_circle;
 }
 
 Color AgentAppearanceWindow::GetDefaultColor()
@@ -1021,7 +1583,9 @@ void AgentAppearanceWindow::RebuildRuleMatchers()
         if (!rule->active || (!rule->map_ids.empty() && !std::ranges::contains(rule->map_ids, map_id))
             || (rule->outpost_only && !in_outpost) || (pattern && !pattern->IsValid())) continue;
 
-        CompiledRule entry{.rule = rule, .identifier = rule->agent_type != Any ? rule->identifier : 0, .name_pattern = pattern};
+        const auto types = EffectiveTypes(*rule);
+        const auto identifier_allowed = std::has_single_bit(types) && (types & (TypeBit(Item) | TypeBit(Gadget) | TypeBit(NPC)));
+        CompiledRule entry{.rule = rule, .identifier = identifier_allowed ? rule->identifier : 0, .name_pattern = pattern};
         const auto profession = static_cast<size_t>(rule->profession);
         if (profession && profession < profession_rules.size() && rule->layer == 0 && rule->override_color && !profession_rules[profession]) {
             profession_rules[profession] = rule;
@@ -1046,11 +1610,8 @@ void AgentAppearanceWindow::RebuildRuleMatchers()
         const auto checks = (entry.identifier ? CheckIdentifier : 0u) | (entry.name_pattern ? CheckName : 0u) | (!rule->enc_name.empty() ? CheckEncName : 0u)
             | (rule->profession != GW::Constants::Profession::None ? CheckProfession : 0u)
             | (rule->targettable_states ? CheckGadget : 0u) | relation_checks[relation];
-        const auto requires_living = rule->allegiance >= 0 || rule->dead_states || rule->quest_states || rule->boss_states
-            || rule->profession != GW::Constants::Profession::None || rule->combat_state != EitherCombat || rule->weapon_state != EitherWeapon;
         for (auto type = static_cast<int>(Any); type <= Player; ++type) {
-            if ((rule->agent_type != Any && rule->agent_type != type) || (requires_living && type != NPC && type != Player)
-                || (rule->targettable_states && type != Gadget) || (rule->player_relation != AnyRelation && type != Player)) continue;
+            if (!(types & TypeBit(static_cast<AgentType>(type)))) continue;
             rule_buckets[type].rules.push_back(entry);
             rule_buckets[type].checks |= checks;
         }
@@ -1066,11 +1627,21 @@ AgentAppearanceWindow::CustomAgent::CustomAgent(const RuleSettings& settings)
     layer = std::clamp(layer, 0, static_cast<int>(LayerCount) - 1);
     if (!std::isfinite(scale) || scale < 0.f) scale = 0.f;
     if (!std::isfinite(border_thickness) || border_thickness < 0.f) border_thickness = 0.f;
+    if (!std::isfinite(circle.line_thickness) || circle.line_thickness < 0.f) circle.line_thickness = 0.f;
+    if (!std::isfinite(brightness)) brightness = 0.f;
+    brightness = std::clamp(brightness, -1.f, 1.f);
 }
-const char* AgentAppearanceWindow::CustomAgent::AgentTypeName() const
+std::string AgentAppearanceWindow::CustomAgent::AgentTypeName() const
 {
-    const auto option = std::ranges::find_if(agent_type_options, [this](const auto& candidate) { return MatchesTypeOption(*this, candidate); });
-    return option != std::end(agent_type_options) ? option->label : "Unknown";
+    if (agent_types == AllAgentTypes) return "Any";
+    std::string names;
+    for (const auto& choice : agent_type_choices) {
+        if (!(agent_types & TypeBit(choice.type))) continue;
+        if (!names.empty()) names += ", ";
+        names += choice.label;
+        if (choice.type == Player && player_relation != AnyRelation) names += std::format(" ({})", player_relation_names[static_cast<size_t>(player_relation)]);
+    }
+    return names.empty() ? "None" : names;
 }
 
 std::string AgentAppearanceWindow::CustomAgent::DefaultLabel() const
@@ -1088,11 +1659,16 @@ std::string AgentAppearanceWindow::CustomAgent::DefaultLabel() const
         return text;
     };
     std::vector<std::string> parts;
-    if (agent_type != Any) {
+    if (!map_ids.empty()) {
+        auto map_label = Resources::GetMapName(static_cast<GW::Constants::MapID>(map_ids.front()))->string();
+        if (map_ids.size() > 1) map_label += std::format(" +{}", map_ids.size() - 1);
+        parts.push_back(map_label);
+    }
+    if (agent_types != AllAgentTypes) {
         parts.emplace_back(AgentTypeName());
         if (identifier) parts.back() += std::format(" #{}", identifier);
     }
-    if (allegiance > 0 && static_cast<size_t>(allegiance) < std::size(allegiance_names)) parts.emplace_back(allegiance_names[allegiance]);
+    if (allegiances) parts.emplace_back(AllegianceLabel(allegiances));
     if (const auto index = static_cast<size_t>(profession); index > 0 && index < std::size(profession_names)) parts.emplace_back(profession_names[index]);
     const auto add_states = [&parts](const uint32_t states, const char* first, const char* second) {
         if (states == 1u) parts.emplace_back(first);
@@ -1128,10 +1704,24 @@ std::string AgentAppearanceWindow::CustomAgent::Label() const
     return name.empty() ? DefaultLabel() : name;
 }
 
+bool DrawEnabledToggle(bool& enabled)
+{
+    const auto size = ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight());
+    const auto icon = enabled ? ICON_FA_EYE : ICON_FA_EYE_SLASH;
+    const auto origin = ImGui::GetCursorScreenPos();
+    const auto toggled = ImGui::InvisibleButton("##enabled", size);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(enabled ? "Enabled. Click to disable this rule." : "Disabled. Click to enable this rule.");
+    const auto color = enabled ? ImGui::GetColorU32(ImGuiCol_Text) : ImGui::ColorConvertFloat4ToU32(ImVec4(0.1f, 0.1f, 0.1f, 1.f));
+    const auto text_size = ImGui::CalcTextSize(icon);
+    ImGui::GetWindowDrawList()->AddText(ImVec2(origin.x + (size.x - text_size.x) * 0.5f, origin.y + (size.y - text_size.y) * 0.5f), color, icon);
+    if (toggled) enabled = !enabled;
+    return toggled;
+}
+
 bool AgentAppearanceWindow::CustomAgent::DrawHeader()
 {
-    const auto changed = ImGui::Checkbox("##visible", &active);
-    const auto draw_swatch = [this](const char* id, const Color fill, const Color border, const char* hint) {
+    const auto changed = DrawEnabledToggle(active);
+    const auto draw_swatch = [this](const char* id, const Color fill, const Color border, const Shape_e shape, const char* hint) {
         ImGui::SameLine();
         const auto size = ImGui::GetTextLineHeight();
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ImGui::GetStyle().FramePadding.y);
@@ -1141,24 +1731,30 @@ bool AgentAppearanceWindow::CustomAgent::DrawHeader()
         const auto min = ImGui::GetItemRectMin();
         const auto max = ImGui::GetItemRectMax();
         auto* draw_list = ImGui::GetWindowDrawList();
-        ImGui::RenderColorRectWithAlphaCheckerboard(draw_list, min, max, ImGui::GetColorU32(fill),
-            std::max(2.f, size * 0.25f), ImVec2(0.f, 0.f));
         const auto thickness = Colors::IsVisible(border) ? std::max(1.f, size * 0.1f) : 1.f;
-        const auto inset = thickness * 0.5f;
         const auto outline = Colors::IsVisible(border) ? ImGui::GetColorU32(border) : ImGui::GetColorU32(ImGuiCol_Border);
-        draw_list->AddRect(ImVec2(min.x + inset, min.y + inset), ImVec2(max.x - inset, max.y - inset), outline, 0.f, ImDrawFlags_None, thickness);
+        if (shape == Shape_None) {
+            ImGui::RenderColorRectWithAlphaCheckerboard(draw_list, min, max, ImGui::GetColorU32(fill),
+                std::max(2.f, size * 0.25f), ImVec2(0.f, 0.f));
+            const auto inset = thickness * 0.5f;
+            draw_list->AddRect(ImVec2(min.x + inset, min.y + inset), ImVec2(max.x - inset, max.y - inset), outline, 0.f, ImDrawFlags_None, thickness);
+        }
+        else {
+            DrawShapeSwatch(draw_list, min, max, shape, circle, ImGui::GetColorU32(fill), outline, thickness);
+        }
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s\nClick to edit appearance rule.", hint);
         }
     };
-    draw_swatch("##color", override_color ? color.value : 0u, override_border_color ? border_color.value : 0u, "Minimap marker colour and border colour");
+    const auto marker_shape = override_shape ? shape : Shape_None;
+    draw_swatch("##color", override_color ? color.value : 0u, override_border_color ? border_color.value : 0u, marker_shape, "Minimap marker colour and border colour");
     if (override_text_color) {
-        draw_swatch("##color_text", color_text, 0, "Name tag colour");
+        draw_swatch("##color_text", color_text, 0, Shape_None, "Name tag colour");
     }
     ImGui::SameLine();
     const auto label = Label();
     if (!name.empty()) {
-        ImGui::Text("%s [%s]", label.c_str(), AgentTypeName());
+        ImGui::Text("%s [%s]", label.c_str(), AgentTypeName().c_str());
     }
     else {
         ImGui::TextUnformatted(label.c_str());
@@ -1172,70 +1768,90 @@ bool AgentAppearanceWindow::CustomAgent::DrawHeader()
     return changed;
 }
 
-bool AgentAppearanceWindow::CustomAgent::DrawSettings()
+AgentAppearanceWindow::CustomAgent::EditorAction AgentAppearanceWindow::CustomAgent::DrawSettings()
 {
-    bool changed = false;
-    const auto title = std::format("Edit Appearance Rule: {}###appearance_rule_editor", Label());
+    EditorAction action = EditorAction::None;
+    bool open = true;
+    const bool bulk = bulk_snapshot.has_value();
+    const auto title = bulk ? std::format("Bulk Edit {} Rules###appearance_rule_editor", bulk_ids.size())
+        : std::format("Edit Appearance Rule: {}###appearance_rule_editor", Label());
     ImGui::SetNextWindowSizeConstraints(ImVec2(600.f, 0.f), ImVec2(FLT_MAX, FLT_MAX));
     if (focus_editor) {
         ImGui::SetNextWindowFocus();
         ImGui::SetNextWindowCollapsed(false);
         focus_editor = false;
     }
-    if (ImGui::Begin(title.c_str(), &edit_open, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::PushID(static_cast<int>(ui_id));
-        changed |= ImGui::Checkbox("##visible2", &active);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("If this custom agent is active");
-        }
+        if (bulk) ImGui::TextWrapped("Only the fields you change are applied to the selected rules. Match fields are not available in bulk edit.");
+        DrawEnabledToggle(active);
         ImGui::SameLine();
         const float x = ImGui::GetCursorPosX();
-        changed |= InputString("Label", name, DefaultLabel().c_str());
+        ImGui::BeginDisabled(bulk);
+        InputString("Label", name, DefaultLabel().c_str());
         ImGui::ShowHelp("An optional label for this rule. Leave empty to generate a short label from its type and filters.");
+        ImGui::EndDisabled();
         ImGui::SetCursorPosX(x);
-        changed |= InputString("Group", group);
+        InputString("Group", group);
         ImGui::ShowHelp("An optional tag to filter this list by, e.g. 'Farming' or 'Bosses'. Purely organisational.");
         ImGui::SetCursorPosX(x);
-        changed |= ImGui::Combo("Layer", &layer, layer_names, static_cast<int>(LayerCount));
-        ImGui::ShowHelp("Markers draw from layer 5 to layer 1. Extra layers inherit unset properties from the primary marker. Name tag colour is shared across all layers.");
+        ImGui::Combo("Layer", &layer, layer_names, static_cast<int>(LayerCount));
+        ImGui::ShowHelp("Markers draw from layer 5 to layer 1. Extra layers inherit unset properties from the interactive marker. Name tag colour is shared across all layers.");
         ImGui::SetCursorPosX(x);
-        changed |= ImGui::CheckboxWithHelp("Stop processing this layer", &stop_processing_rules,
+        ImGui::CheckboxWithHelp("Stop processing this layer", &stop_processing_rules,
             "When this rule matches, later rules cannot change this marker layer. Other layers and name tag colour continue to resolve.");
         ImGui::SetCursorPosX(x);
-        if (ImGui::BeginCombo("Agent type", AgentTypeName())) {
-            for (const auto& option : agent_type_options) {
-                const auto selected = MatchesTypeOption(*this, option);
-                if (ImGui::Selectable(option.label, selected)) {
-                    if (agent_type != option.type) {
-                        agent_type = option.type;
-                        allegiance = -1;
-                        identifier = 0;
-                        if (agent_type != NPC) {
-                            profession = GW::Constants::Profession::None;
-                            boss_states = 0;
-                        }
-                        if (agent_type != Gadget) targettable_states = 0;
-                        if (agent_type == Item || agent_type == Gadget) {
-                            dead_states = 0;
-                            quest_states = 0;
-                            combat_state = EitherCombat;
-                            weapon_state = EitherWeapon;
-                        }
-                    }
-                    player_relation = option.relation;
-                    changed = true;
-                }
-                if (selected) ImGui::SetItemDefaultFocus();
+        ImGui::CheckboxWithHelp("Selectable", &selectable, "Untick so this rule's layer is not clickable on the minimap and gets no target or marked highlight. Used for spirit range rules.");
+        ImGui::SetCursorPosX(x);
+        ImGui::BeginDisabled(bulk);
+        bool types_changed = false;
+        if (ImGui::BeginCombo("Agent types", AgentTypeName().c_str())) {
+            for (const auto& choice : agent_type_choices) {
+                types_changed |= ImGui::CheckboxFlags(choice.label, &agent_types, TypeBit(choice.type));
             }
+            if (agent_types == 0) agent_types = AllAgentTypes;
             ImGui::EndCombo();
         }
+        if (types_changed) {
+            if (!(agent_types & TypeBit(NPC))) {
+                profession = GW::Constants::Profession::None;
+                boss_states = 0;
+            }
+            if (!(agent_types & TypeBit(Gadget))) targettable_states = 0;
+            if (!(agent_types & (TypeBit(NPC) | TypeBit(Player)))) {
+                allegiances = 0;
+                dead_states = 0;
+                quest_states = 0;
+                combat_state = EitherCombat;
+                weapon_state = EitherWeapon;
+            }
+        }
+        if (agent_types & TypeBit(Player)) {
+            ImGui::SetCursorPosX(x);
+            auto relation_index = static_cast<int>(player_relation);
+            if (ImGui::Combo("Player relation", &relation_index, player_relation_names, _countof(player_relation_names))) {
+                player_relation = static_cast<PlayerRelation>(relation_index);
+            }
+        }
         ImGui::SetCursorPosX(x);
-        ImGui::BeginDisabled(agent_type == Any);
-        changed |= ImGui::InputInt("Identifier", reinterpret_cast<int*>(&identifier));
+        const auto types = EffectiveTypes(*this);
+        const auto identifier_enabled = std::has_single_bit(types) && (types & (TypeBit(Item) | TypeBit(Gadget) | TypeBit(NPC)));
+        ImGui::BeginDisabled(!identifier_enabled);
+        ImGui::InputInt("Identifier", reinterpret_cast<int*>(&identifier));
         ImGui::EndDisabled();
         ImGui::ShowHelp("Item model ID, gadget ID or NPC model ID, according to the chosen type. Leave 0 to match any identifier.");
         ImGui::SetCursorPosX(x);
-        changed |= InputString("Match name", match_name);
+        static constexpr const char* language_items[] = {"Current", "English", "Korean", "French", "German", "Italian", "Spanish", "Traditional Chinese", "Japanese", "Polish", "Russian"};
+        static constexpr GW::Constants::Language language_values[] = {GW::Constants::Language::Unknown, GW::Constants::Language::English, GW::Constants::Language::Korean,
+            GW::Constants::Language::French, GW::Constants::Language::German, GW::Constants::Language::Italian, GW::Constants::Language::Spanish,
+            GW::Constants::Language::TraditionalChinese, GW::Constants::Language::Japanese, GW::Constants::Language::Polish, GW::Constants::Language::Russian};
+        auto language_index = static_cast<int>(std::ranges::find(language_values, match_language) - std::begin(language_values));
+        ImGui::SetNextItemWidth(ImGui::CalcTextSize("Traditional Chinese").x + ImGui::GetStyle().FramePadding.x * 2.f + ImGui::GetFrameHeight());
+        if (ImGui::Combo("##match_language", &language_index, language_items, _countof(language_items))) {
+            match_language = language_values[language_index];
+        }
+        ImGui::SameLine();
+        InputString("Match name", match_name);
         ImGui::ShowHelp("Case-insensitive substring, or /pattern/flags for a regular expression, as in Loot Beacons.");
         if (const auto pattern = compiled_name_patterns.find(this);
             pattern != compiled_name_patterns.end() && !pattern->second.IsValid()) {
@@ -1249,7 +1865,6 @@ bool AgentAppearanceWindow::CustomAgent::DrawSettings()
             }
         }
         if (InputString("Encoded name", enc_name_text)) {
-            changed = true;
             std::vector<uint16_t> parsed;
             if (ParseEncName(enc_name_text, parsed)) enc_name = std::move(parsed);
         }
@@ -1258,54 +1873,54 @@ bool AgentAppearanceWindow::CustomAgent::DrawSettings()
         if (!ParseEncName(enc_name_text, check)) ImGui::TextColored(ImVec4(1.f, 0.2f, 0.2f, 1.f), "Invalid encoded name");
         ImGui::SetCursorPosX(x);
         static constexpr const char* target_states[] = {"Any", "Targeted", "Not targeted", "Marked (/marktarget)"};
-        changed |= ImGui::Combo("Target state", reinterpret_cast<int*>(&target_state), target_states, _countof(target_states));
+        ImGui::Combo("Target state", reinterpret_cast<int*>(&target_state), target_states, _countof(target_states));
         ImGui::SetCursorPosX(x);
-        ImGui::BeginDisabled(agent_type != NPC);
+        ImGui::BeginDisabled(!(agent_types & TypeBit(NPC)));
         auto profession_selection = static_cast<int>(profession);
         if (ImGui::Combo("Profession", &profession_selection, profession_names, _countof(profession_names))) {
             profession = static_cast<GW::Constants::Profession>(profession_selection);
-            changed = true;
         }
         ImGui::SetCursorPosX(x);
         static constexpr const char* boss_state_items[] = {"Any", "Boss", "Not boss"};
-        changed |= StateCombo("Boss state", boss_states, boss_state_items);
+        StateCombo("Boss state", boss_states, boss_state_items);
         ImGui::EndDisabled();
         ImGui::ShowHelp("Only bosses or only non-bosses match. Any matches both.");
         ImGui::SetCursorPosX(x);
-        changed |= ImGui::Checkbox("Outposts only", &outpost_only);
+        ImGui::Checkbox("Outposts only", &outpost_only);
         ImGui::SetCursorPosX(x);
-        int allegiance_combo = allegiance < 0 ? 0 : allegiance;
-        if ((agent_type == NPC || agent_type == Player) &&
-            ImGui::Combo("Allegiance", &allegiance_combo, allegiance_names, _countof(allegiance_names))) {
-            allegiance = allegiance_combo == 0 ? -1 : allegiance_combo;
-            changed = true;
+        if (agent_types & (TypeBit(NPC) | TypeBit(Player))) {
+            if (ImGui::BeginCombo("Allegiance", AllegianceLabel(allegiances).c_str())) {
+                for (const auto& choice : allegiance_choices) {
+                    ImGui::CheckboxFlags(choice.label, &allegiances, AllegianceBit(choice.value));
+                }
+                ImGui::EndCombo();
+            }
         }
         ImGui::ShowHelp("Optional allegiance filter for NPCs and players.");
-        if (agent_type == NPC || agent_type == Player || agent_type == Any) {
+        if (agent_types & (TypeBit(NPC) | TypeBit(Player) | TypeBit(Any))) {
             ImGui::SetCursorPosX(x);
             static constexpr const char* dead_state_items[] = {"Any", "Dead", "Alive"};
-            changed |= StateCombo("Dead state", dead_states, dead_state_items);
+            StateCombo("Dead state", dead_states, dead_state_items);
             ImGui::ShowHelp("Only dead or only alive agents match. Any matches both.");
             ImGui::SetCursorPosX(x);
             static constexpr const char* quest_state_items[] = {"Any", "Quest giver", "Not quest giver"};
-            changed |= StateCombo("Quest state", quest_states, quest_state_items);
+            StateCombo("Quest state", quest_states, quest_state_items);
             ImGui::ShowHelp("Only quest givers or only agents that are not quest givers match. Any matches both.");
         }
-        if (agent_type == Gadget) {
+        if (agent_types & TypeBit(Gadget)) {
             ImGui::SetCursorPosX(x);
             static constexpr const char* targettable_items[] = {"Any", "Targettable", "Not targettable"};
-            changed |= StateCombo("Targettable", targettable_states, targettable_items);
+            StateCombo("Targettable", targettable_states, targettable_items);
             ImGui::ShowHelp("Whether the game lets the player target the gadget, for example a closed locked chest. Any matches both.");
         }
         ImGui::SetCursorPosX(x);
-        changed |= ImGui::MapPicker("Maps", &map_ids, {.any_label = "Any"});
+        ImGui::MapPicker("Maps", &map_ids, {.any_label = "Any"});
         ImGui::ShowHelp("Apply this rule in any of the selected maps. An empty selection applies it in every map.");
         ImGui::SetCursorPosX(x);
         static constexpr const char* combat_state_items[] = {"Any", "In combat", "Not in combat"};
         int combat_index = combat_state == InCombat ? 1 : combat_state == NotInCombat ? 2 : 0;
         if (ImGui::Combo("Combat", &combat_index, combat_state_items, _countof(combat_state_items))) {
             combat_state = combat_index == 1 ? InCombat : combat_index == 2 ? NotInCombat : EitherCombat;
-            changed = true;
         }
         ImGui::ShowHelp("Require the agent to be in a particular combat stance");
         ImGui::SetCursorPosX(x);
@@ -1313,28 +1928,28 @@ bool AgentAppearanceWindow::CustomAgent::DrawSettings()
         int weapon_index = weapon_state == HasWeapon ? 1 : weapon_state == NoWeapon ? 2 : 0;
         if (ImGui::Combo("Weapon", &weapon_index, weapon_state_items, _countof(weapon_state_items))) {
             weapon_state = weapon_index == 1 ? HasWeapon : weapon_index == 2 ? NoWeapon : EitherWeapon;
-            changed = true;
         }
         ImGui::ShowHelp("Require the agent to have a weapon");
+        ImGui::EndDisabled();
 
         ImGui::Spacing();
 
         const auto draw_color_override = [&](const char* label, bool& enabled, Color& value, const char* tooltip) {
             ImGui::PushID(label);
-            changed |= ImGui::Checkbox("##override", &enabled);
+            ImGui::Checkbox("##override", &enabled);
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("%s", tooltip);
             }
             ImGui::SameLine();
             ImGui::BeginDisabled(!enabled);
-            changed |= Colors::DrawSettingHueWheel(label, &value, ImGuiColorEditFlags_AlphaBar);
+            Colors::DrawSettingHueWheel(label, &value, ImGuiColorEditFlags_AlphaBar);
             ImGui::EndDisabled();
             ImGui::PopID();
         };
         draw_color_override("Color", override_color, color.value, "Override marker colour for this rule");
         draw_color_override("Border color", override_border_color, border_color.value, "Override border colour for this rule");
         ImGui::PushID("Border thickness");
-        changed |= ImGui::Checkbox("##override", &override_border_thickness);
+        ImGui::Checkbox("##override", &override_border_thickness);
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Override border thickness for this rule");
         }
@@ -1342,29 +1957,73 @@ bool AgentAppearanceWindow::CustomAgent::DrawSettings()
         ImGui::BeginDisabled(!override_border_thickness);
         if (ImGui::SliderFloat("Border thickness", &border_thickness, 0.f, 100.f, "%.0f")) {
             if (!std::isfinite(border_thickness) || border_thickness < 0.f) border_thickness = 0.f;
-            changed = true;
         }
         ImGui::EndDisabled();
         ImGui::PopID();
         ImGui::ShowHelp("Border width for this rule when overridden. Zero removes the border.");
+        ImGui::PushID("Brightness");
+        ImGui::Checkbox("##override", &override_brightness);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Override brightness for this rule");
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!override_brightness);
+        if (ImGui::SliderFloat("Brightness", &brightness, -1.f, 1.f, "%.2f")) {
+            if (!std::isfinite(brightness)) brightness = 0.f;
+        }
+        ImGui::EndDisabled();
+        ImGui::PopID();
+        ImGui::ShowHelp("Darkens (negative) or lightens (positive) the marker and border colours after the rules choose them. Used for dead agents.");
         draw_color_override("Text color", override_text_color, color_text.value, "Override name tag colour for this rule");
 
+        ImGui::PushID("Scale");
+        ImGui::Checkbox("##override", &override_scale);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Override scale and size for this rule");
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!override_scale);
         if (ImGui::DragFloat("Scale", &scale, 0.01f, 0.0f, 0.0f, "%.2fx")) {
             if (!std::isfinite(scale) || scale < 0.f) scale = 0.f;
-            changed = true;
         }
-        ImGui::ShowHelp("Multiplier of Default Size: 1.0 is the default, 0.8 is 80%, and 1.1 is 110%. Zero inherits the next matching size in this layer, then the primary marker size.");
+        ImGui::ShowHelp("Multiplier of Default Size: 1.0 is the default, 0.8 is 80%, and 1.1 is 110%. Zero inherits the next matching size in this layer, then the interactive marker size.");
+        auto size = scale * BaseMarkerSize();
+        if (ImGui::DragFloat("Size", &size, 1.f, 0.f, 0.f, "%.0f")) {
+            scale = std::isfinite(size) && size > 0.f ? size / BaseMarkerSize() : 0.f;
+        }
+        ImGui::ShowHelp("The marker's radius in game units. Editing it sets Scale, and editing Scale updates it. Not saved separately.");
+        ImGui::EndDisabled();
+        ImGui::PopID();
 
-        static constexpr const char* shape_items[] = {"Inherit", "Tear", "Circle", "Square", "Big Circle", "Star"};
-        auto shape_selection = static_cast<int>(shape) + 1;
+        ImGui::PushID("Shape");
+        ImGui::Checkbox("##override", &override_shape);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Override shape for this rule");
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!override_shape);
+        static constexpr const char* shape_items[] = {"Inherit", "Tear", "Circle", "Square", "Star"};
+        auto shape_selection = ShapeOptionIndex(shape) + 1;
         if (ImGui::Combo("Shape", &shape_selection, shape_items, _countof(shape_items))) {
-            shape = static_cast<Shape_e>(shape_selection - 1);
-            changed = true;
+            shape = shape_selection == 0 ? Shape_None : selectable_shapes[shape_selection - 1];
         }
-        ImGui::ShowHelp("Inherit uses the next matching shape in this layer, then the primary marker shape or minimap default.");
+        ImGui::ShowHelp("Inherit uses the next matching shape in this layer, then the interactive marker shape or minimap default.");
+        if (shape == Circle) {
+            DrawCircleStyle(circle);
+        }
+        ImGui::EndDisabled();
+        ImGui::PopID();
 
+        ImGui::Separator();
+        const auto dirty = IsDraftDirty();
+        ImGui::BeginDisabled(!dirty);
+        if (ImGui::Button("Save")) action = EditorAction::Save;
+        ImGui::SameLine();
+        if (ImGui::Button("Reset")) action = EditorAction::Reset;
+        ImGui::EndDisabled();
         ImGui::PopID();
     }
     ImGui::End();
-    return changed;
+    if (!open) return EditorAction::Close;
+    return action;
 }

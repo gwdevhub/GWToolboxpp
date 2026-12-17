@@ -61,7 +61,7 @@ public:
     static void RegisterSettings(ToolboxModule* module);
     static void RegisterMinimapSettings(ToolboxModule* module);
     static void LoadCustomAgents(const SettingsDoc& doc);
-    static void SaveCustomAgents(SettingsDoc& doc);
+    static bool SaveCustomAgents();
     static bool ApplyNameTagColor(const GW::Agent* agent, Color& color);
     static void InvalidateAppearance(uint32_t agent_id);
     static void ReleaseAppearanceHooks();
@@ -70,9 +70,14 @@ public:
 
     static Color GetProfessionColor(GW::Constants::Profession profession);
 
-    enum Shape_e { Shape_None = -1, Tear, Circle, Quad, BigCircle, Star };
+    enum Shape_e { Shape_None = -1, Tear, Circle, Quad, LegacyBigCircle, Star };
 
     static constexpr size_t LayerCount = 5;
+
+    struct CircleStyle {
+        bool filled = true;
+        float line_thickness = 5.f;
+    };
 
     struct MarkerAppearance {
         Shape_e shape = Shape_None;
@@ -80,6 +85,8 @@ public:
         Color border_color = 0;
         float border_thickness = 0.f;
         float size = 0.f;
+        CircleStyle circle;
+        float brightness = 0.f;
     };
 
     struct AgentAppearance {
@@ -100,6 +107,8 @@ public:
     enum TargetState { EitherTarget, Targeted, NotTargeted, Marked };
     enum PlayerRelation { AnyRelation, Self, Other, Friend, Guild, MyParty, InParty };
 
+    static constexpr uint32_t AllAgentTypes = 0x3Eu;
+
     struct RuleSettings {
         bool active = true;
         std::string name;
@@ -107,16 +116,22 @@ public:
         std::vector<uint32_t> map_ids;
         CombatState combat_state = EitherCombat;
         WeaponState weapon_state = EitherWeapon;
-        int allegiance = -1;
+        uint32_t allegiances = 0;
         uint32_t dead_states = 0;
         uint32_t quest_states = 0;
         Colors::SettingColor color = 0;
         Colors::SettingColor color_text = 0;
         Shape_e shape = Shape_None;
+        CircleStyle circle;
+        bool override_shape = false;
+        bool override_brightness = false;
+        float brightness = 0.f;
         float scale = 0.f;
-        AgentType agent_type = NPC;
+        bool override_scale = false;
+        uint32_t agent_types = AllAgentTypes;
         uint32_t identifier = 0;
         std::string match_name;
+        GW::Constants::Language match_language = GW::Constants::Language::Unknown;
         std::vector<uint16_t> enc_name;
         TargetState target_state = EitherTarget;
         PlayerRelation player_relation = AnyRelation;
@@ -131,43 +146,25 @@ public:
         bool override_text_color = false;
         bool override_border_color = false;
         bool stop_processing_rules = false;
+        bool selectable = true;
         int layer = 0;
     };
 
     class CustomAgent : public RuleSettings {
     public:
-        struct AgentTypeOption {
-            const char* label;
-            AgentType type;
-            PlayerRelation relation;
-        };
-
-        inline static constexpr AgentTypeOption agent_type_options[] = {
-            {"Any", Any, AnyRelation},
-            {"Item", Item, AnyRelation},
-            {"Gadget", Gadget, AnyRelation},
-            {"NPC", NPC, AnyRelation},
-            {"Player", Player, AnyRelation},
-            {"Player (Self)", Player, Self},
-            {"Player (Other player)", Player, Other},
-            {"Player (Friend)", Player, Friend},
-            {"Player (Guild member)", Player, Guild},
-            {"Player (My party)", Player, MyParty},
-            {"Player (In a party)", Player, InParty}
-        };
-
         CustomAgent();
         explicit CustomAgent(const RuleSettings& settings);
 
         bool DrawHeader();
-        bool DrawSettings();
-        [[nodiscard]] const char* AgentTypeName() const;
+        enum class EditorAction { None, Save, Reset, Close };
+        EditorAction DrawSettings();
+        [[nodiscard]] std::string AgentTypeName() const;
         [[nodiscard]] std::string DefaultLabel() const;
         [[nodiscard]] std::string Label() const;
 
         const unsigned int ui_id = 0;
         size_t index = 0;
-        bool edit_open = false;
+        const CustomAgent* source = nullptr;
         bool focus_editor = false;
         std::string enc_name_text;
         mutable std::unique_ptr<GuiUtils::EncString> enc_name_label;
@@ -176,12 +173,14 @@ public:
     using AppearanceRule = CustomAgent;
 
     static const std::vector<const AppearanceRule*>* GetAppearanceRules(const GW::Agent* agent);
+    static bool IsSelectable(const GW::Agent* agent);
     static void GetAgentAppearance(const GW::Agent* agent, AgentAppearance& appearance);
     static bool IsMarked(uint32_t agent_id);
     static void ResetAppearanceCache();
     static void RebuildRuleMatchers();
     static float GetBaseSize();
     static Shape_e GetDefaultShape();
+    static CircleStyle GetDefaultCircle();
     static Color GetDefaultColor();
     static Color GetAgentModifierColor();
 };

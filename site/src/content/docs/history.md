@@ -8,36 +8,22 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
+* [New] Agent Appearance: rules can be selected together (Ctrl-click to add or remove, Shift-click for a range), then enabled, disabled, bulk edited or exported from the Bulk actions menu. Rules can be exported and imported as JSON, reordered by dragging, and copied with a **Clone** button. Allegiance and Agent type are multi-selects, and the four quest-giver default rules are now one rule.
+* [New] Agent Appearance: **Match name** has a language picker, and rules can match an encoded name as the info window shows it (for example `0x815 0xAE2`). The five spirit defaults match on encoded name, and gadget rules can require the gadget to be targettable or not. The "Gadget (Locked chest)" and "Gadget (Other)" agent types are replaced by this; saved rules that used them are converted on load.
+* [New] Agent Appearance: rules can override Brightness, Scale, Size, Shape and border thickness. Each override has its own checkbox, so a rule can change only the shape, for example. A Circle can be drawn as a ring with **Filled** and **Line thickness** options. Dead agents use a darker shade of their living colour, so the default rules have fewer dead-only entries.
+* [New] Agent Appearance: rules can draw up to five marker layers, so a range circle or aura can sit beside an agent's marker. A rule can be **Selectable** or not; an unselectable rule only affects its own layer, and a layer 1 rule also stops the agent being clicked on the minimap. Spirit range circles are on layer 2 and are unselectable, and Big Circle is replaced by Circle.
+* [Minor] Agent Appearance: rules are saved to their own `agent_appearance_rules.json` file in the settings folder, instead of inside `Game Settings.json`. Existing rules are moved automatically, and rules carried over from 8.34 keep their colours, map and size. The rule editor has Save and Reset buttons, and closing it with unsaved changes asks first.
+* [Perf] Agent Appearance: friend, guild and party relation lookups are recalculated only when those lists change, rather than on every agent update.
+* [Perf] Minimap circles use fewer vertices when they are small and more when they are large.
 * [New] Bonds widget has a **Show weapon spells** setting that adds weapon spells from your skill bar, such as Great Dwarf Weapon, as a column like refrains. They only show on yourself and your heroes.
-* [Fix] Launching from the launcher into a Guild Wars process that already has GWToolbox loaded replaces the running copy instead of failing.
-* [New] Current Playbook widget: shows instruction entries for the area you are standing in, loaded from shareable playbook `.json` files. The widget settings list every playbook, which can be reordered, added, edited and deleted; several Playbook windows can be open at once. Playbooks and their entries can be limited to specific professions or to builds on your skillbar, so a playbook can target particular builds. Playbooks only apply in explorable areas, and can be limited to a range of party sizes.
+* [New] Playbooks: shareable playbook `.json` files show instruction entries, lines, circles and polygons for the area you are in, on the Current Playbook widget, the minimap and in the world. Playbooks and entries can be limited to professions, builds on your skillbar, party sizes, and explorable areas. The Playbooks window lists playbooks with an enable checkbox and lets you create, edit, reorder and delete them. The widget shows < and > buttons when several instructions are in range, and a cog button that opens the Playbooks window.
 * [Fix] Unfilled polygons on the minimap are no longer closed with an extra edge, matching how they appear in the world.
-* [New] When several instructions are in range, the Current Playbook widget shows < and > buttons to step between them. The dismiss button is removed.
-* [New] Optional cog button on the Current Playbook widget opens the Playbooks window.
-* [New] The Playbooks window has an enable checkbox for each playbook. Matching criteria turn green, and a running playbook has a green row.
-* [Minor] Enabled playbook lines, circles and polygons are drawn on the minimap for every playbook that applies, not just the first.
-* [Minor] The Current Playbook widget has a text size and text colour setting in place of text scale and background opacity. Its background is transparent.
-* [Minor] The Current Playbook widget shows the name of the nearest instruction at the top left, and its description below. When several playbooks apply, the nearest instruction from any of them is shown.
-* [Minor] Playbooks are managed in their own Playbooks window, which lists them and creates, edits and deletes them. The Current Playbook widget now only displays the playbook that applies to you.
-* [New] Playbook entries can be lines, circles or polygons as well as instructions. Draw them on the playbook map with right-click, or enter their coordinates on the entry. While the playbook applies they are drawn on the minimap and in the world, like custom lines and markers.
-* [Fix] Launcher: a saved DLL location that no longer exists is ignored, so the launcher falls back to the default install folder or the DLL next to it instead of reporting that no DLL was found.
-* [Fix] Launcher: a GWToolboxdll.dll downloaded on Linux is checked against its SHA-256 before it is installed, and a failed download shows the reason from curl.
-* [Fix] Launcher: a file that isn't a 32-bit Windows DLL is refused when you choose it, instead of being installed and failing later.
-* [Fix] Launcher: a settings file that can't be saved (the remembered DLL location or the update setting) now shows an error instead of losing the change silently.
-* [Fix] Launcher: errors from the launcher window that nothing else reported now appear in a bar at the bottom of the window, instead of being dropped.
-* [Fix] Linux launcher: when it can't start because a windowing component is missing, the reason is shown in a dialog as well as in the terminal.
-* [Fix] Launcher: a launcher update that fails to swap in the new exe says where the previous one is, and copy failures into a Wine prefix name the file.
+* [Fix] Launcher: launching into a Guild Wars process that already has GWToolbox loaded replaces the running copy instead of failing. Saved DLL paths that no longer exist are ignored, downloaded DLLs are checked against their SHA-256 before install, and launcher errors appear in a bar at the bottom of the window instead of being dropped.
 * [Fix] Trade Chat: forwarded Kamadan and Ascalon messages and price-check results now use your configured trade chat message colour.
 * [Minor] Minimap: the "Keep clear of the compass" option in In-game rendering is removed. With it ticked, in-world quest paths and other overlays could be hidden everywhere outside the compass area.
-* [New] Agent Appearance: gadget rules can require the gadget to be targettable or not, and the locked chest defaults match the chest's encoded name with it. The "Gadget (Locked chest)" and "Gadget (Other)" agent types are replaced by this; saved rules that used them are converted on load.
-* [New] Agent Appearance: border thickness has its own checkbox, so a rule can set it to zero and remove the border.
-* [Minor] Agent Appearance: dead, quest and boss state, combat, weapon, target state and maps start at "Any" and are listed first. Dead, quest and boss state are single choices instead of multi-selects.
-* [New] Agent Appearance: rules can match an encoded name, typed as the info window shows it (for example `0x815 0xAE2`). The five spirit defaults now match on encoded name instead of model ID.
-* [Fix] Agent Appearance: rules carried over from 8.34 keep their colours, map and size after updating, instead of falling back to white.
 * [Perf] The price checker, the update check and wiki lookups keep their answers on disk for a while and ask the server only whether they changed, so repeated fetches download less.
 * [Developers] The bootstrap writes CLion's CMake profile state itself, so CLion lists the build presets for a fresh checkout without the first-open wizard.
 * [New] Linux: the launcher now runs natively as `GWToolbox.AppImage`, which can inject Toolbox into a Guild Wars client already running in Wine. The [Linux Install Guide](/docs/linux/) is rewritten around it, and the site's download buttons offer the AppImage to Linux visitors.
-* [New] Agent Appearance: rules can draw up to five marker layers, so a range circle or aura can sit alongside an agent's normal marker. Border thickness is now set per rule.
 * [New] Minimap: custom lines, markers, polygons and range circles can be reordered by dragging one row's up/down arrow onto another row.
 * [New] Camera Settings: added a "Camera speed multiplier" (0.5x to 5x) that scales how fast the camera turns when you hold right-click.
 * [New] Item info window: shows the item's dye slots and dye tint, so dye colours can be checked against the game.
@@ -50,11 +36,9 @@ the latest version, go to the [Home Page](./) instead.
 * [Fix] Text to Speech: the settings window no longer crashes Guild Wars when the voice log has entries.
 * [Fix] Fixed a crash when drawing some settings sections.
 * [Fix] Title Tracker: fixed a use-after-free that could be hit when titles were sorted after Toolbox shut down.
-* [Minor] Launcher: `/replace` (or `--replace`) with `/quiet` or `/pid` unloads an already-injected GWToolbox before injecting the new one, so a rebuilt DLL can be tested in one command. See [Launch Options](/docs/launch_options/).
-* [Fix] Launcher: `/localdll` lists the DLL beside the exe, `/quiet` opens the launcher window to show a failed injection or missing game instead of exiting silently, and a saved DLL path is kept when that DLL is temporarily missing.
+* [Minor] Launcher: `/replace` (or `--replace`) with `/quiet` or `/pid` unloads an already-injected GWToolbox before injecting the new one, so a rebuilt DLL can be tested in one command. `/localdll` lists the DLL beside the exe. See [Launch Options](/docs/launch_options/).
 * [Minor] Launcher: removed the `/uninstall`, `/reinstall`, `/noupdate`, `/noinstall` and `/noexecheck` flags, so scripts that use them need updating. `/install`, `/quiet` and `/localdll` remain. See [Launch Options](/docs/launch_options/).
 * [Minor] Launcher windows (character picker, settings and updates) are now drawn as web pages, using WebView2 on Windows.
-* [Perf] Agent Appearance: friend, guild and party relation lookups are now recalculated only when those lists change, rather than on every agent update.
 * [Developers] Toolbox is now built only with llvm-mingw, on Windows and Linux. The MSVC, clang-cl and xwin builds were removed; run `bootstrap.sh` or `bootstrap.bat`, then `scripts/build.py` (see `bootstrap/README.md`).
 * [Fix] Target Info window shows skills, armor ratings, items dropped and notes again; the Guild Wars Wiki had changed its page layout, so only the infobox was being read.
 * [Developers] Plugins now talk to Toolbox only through a plain C interface (`GWToolboxdll/PluginApi.h`), so a plugin built with MSVC, clang or GCC works with any Toolbox build. Existing plugin dlls will not load until they are rebuilt against the new plugin SDK; plugin source code does not need changing.

@@ -1630,8 +1630,9 @@ void Minimap::SelectTarget(const GW::Vec2f pos)
         auto target_filter = GW::TargetFilter::AnyLiving;
         if (agent_is_locked_chest || target_gadgets_on_ctrl_click) 
             target_filter = target_filter | GW::TargetFilter::Gadgets;
-        if (!GW::Agents::GetAgentMatchesFlags(agent, target_filter)) 
+        if (!GW::Agents::GetAgentMatchesFlags(agent, target_filter))
             continue;
+        if (!AgentAppearanceWindow::IsSelectable(agent)) continue;
         const float new_distance = GetSquareDistance(pos, agent->pos);
         if (distance > new_distance) {
             distance = new_distance;

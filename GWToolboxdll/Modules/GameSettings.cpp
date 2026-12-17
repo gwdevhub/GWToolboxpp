@@ -1792,7 +1792,7 @@ void GameSettings::SaveSettings(SettingsDoc& doc)
 {
     ToolboxModule::SaveSettings(doc);
     doc.SetStruct(Name(), settings);
-    AgentAppearanceWindow::SaveCustomAgents(doc);
+    if (AgentAppearanceWindow::SaveCustomAgents()) doc.EraseKey("Game Settings", "appearance_rules");
     constexpr const char* migrated_colors[] = {
         "override_name_tag_colors", "nametag_color_npc", "nametag_color_player_self", "nametag_color_player_other",
         "nametag_color_player_in_party", "nametag_color_player_in_my_party", "nametag_color_friends",

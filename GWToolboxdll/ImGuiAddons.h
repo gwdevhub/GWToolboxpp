@@ -1,6 +1,9 @@
 #pragma once
 
+#include <cstdint>
+#include <set>
 #include <span>
+#include <vector>
 
 namespace GW::Constants { enum class MapID : uint32_t; }
 
@@ -26,6 +29,14 @@ namespace ImGui {
 
     IMGUI_API void DrawConfirmDialog();
 
+    // Row selection for tables: a plain click selects one row, Ctrl toggles a row, Shift selects from the anchor row.
+    struct TableRowSelection {
+        std::set<uint64_t> ids;
+        uint64_t anchor = 0;
+    };
+    // visible_ids lists the rows in display order, so a Shift range matches what the user sees.
+    IMGUI_API void HandleTableRowClick(TableRowSelection& selection, uint64_t id, const std::vector<uint64_t>& visible_ids);
+
     // If we're using a draw list that isn't the current window one, we need to explicitly state it
     IMGUI_API void PushFont(ImFont* font, ImDrawList* draw_list, float font_size = 0.f);
     // Remove a font added to an explicit draw list
@@ -36,6 +47,7 @@ namespace ImGui {
 
     // InputText using a std::string. max_length is the maximum number of characters the user can type.
     IMGUI_API bool InputText(const char* label, std::string& buf, size_t max_length, ImGuiInputTextFlags flags = 0, ImGuiInputTextCallback callback = NULL, void* user_data = NULL);
+    IMGUI_API bool InputTextMultiline(const char* label, std::string& buf, size_t max_length, const ImVec2& size = ImVec2(0, 0), ImGuiInputTextFlags flags = 0, ImGuiInputTextCallback callback = NULL, void* user_data = NULL);
 
     IMGUI_API void SetTooltip(std::function<void()> tooltip_callback);
 

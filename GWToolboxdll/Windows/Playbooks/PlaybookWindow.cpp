@@ -422,7 +422,8 @@ namespace {
         const float width = std::max(1.f, geometry.max.x - geometry.min.x);
         const float height = std::max(1.f, geometry.max.y - geometry.min.y);
         view.center = {(geometry.min.x + geometry.max.x) * 0.5f, (geometry.min.y + geometry.max.y) * 0.5f};
-        view.zoom = std::min(view.size.x / width, view.size.y / height) * 0.95f;
+        const float fit_zoom = std::min(view.size.x / width, view.size.y / height) * 0.95f;
+        view.zoom = std::clamp(fit_zoom, min_zoom, max_zoom);
     }
 
     std::optional<size_t> Editor::CardAt(const ImVec2 mouse) const
@@ -652,7 +653,12 @@ namespace {
 
     void Editor::DrawMap(const PlaybookMap::Geometry& geometry)
     {
-        view.size = {std::max(1.f, ImGui::GetContentRegionAvail().x), std::max(1.f, ImGui::GetContentRegionAvail().y)};
+        const ImVec2 pane_size{std::max(1.f, ImGui::GetContentRegionAvail().x), std::max(1.f, ImGui::GetContentRegionAvail().y)};
+        if (view_fitted && view.size.x > 0.f && view.size.y > 0.f) {
+            const float resize_scale = std::min(pane_size.x / view.size.x, pane_size.y / view.size.y);
+            view.zoom = std::clamp(view.zoom * resize_scale, min_zoom, max_zoom);
+        }
+        view.size = pane_size;
         view.origin = ImGui::GetCursorScreenPos();
         if (!view_fitted) FitView(geometry);
 
@@ -710,7 +716,7 @@ namespace {
             lines_card = index;
         }
         ImGui::TextUnformatted("Instructions (one per line)");
-        if (ImGui::InputText("##playbook_lines", lines_text, lines_max_length, ImGuiInputTextFlags_Multiline)) {
+        if (ImGui::InputTextMultiline("##playbook_lines", lines_text, lines_max_length, ImVec2(control_width, ImGui::GetTextLineHeight() * 5.f))) {
             card.lines = TextUtils::Split(lines_text, "\n");
             dirty = true;
         }
@@ -900,6 +906,7 @@ namespace {
             map_options.filter = [](const GW::Constants::MapID map_id) { return PathfindingWindow::GetMapFileId(map_id, GW::Constants::InstanceType::Explorable) != 0; };
             if (ImGui::MapPicker("Map", &picked_map, map_options) && picked_map != 0) {
                 playbook.map_id = picked_map;
+                view_fitted = false;
                 dirty = true;
             }
             ImGui::ShowHelp("The map this playbook applies to.");

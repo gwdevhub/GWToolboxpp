@@ -183,10 +183,16 @@ namespace ImGui {
 
     bool InputText(const char* label, std::string& buf, size_t max_length, ImGuiInputTextFlags flags, ImGuiInputTextCallback callback, void* user_data)
     {
-        // Resize to max_length so ImGui can write up to max_length chars into a fully-initialised
-        // buffer. This avoids UB from writing past buf.size() and ensures capacity >= max_length+1.
         buf.resize(max_length, '\0');
         const bool changed = InputText(label, buf.data(), max_length + 1, flags, callback, user_data);
+        buf.resize(strnlen(buf.data(), max_length));
+        return changed;
+    }
+
+    bool InputTextMultiline(const char* label, std::string& buf, size_t max_length, const ImVec2& size, ImGuiInputTextFlags flags, ImGuiInputTextCallback callback, void* user_data)
+    {
+        buf.resize(max_length, '\0');
+        const bool changed = InputTextMultiline(label, buf.data(), max_length + 1, size, flags, callback, user_data);
         buf.resize(strnlen(buf.data(), max_length));
         return changed;
     }
@@ -1106,4 +1112,30 @@ namespace ImGui {
         EndTable();
     }
 
+}
+
+namespace ImGui {
+    void HandleTableRowClick(TableRowSelection& selection, const uint64_t id, const std::vector<uint64_t>& visible_ids)
+    {
+        const auto& io = GetIO();
+        const auto anchor = std::ranges::find(visible_ids, selection.anchor);
+        const auto clicked = std::ranges::find(visible_ids, id);
+        if (io.KeyShift && anchor != visible_ids.end() && clicked != visible_ids.end()) {
+            if (!io.KeyCtrl) selection.ids.clear();
+            const auto [first, last] = std::minmax(anchor, clicked);
+            for (auto it = first; it != std::next(last); ++it) selection.ids.insert(*it);
+            return;
+        }
+        if (io.KeyCtrl) {
+            if (!selection.ids.erase(id)) selection.ids.insert(id);
+        }
+        else if (selection.ids.contains(id)) {
+            selection.ids.erase(id);
+        }
+        else {
+            selection.ids.clear();
+            selection.ids.insert(id);
+        }
+        selection.anchor = id;
+    }
 }

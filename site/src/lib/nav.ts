@@ -41,6 +41,7 @@ export const navGroups: NavGroup[] = [
       { slug: 'armory_window', label: 'Armory' },
       { slug: 'duping_window', label: 'Duping' },
       { slug: 'account_inventory', label: 'Account Inventory' },
+      { slug: 'playbook_window', label: 'Playbooks' },
     ],
   },
   {
@@ -49,6 +50,7 @@ export const navGroups: NavGroup[] = [
       { slug: 'widgets', label: 'Overview' },
       { slug: 'damage_monitor', label: 'Damage Monitor' },
       { slug: 'minimap', label: 'Minimap' },
+      { slug: 'agent_appearance', label: 'Agent Appearance' },
       { slug: 'misc_widgets', label: 'Miscellaneous' },
       { slug: 'party_window', label: 'Party' },
       { slug: 'party_statistics', label: 'Party Statistics' },
