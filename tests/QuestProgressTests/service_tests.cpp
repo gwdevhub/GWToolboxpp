@@ -731,6 +731,68 @@ void TestLockTimeoutBackoff()
     Expect(svc.persist_attempt_count() >= attempts1 + 1, "backoff_retry_after_delay");
 }
 
+void TestBackoffHoldsThroughContinuousChanges()
+{
+    const auto dir = MakeTempDir();
+    QuestProgressService svc;
+    svc.Initialize();
+    svc.SetStoreDirectory(dir);
+    svc.SetLockTimeoutMs(100);
+    const auto id_a = PersistentId(kAcct, kCharA, "HeroA");
+    const auto id_b = PersistentId(kAcct, kCharB, "HeroB");
+    svc.BindIdentity(id_a);
+    const auto t0 = std::chrono::steady_clock::time_point(std::chrono::seconds(1'000'000));
+    svc.IngestSnapshot(MakeSnap(1, {Q(100)}), Wall(1), t0);
+
+    {
+        MutexHold hold(BuildAccountMutexName(NormalizeAccountKey(kAcct)));
+        Expect(hold.ok(), "cont_backoff_mutex");
+        svc.Tick(t0 + 1100ms, Wall(2));
+        svc.Tick(t0 + 1600ms, Wall(3));
+        const auto failed_at = t0 + 2600ms;
+        svc.Tick(failed_at, Wall(4));
+        Expect(svc.persist_latch() == PersistLatch::BlockedRetryable, "cont_backoff_latched");
+        const auto retry_at = svc.next_persist_retry_at();
+        Expect(retry_at.time_since_epoch().count() != 0, "cont_backoff_deadline_set");
+        Expect(retry_at >= failed_at + 1500ms, "cont_backoff_longer_than_debounce");
+        const auto attempts = svc.persist_attempt_count();
+
+        const auto change_at = retry_at - 1500ms;
+        svc.IngestSnapshot(MakeSnap(2, {Q(100), Q(101)}), Wall(5), change_at);
+        svc.IngestSnapshot(MakeSnap(3, {Q(100), Q(101), Q(102)}), Wall(6), change_at + 200ms);
+        svc.Tick(change_at + 200ms, Wall(7));
+        Expect(svc.persist_attempt_count() == attempts, "cont_backoff_no_attempt_on_change");
+        Expect(svc.persist_latch() == PersistLatch::BlockedRetryable, "cont_backoff_latch_kept");
+        svc.Tick(change_at + 1200ms, Wall(8));
+        Expect(svc.persist_attempt_count() == attempts, "cont_backoff_no_attempt_before_deadline");
+        Expect(change_at + 1200ms < retry_at, "cont_backoff_due_tick_before_deadline");
+    }
+
+    const auto retry_at = svc.next_persist_retry_at();
+    const auto attempts = svc.persist_attempt_count();
+    svc.Tick(retry_at, Wall(9));
+    Expect(svc.persist_attempt_count() == attempts + 1, "cont_backoff_retries_when_due");
+    Expect(svc.successful_save_count() == 1, "cont_backoff_saves_after_deadline");
+    Expect(!svc.semantic_dirty(), "cont_backoff_clean_after_save");
+
+    QuestProgressService switched;
+    switched.Initialize();
+    switched.SetStoreDirectory(MakeTempDir());
+    switched.SetLockTimeoutMs(100);
+    switched.BindIdentity(id_a);
+    switched.IngestSnapshot(MakeSnap(1, {Q(100)}), Wall(1), t0);
+    {
+        MutexHold hold(BuildAccountMutexName(NormalizeAccountKey(kAcct)));
+        Expect(hold.ok(), "switch_retry_mutex");
+        switched.Tick(t0 + 1100ms, Wall(2));
+        Expect(switched.next_persist_retry_at().time_since_epoch().count() != 0, "switch_retry_deadline_set");
+        switched.BindIdentity(id_b);
+        Expect(switched.identity().character_key == id_b.character_key, "switch_retry_bound_other");
+        Expect(switched.next_persist_retry_at().time_since_epoch().count() == 0, "switch_retry_not_inherited");
+        Expect(switched.detached_session_count() == 1, "switch_retry_previous_detached");
+    }
+}
+
 void TestDirtyGenerationSafety()
 {
     const auto dir = MakeTempDir();
@@ -1557,6 +1619,7 @@ void RunBatch2CServiceTests()
     TestMultipleFailedSwitchesPreserveBoth();
     TestEvidenceOrderingAcrossSwitch();
     TestLockTimeoutBackoff();
+    TestBackoffHoldsThroughContinuousChanges();
     TestDirtyGenerationSafety();
     TestDiagnosticsBounded();
     TestLogoutUnbindAndMapLoad();

@@ -303,7 +303,9 @@ void QuestProgressService::MarkSemanticDirty(std::chrono::steady_clock::time_poi
     semantic_dirty_ = true;
     last_semantic_change_ = steady_now;
     heartbeat_pending_ = false;
-    if (!LatchBlocksAutoRetry(persist_latch_)) {
+    const bool retry_backoff_armed = persist_latch_ == PersistLatch::BlockedRetryable
+        && next_persist_retry_at_.time_since_epoch().count() != 0;
+    if (!LatchBlocksAutoRetry(persist_latch_) && !retry_backoff_armed) {
         persist_latch_ = PersistLatch::DirtyDebouncing;
     }
 }
