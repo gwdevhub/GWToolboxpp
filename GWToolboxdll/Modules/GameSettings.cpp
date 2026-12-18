@@ -968,13 +968,22 @@ namespace {
                     } break;
                 }
                 if (settings.combine_overhead_numbers && !status->blocked) {
-                    // If a damage floater is already created, add together the amounts and destroy the old one, instead of creating a new floater for each hit
-                    if (const auto existing = GW::UI::GetChildFrame(GW::UI::GetFrameByLabel(L"Game"), 6, 0x1000000 + packet->agent_id)) {
-                        if (existing && existing->IsCreated()) {
-                            const auto context = (int*)GW::UI::GetFrameContext(existing);
-                            packet->amount += context[0x10];
-                            GW::UI::DestroyUIComponent(existing);
+                    const auto floaters = GW::UI::GetChildFrame(GW::UI::GetFrameByLabel(L"Game"), 6);
+                    const auto floater_id = 0x1000000 + packet->agent_id;
+                    GW::UI::Frame* existing = nullptr;
+                    if (floaters) {
+                        for (auto& relation : floaters->relation.children) {
+                            const auto frame = relation.GetFrame();
+                            if (relation.child_offset_id == floater_id && frame && frame->IsCreated() && frame->IsVisible()) {
+                                existing = frame;
+                                break;
+                            }
                         }
+                    }
+                    if (existing) {
+                        const auto context = (int*)GW::UI::GetFrameContext(existing);
+                        packet->amount += context[0x10];
+                        GW::UI::SetFrameVisible(existing, false);
                     }
                 }
             } break;
