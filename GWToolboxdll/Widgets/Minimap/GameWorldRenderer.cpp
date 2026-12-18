@@ -321,6 +321,7 @@ GameWorldRenderer::GenericPolyRenderable::~GenericPolyRenderable() noexcept
 
 void GameWorldRenderer::GenericPolyRenderable::Draw(IDirect3DDevice9* device)
 {
+    const bool thick_outline = vertices.empty() && thickness > 0.f && !filled;
     if (vertices.empty()) {
         if (filled && points.size() >= 3) { // need >= 3 points for one triangle
             std::vector<GW::GamePos> lerp_points{};
@@ -358,6 +359,9 @@ void GameWorldRenderer::GenericPolyRenderable::Draw(IDirect3DDevice9* device)
             }
         }
     }
+
+    if (thick_outline)
+        vertices = D3DThickPolyline(vertices, thickness);
 
     if (!AddPolyToDevice(*this, device))
         return;
@@ -416,6 +420,9 @@ void GameWorldRenderer::GenericPolyRenderable::Draw(IDirect3DDevice9* device)
 
     // Guard the counts: an empty line would underflow vertices.size()-1 (size_t) and crash DrawPrimitive.
     if (filled) {
+        if (vertices.size() >= 3) device->DrawPrimitive(D3DPT_TRIANGLELIST, 0, vertices.size() / 3);
+    }
+    else if (thickness > 0.f) {
         if (vertices.size() >= 3) device->DrawPrimitive(D3DPT_TRIANGLELIST, 0, vertices.size() / 3);
     }
     else if (vertices.size() >= 2) {

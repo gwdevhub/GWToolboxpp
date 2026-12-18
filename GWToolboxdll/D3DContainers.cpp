@@ -422,3 +422,75 @@ D3DStateGuard::~D3DStateGuard()
     device->SetStreamSource(0, stream0, stream0_offset, stream0_stride);
     if (stream0) stream0->Release();
 }
+
+std::vector<D3DVertex> D3DThickPolyline(const std::vector<D3DVertex>& centre, const float thickness)
+{
+    std::vector<D3DVertex> pts;
+    for (const auto& v : centre) {
+        if (!pts.empty() && pts.back().x == v.x && pts.back().y == v.y) continue;
+        pts.push_back(v);
+    }
+    const bool closed = pts.size() > 2 && pts.front().x == pts.back().x && pts.front().y == pts.back().y;
+    if (closed) pts.pop_back();
+    const size_t count = pts.size();
+    if (count < 2) return {};
+    const size_t segments = closed ? count : count - 1;
+    const float half = thickness * 0.5f;
+
+    std::vector<std::pair<float, float>> normals(segments);
+    for (size_t s = 0; s < segments; s++) {
+        const auto& a = pts[s];
+        const auto& b = pts[(s + 1) % count];
+        const float dx = b.x - a.x;
+        const float dy = b.y - a.y;
+        const float length = std::hypot(dx, dy);
+        if (length <= 0.f) return {};
+        normals[s] = {-dy / length, dx / length};
+    }
+
+    std::vector<std::pair<float, float>> offsets(count);
+    for (size_t i = 0; i < count; i++) {
+        const bool has_prev = closed || i > 0;
+        const bool has_next = closed || i < segments;
+        const size_t prev_seg = closed ? (i + segments - 1) % segments : (i > 0 ? i - 1 : 0);
+        const size_t next_seg = closed ? i : (i < segments ? i : 0);
+        if (!has_prev) {
+            offsets[i] = {normals[next_seg].first * half, normals[next_seg].second * half};
+            continue;
+        }
+        if (!has_next) {
+            offsets[i] = {normals[prev_seg].first * half, normals[prev_seg].second * half};
+            continue;
+        }
+        const auto [in_x, in_y] = normals[prev_seg];
+        const auto [out_x, out_y] = normals[next_seg];
+        float bisector_x = in_x + out_x;
+        float bisector_y = in_y + out_y;
+        const float bisector_length = std::hypot(bisector_x, bisector_y);
+        if (bisector_length < 1e-4f) {
+            offsets[i] = {out_x * half, out_y * half};
+            continue;
+        }
+        bisector_x /= bisector_length;
+        bisector_y /= bisector_length;
+        const float cos_half_angle = std::max(bisector_x * out_x + bisector_y * out_y, 0.5f);
+        const float scale = half / cos_half_angle;
+        offsets[i] = {bisector_x * scale, bisector_y * scale};
+    }
+
+    std::vector<D3DVertex> triangles;
+    triangles.reserve(segments * 6);
+    for (size_t s = 0; s < segments; s++) {
+        const size_t next = (s + 1) % count;
+        const auto& a = pts[s];
+        const auto& b = pts[next];
+        const auto [ao_x, ao_y] = offsets[s];
+        const auto [bo_x, bo_y] = offsets[next];
+        const D3DVertex a_left(a.x + ao_x, a.y + ao_y, a.color);
+        const D3DVertex a_right(a.x - ao_x, a.y - ao_y, a.color);
+        const D3DVertex b_left(b.x + bo_x, b.y + bo_y, b.color);
+        const D3DVertex b_right(b.x - bo_x, b.y - bo_y, b.color);
+        triangles.insert(triangles.end(), {a_left, a_right, b_right, a_left, b_right, b_left});
+    }
+    return triangles;
+}

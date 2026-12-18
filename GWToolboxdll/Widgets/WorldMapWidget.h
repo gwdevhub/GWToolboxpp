@@ -3,6 +3,7 @@
 #include <GWCA/Constants/Constants.h>
 
 #include <ToolboxWidget.h>
+#include <Widgets/MapOverlay.h>
 
 namespace GW {
     struct GamePos;
@@ -74,7 +75,7 @@ public:
 
     // ImGui overlay callback system — registered callbacks draw into the background
     // draw list each frame the world map is showing, after the built-in markers.
-    using OverlayCallback = void(*)(ImDrawList*);
+    using OverlayCallback = MapOverlay::Callback;
     static void AddOverlayCallback(OverlayCallback cb);
     static void RemoveOverlayCallback(OverlayCallback cb);
     // Project world-map coords to screen space; false when the world map isn't showing

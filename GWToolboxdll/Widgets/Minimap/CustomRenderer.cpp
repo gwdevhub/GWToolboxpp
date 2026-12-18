@@ -287,56 +287,6 @@ void CustomRenderer::RemoveCustomLines(const std::vector<CustomLine*>& lines_to_
     if (lines.size() != before) markers_changed = true;
 }
 
-void CustomRenderer::ClearExternalShapes(const uint32_t owner)
-{
-    std::erase_if(lines, [owner](CustomLine* line) {
-        if (line->owner != owner) return false;
-        delete line;
-        return true;
-    });
-    std::erase_if(polygons, [owner](const CustomPolygon& polygon) { return polygon.owner == owner; });
-    std::erase_if(markers, [owner](const CustomMarker& marker) { return marker.owner == owner; });
-}
-
-void CustomRenderer::AddExternalLine(const GW::GamePos& from, const GW::GamePos& to, const Color color, const GW::Constants::MapID map, const uint32_t owner)
-{
-    auto* line = new CustomLine(from, to, map);
-    line->color = color;
-    line->created_by_toolbox = true;
-    line->owner = owner;
-    line->dotted = false;
-    line->draw_on_terrain = true;
-    lines.push_back(line);
-}
-
-void CustomRenderer::AddExternalPolygon(const std::vector<GW::GamePos>& points, const Color color, const bool filled, const GW::Constants::MapID map, const uint32_t owner)
-{
-    auto& polygon = polygons.emplace_back(map, nullptr);
-    polygon.points = points;
-    polygon.color = color;
-    polygon.filled = filled;
-    polygon.draw_on_terrain = true;
-    polygon.owner = owner;
-}
-
-void CustomRenderer::AddExternalCircle(const GW::GamePos& centre, const float radius, const Color color, const bool filled, const GW::Constants::MapID map, const uint32_t owner)
-{
-    auto& marker = markers.emplace_back(centre.x, centre.y, radius, filled ? Shape::FullCircle : Shape::LineCircle, map, nullptr);
-    marker.color = color;
-    marker.draw_on_terrain = true;
-    marker.owner = owner;
-}
-
-void CustomRenderer::CommitExternalShapes()
-{
-    for (auto& marker : markers) {
-        marker.Invalidate();
-    }
-    for (auto& polygon : polygons) {
-        polygon.Invalidate();
-    }
-    GameWorldRenderer::TriggerSyncAllMarkers();
-}
 
 CustomRenderer::CustomLine* CustomRenderer::AddCustomLine(const GW::GamePos& from, const GW::GamePos& to, const char* _name, bool draw_everywhere)
 {

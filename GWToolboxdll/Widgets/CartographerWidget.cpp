@@ -1634,10 +1634,11 @@ namespace Carto {
         }
     }
 
-    void OnWorldMapOverlayDraw(ImDrawList* dl)
+    void OnWorldMapOverlayDraw(const MapOverlay::Frame& frame)
     {
         if (!CartographerWidget::GetEnabled() || !map_on_world_map) return;
-        DrawMapOverlay(dl, [](const GW::Vec2f& wm, ImVec2& out) { return WorldMapWidget::WorldMapToScreen(wm, out); }, true);
+        auto* dl = frame.draw_list;
+        DrawMapOverlay(dl, frame.project, true);
         char status[224];
         BuildStatusText(status, sizeof(status));
         char line[256];
@@ -1645,10 +1646,10 @@ namespace Carto {
         dl->AddText({16.f, dl->GetClipRectMax().y - 68.f}, ImGui::GetColorU32(ImGuiCol_Text), line);
     }
 
-    void OnMissionMapOverlayDraw(ImDrawList* dl)
+    void OnMissionMapOverlayDraw(const MapOverlay::Frame& frame)
     {
         if (!CartographerWidget::GetEnabled() || !map_on_world_map) return;
-        DrawMapOverlay(dl, [](const GW::Vec2f& wm, ImVec2& out) { return MissionMapWidget::WorldMapToScreen(wm, out); }, false);
+        DrawMapOverlay(frame.draw_list, frame.project, false);
     }
     // One table for both, so a setting cannot be added to one list and forgotten in the other.
     struct Option {

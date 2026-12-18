@@ -23,6 +23,8 @@ struct D3DVertex {
     D3DVertex(float x, float y, DWORD color);
 };
 
+std::vector<D3DVertex> D3DThickPolyline(const std::vector<D3DVertex>& centre, float thickness);
+
 struct D3DVertexTextured {
     float x;
     float y;

@@ -577,6 +577,7 @@ namespace {
             const auto& card = playbook.cards[i];
             const bool is_selected = selected == i;
             const float thickness = is_selected ? 2.5f : 1.f;
+            const float outline = std::max(1.f, card.thickness * view.zoom) + (is_selected ? 1.5f : 0.f);
             const auto tint = [enabled = card.enabled](const ImU32 color) { return WithEnabledAlpha(color, enabled); };
             switch (card.kind) {
                 case PlaybookFile::EntryKind::instruction: {
@@ -590,21 +591,21 @@ namespace {
                 case PlaybookFile::EntryKind::circle: {
                     const auto center = view.ToScreen(card.location.x, card.location.y);
                     if (card.filled) dl->AddCircleFilled(center, card.radius * view.zoom, tint(card.color), 48);
-                    dl->AddCircle(center, card.radius * view.zoom, tint(card.color), 48, thickness);
+                    dl->AddCircle(center, card.radius * view.zoom, tint(card.color), 48, outline);
                     break;
                 }
                 case PlaybookFile::EntryKind::line: {
                     if (card.points.size() < 2) break;
                     const auto start = view.ToScreen(card.points[0].x, card.points[0].y);
                     const auto end = view.ToScreen(card.points[1].x, card.points[1].y);
-                    dl->AddLine(start, end, tint(card.color), thickness * 1.5f);
+                    dl->AddLine(start, end, tint(card.color), outline);
                     break;
                 }
                 case PlaybookFile::EntryKind::polygon: {
                     const auto polygon = ScreenPoints(view, card.points);
                     if (polygon.size() < 3) break;
                     if (card.filled) dl->AddConcavePolyFilled(polygon.data(), static_cast<int>(polygon.size()), tint(card.color));
-                    dl->AddPolyline(polygon.data(), static_cast<int>(polygon.size()), tint(card.color), card.filled ? ImDrawFlags_Closed : ImDrawFlags_None, thickness);
+                    dl->AddPolyline(polygon.data(), static_cast<int>(polygon.size()), tint(card.color), card.filled ? ImDrawFlags_Closed : ImDrawFlags_None, outline);
                     break;
                 }
             }
@@ -783,6 +784,13 @@ namespace {
         }
         if (card.kind == PlaybookFile::EntryKind::circle || card.kind == PlaybookFile::EntryKind::polygon) {
             if (ImGui::Checkbox("Filled", &card.filled)) dirty = true;
+        }
+        if (card.kind == PlaybookFile::EntryKind::circle || card.kind == PlaybookFile::EntryKind::line || card.kind == PlaybookFile::EntryKind::polygon) {
+            ImGui::TextUnformatted("Thickness");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(input_width);
+            if (ImGui::DragFloat("##card_thickness", &card.thickness, 0.5f, 0.5f, 200.f, "%.1f")) dirty = true;
+            ImGui::ShowHelp("Line width in gwinches, the same units as the radius. It scales with the map's zoom.");
         }
         Color colour = card.color;
         if (ImGui::ColorButtonPicker("Colour", &colour)) {

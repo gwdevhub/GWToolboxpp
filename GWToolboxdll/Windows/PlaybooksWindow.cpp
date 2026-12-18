@@ -25,7 +25,14 @@
 #include <Utils/GuiUtils.h>
 #include <Utils/TextUtils.h>
 #include <Utils/ToolboxUtils.h>
+#include <D3DContainers.h>
+#include <MinimapPlugin.h>
+#include <Timer.h>
+#include <Utils/GameWorldCompositor.h>
+#include <Widgets/Minimap/GameWorldRenderer.h>
 #include <Widgets/Minimap/Minimap.h>
+#include <Widgets/MissionMapWidget.h>
+#include <Widgets/WorldMapWidget.h>
 #include <Windows/Playbooks/PlaybookFile.h>
 #include <Windows/Playbooks/PlaybookWindow.h>
 #include <Windows/PlaybooksWindow.h>
@@ -104,51 +111,226 @@ namespace {
         return FindPlaybooks(static_cast<uint32_t>(GW::Map::GetMapID()), instance, GetPlayer(*self));
     }
 
-    std::vector<std::string> drawn_files;
-    uint32_t drawn_revision = std::numeric_limits<uint32_t>::max();
-
     GW::GamePos ToGamePos(const PlaybookFile::Point& point)
     {
         return GW::GamePos{point.x, point.y, 0};
     }
 
+    bool ProjectPoint(const MapOverlay::Frame& frame, const GW::GamePos& point, ImVec2& out)
+    {
+        GW::Vec2f world_map_pos;
+        return WorldMapWidget::GamePosToWorldMap(point, world_map_pos) && frame.project(world_map_pos, out);
+    }
+
+    bool ProjectPoints(const MapOverlay::Frame& frame, const std::vector<GW::GamePos>& points, std::vector<ImVec2>& out)
+    {
+        out.clear();
+        out.reserve(points.size());
+        for (const auto& point : points) {
+            ImVec2 screen;
+            if (!ProjectPoint(frame, point, screen)) return false;
+            out.push_back(screen);
+        }
+        return true;
+    }
+
     constexpr ImU32 match_color = IM_COL32(40, 160, 70, 120);
     constexpr ImU32 running_color = IM_COL32(40, 160, 70, 70);
 
-    uint32_t Owner()
+    float PixelsPerGameUnit(const MapOverlay::Frame& frame, const GW::GamePos& at)
     {
-        return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(&PlaybooksWindow::Instance()));
+        ImVec2 origin, unit;
+        if (!ProjectPoint(frame, at, origin) || !ProjectPoint(frame, {at.x + 1.f, at.y, 0}, unit)) return 0.f;
+        return std::hypot(unit.x - origin.x, unit.y - origin.y);
     }
 
-    void PushDrawings(const std::vector<const PlaybookFile::Entry*>& applicable)
+    std::vector<GW::GamePos> CirclePoints(const GW::GamePos& centre, const float radius)
     {
-        auto& renderer = Minimap::Instance().custom_renderer;
-        renderer.ClearExternalShapes(Owner());
+        constexpr int segments = 48;
+        std::vector<GW::GamePos> points;
+        points.reserve(segments);
+        for (int i = 0; i < segments; i++) {
+            const float angle = static_cast<float>(i) * DirectX::XM_2PI / segments;
+            points.push_back({centre.x + radius * std::cos(angle), centre.y + radius * std::sin(angle), 0});
+        }
+        return points;
+    }
+
+    bool CardRing(const PlaybookFile::Card& card, std::vector<GW::GamePos>& ring)
+    {
+        ring.clear();
+        switch (card.kind) {
+            case PlaybookFile::EntryKind::circle:
+                ring = CirclePoints(ToGamePos(card.location), card.radius);
+                return true;
+            case PlaybookFile::EntryKind::polygon:
+                if (card.points.size() < 3) return false;
+                for (const auto& point : card.points) ring.push_back(ToGamePos(point));
+                return true;
+            case PlaybookFile::EntryKind::instruction:
+            case PlaybookFile::EntryKind::line:
+                return false;
+        }
+        return false;
+    }
+
+    bool CardFill(const PlaybookFile::Card& card, std::vector<GW::GamePos>& fill)
+    {
+        return card.filled && CardRing(card, fill);
+    }
+
+    bool CardOutline(const PlaybookFile::Card& card, std::vector<GW::GamePos>& outline)
+    {
+        if (card.kind == PlaybookFile::EntryKind::line) {
+            if (card.points.size() < 2) return false;
+            outline = {ToGamePos(card.points[0]), ToGamePos(card.points[1])};
+            return true;
+        }
+        if (!CardRing(card, outline)) return false;
+        outline.push_back(outline.front());
+        return true;
+    }
+
+    void DrawCard(const MapOverlay::Frame& frame, const PlaybookFile::Card& card)
+    {
+        std::vector<GW::GamePos> points;
+        std::vector<ImVec2> screen;
+        if (CardFill(card, points) && ProjectPoints(frame, points, screen)) {
+            frame.draw_list->AddConcavePolyFilled(screen.data(), static_cast<int>(screen.size()), card.color);
+        }
+        if (!CardOutline(card, points) || !ProjectPoints(frame, points, screen)) return;
+        const bool closed = card.kind != PlaybookFile::EntryKind::line;
+        if (closed) screen.pop_back();
+        const float px = std::max(1.f, card.thickness * PixelsPerGameUnit(frame, points.front()));
+        frame.draw_list->AddPolyline(screen.data(), static_cast<int>(screen.size()), card.color, closed ? ImDrawFlags_Closed : ImDrawFlags_None, px);
+    }
+
+    void DrawOverlay(const MapOverlay::Frame& frame)
+    {
+        for (const auto* entry : ApplicablePlaybooks()) {
+            for (const auto& card : entry->playbook.cards) {
+                if (card.enabled) DrawCard(frame, card);
+            }
+        }
+    }
+
+    void OnMissionMapOverlay(const MapOverlay::Frame& frame)
+    {
+        if (PlaybooksWindow::Instance().draw_on_mission_map) DrawOverlay(frame);
+    }
+
+    void OnWorldMapOverlay(const MapOverlay::Frame& frame)
+    {
+        if (PlaybooksWindow::Instance().draw_on_world_map) DrawOverlay(frame);
+    }
+
+    void AddCardGeometry(std::vector<D3DVertex>& triangles, const PlaybookFile::Card& card)
+    {
+        std::vector<GW::GamePos> points;
+        if (CardFill(card, points)) {
+            for (const auto idx : mapbox::earcut<unsigned>(std::vector{{points}})) {
+                triangles.emplace_back(points[idx].x, points[idx].y, card.color);
+            }
+        }
+        if (!CardOutline(card, points)) return;
+        std::vector<D3DVertex> centre;
+        centre.reserve(points.size());
+        for (const auto& point : points) {
+            centre.emplace_back(point.x, point.y, card.color);
+        }
+        const auto strip = D3DThickPolyline(centre, card.thickness);
+        triangles.insert(triangles.end(), strip.begin(), strip.end());
+    }
+
+    std::vector<D3DVertex> BuildMinimapTriangles()
+    {
+        std::vector<D3DVertex> triangles;
+        for (const auto* entry : ApplicablePlaybooks()) {
+            for (const auto& card : entry->playbook.cards) {
+                if (card.enabled) AddCardGeometry(triangles, card);
+            }
+        }
+        return triangles;
+    }
+
+    class PlaybookMinimapRenderer : public MinimapRenderer {
+    public:
+        void RenderMinimap(IDirect3DDevice9* device, const MinimapRenderContext& context) override
+        {
+            if (!PlaybooksWindow::Instance().draw_on_minimap || context.view_override) return;
+            const auto triangles = BuildMinimapTriangles();
+            if (triangles.size() < 3) return;
+            const auto identity = DirectX::XMMatrixIdentity();
+            device->SetTransform(D3DTS_WORLD, reinterpret_cast<const D3DMATRIX*>(&identity));
+            device->SetFVF(D3DFVF_CUSTOMVERTEX);
+            device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(triangles.size() / 3), triangles.data(), sizeof(D3DVertex));
+        }
+    };
+
+    PlaybookMinimapRenderer minimap_renderer;
+
+    std::vector<GameWorldRenderer::GenericPolyRenderable> world_renderables;
+    std::vector<std::string> world_files;
+    uint32_t world_revision = std::numeric_limits<uint32_t>::max();
+    int world_token = 0;
+
+    void AddCardToWorld(std::vector<GameWorldRenderer::GenericPolyRenderable>& out, const GW::Constants::MapID map_id, const PlaybookFile::Card& card)
+    {
+        std::vector<GW::GamePos> points;
+        if (CardFill(card, points)) out.emplace_back(map_id, points, card.color, true);
+        if (!CardOutline(card, points)) return;
+        auto& outline = out.emplace_back(map_id, points, card.color, false);
+        outline.thickness = card.thickness;
+    }
+
+    std::vector<std::string> ApplicableFileNames(const std::vector<const PlaybookFile::Entry*>& applicable)
+    {
+        std::vector<std::string> names;
+        names.reserve(applicable.size());
+        for (const auto* entry : applicable) {
+            names.push_back(entry->file_name);
+        }
+        return names;
+    }
+
+    void SyncWorldRenderables()
+    {
+        const auto applicable = ApplicablePlaybooks();
+        const auto names = ApplicableFileNames(applicable);
+        const auto revision = PlaybookFile::Revision();
+        if (names == world_files && revision == world_revision) return;
+        world_files = names;
+        world_revision = revision;
+        world_renderables.clear();
         for (const auto* entry : applicable) {
             const auto map_id = static_cast<GW::Constants::MapID>(entry->playbook.map_id);
             for (const auto& card : entry->playbook.cards) {
-                if (!card.enabled) continue;
-                const Color color = card.color;
-                switch (card.kind) {
-                    case PlaybookFile::EntryKind::instruction:
-                        break;
-                    case PlaybookFile::EntryKind::line:
-                        if (card.points.size() >= 2) renderer.AddExternalLine(ToGamePos(card.points[0]), ToGamePos(card.points[1]), color, map_id, Owner());
-                        break;
-                    case PlaybookFile::EntryKind::circle:
-                        renderer.AddExternalCircle(ToGamePos(card.location), card.radius, color, card.filled, map_id, Owner());
-                        break;
-                    case PlaybookFile::EntryKind::polygon: {
-                        if (card.points.size() < 3) break;
-                        std::vector<GW::GamePos> points;
-                        for (const auto& point : card.points) points.push_back(ToGamePos(point));
-                        renderer.AddExternalPolygon(points, color, card.filled, map_id, Owner());
-                        break;
-                    }
-                }
+                if (card.enabled) AddCardToWorld(world_renderables, map_id, card);
             }
         }
-        renderer.CommitExternalShapes();
+    }
+
+    void DrawInWorld(IDirect3DDevice9* device)
+    {
+        if (!PlaybooksWindow::Instance().draw_in_world || GW::UI::GetIsWorldMapShowing()) return;
+        SyncWorldRenderables();
+        if (world_renderables.empty()) return;
+
+        const D3DStateGuard state_guard(device);
+        if (!GameWorldCompositor::SetupPipeline(device, GameWorldRenderer::GetOccludeBehindTerrain(), GameWorldRenderer::GetRenderMaxDistance(), 0.f)) return;
+
+        const auto drape_timer = TIMER_INIT();
+        bool drape_budget_spent = false;
+        for (auto& renderable : world_renderables) {
+            if (renderable.vb == nullptr) {
+                if (drape_budget_spent) continue;
+                renderable.Draw(device);
+                if (TIMER_DIFF(drape_timer) >= 2) drape_budget_spent = true;
+            }
+            else {
+                renderable.Draw(device);
+            }
+        }
     }
 
     std::string PlaybookLabel(const PlaybookFile::Entry& entry)
@@ -192,14 +374,20 @@ namespace {
         if (matches) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, match_color);
     }
 
+    void DrawFooterButtons()
+    {
+        if (ImGui::Button("New Playbook")) CreatePlaybookForMap();
+        ImGui::SameLine();
+        if (ImGui::Button("Open Playbooks Folder")) {
+            ShellExecuteW(nullptr, L"open", PlaybookFile::FolderPath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
+    }
+
     void DrawPlaybookTable()
     {
         const float button_size = ImGui::GetFrameHeight();
         const float spacing = ImGui::GetStyle().ItemSpacing.x;
-
-        if (ImGui::Button(ICON_FA_PLUS, {button_size, button_size})) CreatePlaybookForMap();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Create a playbook for this map");
-        ImGui::SameLine();
+        const float footer_height = ImGui::GetFrameHeightWithSpacing();
 
         const auto& library = PlaybookFile::Library();
         const auto applicable = ApplicablePlaybooks();
@@ -207,7 +395,8 @@ namespace {
         const std::optional<Player> player = self ? std::optional<Player>(GetPlayer(*self)) : std::nullopt;
         const auto current_map = static_cast<uint32_t>(GW::Map::GetMapID());
 
-        if (!ImGui::BeginTable("##playbook_table", 8, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) return;
+        const auto table_flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY;
+        if (!ImGui::BeginTable("##playbook_table", 8, table_flags, ImVec2(0.f, -footer_height))) return;
         ImGui::TableSetupColumn("##enabled", ImGuiTableColumnFlags_WidthFixed, button_size);
         ImGui::TableSetupColumn("Name");
         ImGui::TableSetupColumn("Map");
@@ -322,25 +511,40 @@ void PlaybooksWindow::LoadSettings(SettingsDoc& doc, ToolboxIni* legacy)
     PlaybookFile::Reload();
 }
 
-void PlaybooksWindow::Update(float)
+void PlaybooksWindow::Initialize()
 {
-    const auto applicable = ApplicablePlaybooks();
-    std::vector<std::string> files;
-    for (const auto* entry : applicable) {
-        files.push_back(entry->file_name);
-    }
-    const auto revision = PlaybookFile::Revision();
-    if (files == drawn_files && revision == drawn_revision) return;
-    drawn_files = std::move(files);
-    drawn_revision = revision;
-    PushDrawings(applicable);
+    ToolboxWindow::Initialize();
+    SettingsRegistry::RegisterField(this, "draw_on_minimap", &draw_on_minimap);
+    SettingsRegistry::RegisterField(this, "draw_on_mission_map", &draw_on_mission_map);
+    SettingsRegistry::RegisterField(this, "draw_on_world_map", &draw_on_world_map);
+    SettingsRegistry::RegisterField(this, "draw_in_world", &draw_in_world);
+    MinimapRenderer::RegisterRenderer(&minimap_renderer);
+    MissionMapWidget::AddOverlayCallback(&OnMissionMapOverlay);
+    WorldMapWidget::AddOverlayCallback(&OnWorldMapOverlay);
+    if (!world_token) world_token = GameWorldCompositor::RegisterDraw(&DrawInWorld);
+}
+
+void PlaybooksWindow::DrawSettingsInternal()
+{
+    ImGui::Checkbox("Draw playbooks on the minimap", &draw_on_minimap);
+    ImGui::Checkbox("Draw playbooks on the mission map", &draw_on_mission_map);
+    ImGui::Checkbox("Draw playbooks on the world map", &draw_on_world_map);
+    ImGui::Checkbox("Draw playbooks in the game world", &draw_in_world);
+    ImGui::ShowHelp("Draws the enabled playbooks for the current map on each surface ticked here.");
 }
 
 void PlaybooksWindow::Terminate()
 {
-    drawn_files.clear();
-    drawn_revision = std::numeric_limits<uint32_t>::max();
-    PushDrawings({});
+    if (world_token) {
+        GameWorldCompositor::UnregisterDraw(world_token);
+        world_token = 0;
+    }
+    world_renderables.clear();
+    world_files.clear();
+    world_revision = std::numeric_limits<uint32_t>::max();
+    MinimapRenderer::UnregisterRenderer(&minimap_renderer);
+    MissionMapWidget::RemoveOverlayCallback(&OnMissionMapOverlay);
+    WorldMapWidget::RemoveOverlayCallback(&OnWorldMapOverlay);
     ToolboxWindow::Terminate();
 }
 
@@ -351,6 +555,7 @@ void PlaybooksWindow::Draw(IDirect3DDevice9*)
     ImGui::SetNextWindowSize(ImVec2(760.f, 360.f), ImGuiCond_FirstUseEver);
     if (ImGui::Begin(Name(), GetVisiblePtr(), GetWinFlags())) {
         DrawPlaybookTable();
+        DrawFooterButtons();
     }
     ImGui::End();
 }

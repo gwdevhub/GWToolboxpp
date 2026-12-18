@@ -26,6 +26,7 @@ public:
         GenericPolyRenderable(GenericPolyRenderable&& other) noexcept
             : map_id(other.map_id), col(other.col)
             , filled(other.filled)
+            , thickness(other.thickness)
             , from_player_pos(other.from_player_pos)
             , use_dotted_effect(other.use_dotted_effect)
             , vertices_processed(other.vertices_processed)
@@ -56,6 +57,7 @@ public:
             map_id = other.map_id;
             col = other.col;
             filled = other.filled;
+            thickness = other.thickness;
             vertices_processed = other.vertices_processed;
             from_player_pos = other.from_player_pos;
             use_dotted_effect = other.use_dotted_effect;
@@ -72,6 +74,7 @@ public:
         std::vector<GW::GamePos> points{};
         std::vector<D3DVertex> vertices{};
         bool filled = false;
+        float thickness = 0.f;
         bool from_player_pos = false;
         bool use_dotted_effect = false;
         unsigned int vertices_processed = 0u;

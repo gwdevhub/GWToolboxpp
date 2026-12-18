@@ -3,6 +3,7 @@
 #include <ToolboxWidget.h>
 #include <d3d9types.h>
 #include <GWCA/GameContainers/GamePos.h>
+#include <Widgets/MapOverlay.h>
 
 namespace GW::UI { struct Frame; }
 
@@ -80,7 +81,7 @@ public:
 
     // ImGui overlay callback system — registered callbacks draw into the background
     // draw list each frame the mission map is visible, clipped to the widget rect.
-    using OverlayCallback = void(*)(ImDrawList*);
+    using OverlayCallback = MapOverlay::Callback;
     static void AddOverlayCallback(OverlayCallback cb);
     static void RemoveOverlayCallback(OverlayCallback cb);
     // Project world-map coords to screen space for the current mission map view.

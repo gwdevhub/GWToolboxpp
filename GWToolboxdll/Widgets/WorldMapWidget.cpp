@@ -942,8 +942,8 @@ void WorldMapWidget::AddContextMenuCallback(ContextMenuCallback cb) { context_me
 void WorldMapWidget::RemoveContextMenuCallback(ContextMenuCallback cb) { std::erase(context_menu_callbacks, cb); }
 GW::Vec2f WorldMapWidget::GetContextMenuWorldMapPos() { return world_map_click_pos; }
 
-void WorldMapWidget::AddOverlayCallback(OverlayCallback cb) { overlay_callbacks.push_back(cb); }
-void WorldMapWidget::RemoveOverlayCallback(OverlayCallback cb) { std::erase(overlay_callbacks, cb); }
+void WorldMapWidget::AddOverlayCallback(OverlayCallback cb) { MapOverlay::Add(overlay_callbacks, cb); }
+void WorldMapWidget::RemoveOverlayCallback(OverlayCallback cb) { MapOverlay::Remove(overlay_callbacks, cb); }
 
 bool WorldMapWidget::WorldMapToScreen(const GW::Vec2f& world_map_pos, ImVec2& out)
 {
@@ -1291,9 +1291,7 @@ void WorldMapWidget::Draw(IDirect3DDevice9*)
         const auto rect = draw_list->GetClipRectMax();
         draw_list->AddText({16.f, rect.y - 48.f}, ImGui::GetColorU32(ImGuiCol_Text), "Calculating path...");
     }
-    for (const auto cb : overlay_callbacks) {
-        cb(draw_list);
-    }
+    MapOverlay::Draw(overlay_callbacks, {draw_list, &WorldMapToScreen, GetPxPerWorldMapUnit()});
     drawn = true;
 }
 

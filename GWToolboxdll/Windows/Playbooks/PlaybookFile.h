@@ -34,6 +34,7 @@ namespace PlaybookFile {
         EntryKind kind = EntryKind::instruction;
         Point location;
         float radius = GW::Constants::Range::Earshot;
+        float thickness = 5.f;
         std::vector<Point> points;
         bool filled = false;
         Colors::SettingColor color = 0xFFFFFFFF;

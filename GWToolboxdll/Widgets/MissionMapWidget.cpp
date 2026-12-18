@@ -637,9 +637,7 @@ void MissionMapWidget::Draw(IDirect3DDevice9* dx_device)
     if (!overlay_callbacks.empty()) {
         auto* draw_list = ImGui::GetBackgroundDrawList();
         draw_list->PushClipRect({mission_map_top_left.x, mission_map_top_left.y}, {mission_map_bottom_right.x, mission_map_bottom_right.y}, true);
-        for (const auto cb : overlay_callbacks) {
-            cb(draw_list);
-        }
+        MapOverlay::Draw(overlay_callbacks, {draw_list, &WorldMapToScreen, GetPxPerWorldMapUnit()});
         draw_list->PopClipRect();
     }
 
@@ -818,8 +816,8 @@ void MissionMapWidget::AddContextMenuCallback(ContextMenuCallback cb) { context_
 void MissionMapWidget::RemoveContextMenuCallback(ContextMenuCallback cb) { std::erase(context_menu_callbacks, cb); }
 GW::Vec2f MissionMapWidget::GetContextMenuWorldMapPos() { return world_map_click_pos; }
 
-void MissionMapWidget::AddOverlayCallback(OverlayCallback cb) { overlay_callbacks.push_back(cb); }
-void MissionMapWidget::RemoveOverlayCallback(OverlayCallback cb) { std::erase(overlay_callbacks, cb); }
+void MissionMapWidget::AddOverlayCallback(OverlayCallback cb) { MapOverlay::Add(overlay_callbacks, cb); }
+void MissionMapWidget::RemoveOverlayCallback(OverlayCallback cb) { MapOverlay::Remove(overlay_callbacks, cb); }
 
 bool MissionMapWidget::WorldMapToScreen(const GW::Vec2f& world_map_pos, ImVec2& out)
 {

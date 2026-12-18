@@ -168,12 +168,6 @@ public:
     bool RemoveCustomLine(CustomLine* line);
     // Bulk removal in a single O(N) pass; removing lines one-by-one is O(N^2) (linear find + vector erase each).
     void RemoveCustomLines(const std::vector<CustomLine*>& lines_to_remove);
-    void ClearExternalShapes(uint32_t owner);
-    void AddExternalLine(const GW::GamePos& from, const GW::GamePos& to, Color color, GW::Constants::MapID map, uint32_t owner);
-    void AddExternalPolygon(const std::vector<GW::GamePos>& points, Color color, bool filled, GW::Constants::MapID map, uint32_t owner);
-    void AddExternalCircle(const GW::GamePos& centre, float radius, Color color, bool filled, GW::Constants::MapID map, uint32_t owner);
-    void CommitExternalShapes();
-
     [[nodiscard]] const std::vector<CustomLine*>& GetLines() const { return lines; }
     [[nodiscard]] const std::vector<CustomPolygon>& GetPolys() const { return polygons; }
     [[nodiscard]] const std::vector<CustomMarker>& GetMarkers() const { return markers; }
