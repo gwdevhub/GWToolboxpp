@@ -1315,7 +1315,7 @@ void Minimap::Draw(IDirect3DDevice9* device)
     ImGui::SetNextWindowSize(ImVec2(500.0f, 500.0f), ImGuiCond_FirstUseEver);
 
     auto win_flags = ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus;
-    if (snap_to_compass) {
+    if (snap_to_compass || IsMoveLocked()) {
         win_flags |= ImGuiWindowFlags_NoInputs;
     }
     if (compass_position_dirty) {

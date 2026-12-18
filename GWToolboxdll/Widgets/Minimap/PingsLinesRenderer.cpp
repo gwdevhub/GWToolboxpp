@@ -225,6 +225,7 @@ void PingsLinesRenderer::Render(IDirect3DDevice9* device)
 
     buffer->Unlock();
     if (vertices_count != 0) {
+        device->SetFVF(D3DFVF_CUSTOMVERTEX);
         device->SetStreamSource(0, buffer, 0, sizeof(D3DVertex));
         device->DrawPrimitive(type, 0, vertices_count / 2);
         vertices_count = 0;
@@ -517,17 +518,6 @@ void PingsLinesRenderer::PingCircle::Initialize(IDirect3DDevice9* device)
     _vertices[3] = {  1.0f,  1.0f, 0.0f, color, 1.0f, 0.0f };
 
     buffer->Unlock();
-
-    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);
-    device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-
-    device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
-    device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-    device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
-
-    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-    device->SetRenderState(D3DRS_SRCBLEND,  D3DBLEND_SRCALPHA);
-    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
 }
 
 void PingsLinesRenderer::PingCircle::Render(IDirect3DDevice9* device)
@@ -541,10 +531,15 @@ void PingsLinesRenderer::PingCircle::Render(IDirect3DDevice9* device)
 
     device->SetTexture(0, texture);
 
+    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);
+    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+
     device->SetFVF(D3DFVF_TEXTUREDVERTEX);
     device->SetStreamSource(0, buffer, 0, sizeof(D3DVertexTextured));
     device->DrawPrimitive(type, 0, count);
 
+    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
     device->SetTexture(0, nullptr);
 }
 
