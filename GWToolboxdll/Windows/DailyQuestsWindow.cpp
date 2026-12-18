@@ -687,7 +687,6 @@ namespace {
     uint32_t subscriptions_lookahead_days = 7;
 
     float text_width = 200.0f;
-    int daily_quest_window_count = 90;
 
     bool subscriptions_changed = false;
     bool checked_subscriptions = false;
@@ -1496,7 +1495,7 @@ void DailyQuests::Draw(IDirect3DDevice9*)
     ImGui::BeginChild("dailies_scroll", ImVec2(0, -1 * (40.0f * ImGui::FontScale()) - ImGui::GetStyle().ItemInnerSpacing.y));
     time_t unix = time(nullptr);
 
-    for (size_t i = 0; i < static_cast<size_t>(daily_quest_window_count); i++) {
+    for (size_t i = 0; i < static_cast<size_t>(settings.daily_quest_window_count); i++) {
         offset = 0.0f;
         switch (i) {
             case 0:
@@ -1573,7 +1572,7 @@ void DailyQuests::DrawSettingsInternal()
 {
     ToolboxWindow::DrawSettingsInternal();
     ImGui::PushItemWidth(200.f * ImGui::FontScale());
-    ImGui::InputInt("Show daily quests for the next N days", &daily_quest_window_count);
+    ImGui::InputInt("Show daily quests for the next N days", &settings.daily_quest_window_count);
     ImGui::InputInt("Number of GOTTs to withdraw items for (Nicholas)", &settings.nicholas_withdraw_gott_count);
     ImGui::PopItemWidth();
     ImGui::Text("Quests to show in Daily Quests window:");

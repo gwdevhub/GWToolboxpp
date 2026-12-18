@@ -34,6 +34,7 @@ public:
         bool show_other_searing_dailies = false;
         bool notify_zaishen_mission_outpost = true;
         int nicholas_withdraw_gott_count = 5;
+        int daily_quest_window_count = 90;
     };
     void DrawHelp() override;
     void Update(float delta) override;
