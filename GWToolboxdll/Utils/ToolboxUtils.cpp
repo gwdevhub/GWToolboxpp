@@ -1630,11 +1630,26 @@ namespace ToolboxUtils {
         return original;
     }
 
-    GuiUtils::EncString* GetProfessionName(const GW::Constants::Profession profession)
+    GuiUtils::EncString* GetProfessionName(const GW::Constants::Profession profession, const GW::Constants::Language language)
     {
         const auto idx = static_cast<size_t>(profession);
         const auto str_id = idx < std::size(GW::EncStrings::Profession) ? GW::EncStrings::Profession[idx] : 1u;
-        return Resources::DecodeStringId(str_id);
+        return Resources::DecodeStringId(str_id, language);
+    }
+
+    bool GetProfessionByName(const std::wstring& search, GW::Constants::Profession* out)
+    {
+        const auto needle = TextUtils::ToLower(search);
+        for (uint32_t i = 1; i <= std::to_underlying(GW::Constants::Profession::Dervish); i++) {
+            const auto profession = static_cast<GW::Constants::Profession>(i);
+            const auto english_name = TextUtils::ToLower(GetProfessionName(profession, GW::Constants::Language::English)->wstring());
+            const auto localised_name = TextUtils::ToLower(GetProfessionName(profession)->wstring());
+            if (english_name.contains(needle) || localised_name.contains(needle)) {
+                *out = profession;
+                return true;
+            }
+        }
+        return false;
     }
 
     GuiUtils::EncString* GetProfessionAcronym(const GW::Constants::Profession profession)

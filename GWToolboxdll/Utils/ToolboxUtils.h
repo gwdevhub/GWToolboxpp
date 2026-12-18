@@ -326,6 +326,7 @@ namespace ToolboxUtils {
 
     std::wstring ShorthandItemDescription(GW::Item* item);
 
-    GuiUtils::EncString* GetProfessionName(GW::Constants::Profession profession);
+    GuiUtils::EncString* GetProfessionName(GW::Constants::Profession profession, GW::Constants::Language language = (GW::Constants::Language)0xff);
     GuiUtils::EncString* GetProfessionAcronym(GW::Constants::Profession profession);
+    bool GetProfessionByName(const std::wstring& search, GW::Constants::Profession* out);
 };

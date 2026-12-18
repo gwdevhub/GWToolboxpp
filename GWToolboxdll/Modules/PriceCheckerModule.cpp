@@ -293,76 +293,76 @@ namespace {
     // -------------------------------------------------------------------------
 
     struct PresearingSheetItem {
-        const char* tab_name;      // Google Sheets tab ("sheet=" query param)
-        const char* category;      // the sheet's grouping column, carried forward over blank cells
-        const char* item_name;     // the sheet's "Item Name" column, verbatim
-        const char* id;            // matches an id in price_info_by_unique_mod_struct above
+        const char* tab_name;
+        GW::Constants::Profession category;
+        const char* item_name;
+        const char* id;
     };
 
     // Hand-mapped onto the mod-struct ids above, since the sheet only has free-text item names; rows it flags as pre-searing-unusable or with no price of their own are omitted.
     constexpr auto presearing_sheet_items = std::to_array<PresearingSheetItem>({
-        {"Runes", "Common", "Attunement", "08038225300423"},
-        {"Runes", "Common", "Minor Vigor", "08038227e802c2"},
-        {"Runes", "Common", "Vitae", "08038225300425"},
-        {"Runes", "Elementalist", "Air Magic", "08038521e80801"},
-        {"Runes", "Elementalist", "Earth Magic", "08038521e80901"},
-        {"Runes", "Elementalist", "Energy Storage", "08038521e80c01"},
-        {"Runes", "Elementalist", "Fire Magic", "08038521e80a01"},
-        {"Runes", "Elementalist", "Water Magic", "08038521e80b01"},
-        {"Runes", "Mesmer", "Domination", "08038321e80201"},
-        {"Runes", "Mesmer", "Fast Casting", "08038321e80001"},
-        {"Runes", "Mesmer", "Illusion", "08038321e80101"},
-        {"Runes", "Mesmer", "Inspiration", "08038321e80301"},
-        {"Runes", "Monk", "Divine Favor", "08038621e81001"},
-        {"Runes", "Monk", "Healing Prayers", "08038621e80d01"},
-        {"Runes", "Monk", "Protection Prayers", "08038621e80f01"},
-        {"Runes", "Monk", "Smiting", "08038621e80e01"},
-        {"Runes", "Necromancer", "Blood Magic", "08038421e80401"},
-        {"Runes", "Necromancer", "Curses", "08038421e80701"},
-        {"Runes", "Necromancer", "Death Magic", "08038421e80501"},
-        {"Runes", "Necromancer", "Soul Reaping", "08038421e80601"},
-        {"Runes", "Ranger", "Beast Mastery", "08038821e81601"},
-        {"Runes", "Ranger", "Expertise", "08038821e81701"},
-        {"Runes", "Ranger", "Marksmanship", "08038821e81901"},
-        {"Runes", "Ranger", "Wilderness Survival", "08038821e81801"},
-        {"Runes", "Warrior", "Absorption", "08038727e802ea"},
-        {"Runes", "Warrior", "Axe Mastery", "08038721e81201"},
-        {"Runes", "Warrior", "Hammer Mastery", "08038721e81301"},
-        {"Runes", "Warrior", "Strength", "08038721e81101"},
-        {"Runes", "Warrior", "Swordsmanship", "08038721e81401"},
-        {"Runes", "Warrior", "Tactics", "08038721e81501"},
+        {"Runes", GW::Constants::Profession::None, "Attunement", "08038225300423"},
+        {"Runes", GW::Constants::Profession::None, "Minor Vigor", "08038227e802c2"},
+        {"Runes", GW::Constants::Profession::None, "Vitae", "08038225300425"},
+        {"Runes", GW::Constants::Profession::Elementalist, "Air Magic", "08038521e80801"},
+        {"Runes", GW::Constants::Profession::Elementalist, "Earth Magic", "08038521e80901"},
+        {"Runes", GW::Constants::Profession::Elementalist, "Energy Storage", "08038521e80c01"},
+        {"Runes", GW::Constants::Profession::Elementalist, "Fire Magic", "08038521e80a01"},
+        {"Runes", GW::Constants::Profession::Elementalist, "Water Magic", "08038521e80b01"},
+        {"Runes", GW::Constants::Profession::Mesmer, "Domination", "08038321e80201"},
+        {"Runes", GW::Constants::Profession::Mesmer, "Fast Casting", "08038321e80001"},
+        {"Runes", GW::Constants::Profession::Mesmer, "Illusion", "08038321e80101"},
+        {"Runes", GW::Constants::Profession::Mesmer, "Inspiration", "08038321e80301"},
+        {"Runes", GW::Constants::Profession::Monk, "Divine Favor", "08038621e81001"},
+        {"Runes", GW::Constants::Profession::Monk, "Healing Prayers", "08038621e80d01"},
+        {"Runes", GW::Constants::Profession::Monk, "Protection Prayers", "08038621e80f01"},
+        {"Runes", GW::Constants::Profession::Monk, "Smiting", "08038621e80e01"},
+        {"Runes", GW::Constants::Profession::Necromancer, "Blood Magic", "08038421e80401"},
+        {"Runes", GW::Constants::Profession::Necromancer, "Curses", "08038421e80701"},
+        {"Runes", GW::Constants::Profession::Necromancer, "Death Magic", "08038421e80501"},
+        {"Runes", GW::Constants::Profession::Necromancer, "Soul Reaping", "08038421e80601"},
+        {"Runes", GW::Constants::Profession::Ranger, "Beast Mastery", "08038821e81601"},
+        {"Runes", GW::Constants::Profession::Ranger, "Expertise", "08038821e81701"},
+        {"Runes", GW::Constants::Profession::Ranger, "Marksmanship", "08038821e81901"},
+        {"Runes", GW::Constants::Profession::Ranger, "Wilderness Survival", "08038821e81801"},
+        {"Runes", GW::Constants::Profession::Warrior, "Absorption", "08038727e802ea"},
+        {"Runes", GW::Constants::Profession::Warrior, "Axe Mastery", "08038721e81201"},
+        {"Runes", GW::Constants::Profession::Warrior, "Hammer Mastery", "08038721e81301"},
+        {"Runes", GW::Constants::Profession::Warrior, "Strength", "08038721e81101"},
+        {"Runes", GW::Constants::Profession::Warrior, "Swordsmanship", "08038721e81401"},
+        {"Runes", GW::Constants::Profession::Warrior, "Tactics", "08038721e81501"},
 
-        {"Insignias", "Common", "Blessed", "084abfa53003d2"},
-        {"Insignias", "Common", "Brawler's", "084abea53003d0"},
-        {"Insignias", "Common", "Radiant", "084abb253003ca"},
-        {"Insignias", "Common", "Sentry's", "084ac1a53003d6"},
-        {"Insignias", "Common", "Stalwart", "084abda53003ce"},
-        {"Insignias", "Common", "Survivor", "084abc253003cc"},
-        {"Insignias", "Elementalist", "Aeromancer", "084acca53003ea"},
-        {"Insignias", "Elementalist", "Geomancer", "084acaa53003e6"},
-        {"Insignias", "Elementalist", "Hydromancer", "084ac9a53003e4"},
-        {"Insignias", "Elementalist", "Prismatic", "084ac8a53003e2"},
-        {"Insignias", "Elementalist", "Pyromancer", "084acba53003e8"},
-        {"Insignias", "Mesmer", "Artificer's", "084ab8a53003c4"},
-        {"Insignias", "Mesmer", "Prodigy's", "084ab9a53003c6"},
-        {"Insignias", "Mesmer", "Virtuoso's", "084abaa53003c8"},
-        {"Insignias", "Monk", "Anchorite's", "084acfa53003f0"},
-        {"Insignias", "Monk", "Disciple's", "084acea53003ee"},
-        {"Insignias", "Monk", "Wanderer's", "084acda53003ec"},
-        {"Insignias", "Necromancer", "Blighter's", "084ac7a53003e0"},
-        {"Insignias", "Necromancer", "Bonelace", "084ac5a53003dc"},
-        {"Insignias", "Necromancer", "Minion Master's", "084ac6a53003de"},
-        {"Insignias", "Necromancer", "Tormentor's", "084ac3253003d8"},
-        {"Insignias", "Necromancer", "Undertaker's", "084ac4a53003da"},
-        {"Insignias", "Ranger", "Beastmaster's", "084ad9a5300400"},
-        {"Insignias", "Ranger", "Earthbound", "084ad6a53003fa"},
-        {"Insignias", "Ranger", "Frostbound", "084ad5a53003f8"},
-        {"Insignias", "Ranger", "Pyrebound", "084ad7a53003fc"},
-        {"Insignias", "Ranger", "Scout's", "084adaa5300402"},
-        {"Insignias", "Ranger", "Stormbound", "084ad8a53003fe"},
-        {"Insignias", "Warrior", "Dreadnought", "084ad3a53003f4"},
-        {"Insignias", "Warrior", "Knight's", "084ad0a53003f2"},
-        {"Insignias", "Warrior", "Sentinel's", "084ad4a53003f6"},
+        {"Insignias", GW::Constants::Profession::None, "Blessed", "084abfa53003d2"},
+        {"Insignias", GW::Constants::Profession::None, "Brawler's", "084abea53003d0"},
+        {"Insignias", GW::Constants::Profession::None, "Radiant", "084abb253003ca"},
+        {"Insignias", GW::Constants::Profession::None, "Sentry's", "084ac1a53003d6"},
+        {"Insignias", GW::Constants::Profession::None, "Stalwart", "084abda53003ce"},
+        {"Insignias", GW::Constants::Profession::None, "Survivor", "084abc253003cc"},
+        {"Insignias", GW::Constants::Profession::Elementalist, "Aeromancer", "084acca53003ea"},
+        {"Insignias", GW::Constants::Profession::Elementalist, "Geomancer", "084acaa53003e6"},
+        {"Insignias", GW::Constants::Profession::Elementalist, "Hydromancer", "084ac9a53003e4"},
+        {"Insignias", GW::Constants::Profession::Elementalist, "Prismatic", "084ac8a53003e2"},
+        {"Insignias", GW::Constants::Profession::Elementalist, "Pyromancer", "084acba53003e8"},
+        {"Insignias", GW::Constants::Profession::Mesmer, "Artificer's", "084ab8a53003c4"},
+        {"Insignias", GW::Constants::Profession::Mesmer, "Prodigy's", "084ab9a53003c6"},
+        {"Insignias", GW::Constants::Profession::Mesmer, "Virtuoso's", "084abaa53003c8"},
+        {"Insignias", GW::Constants::Profession::Monk, "Anchorite's", "084acfa53003f0"},
+        {"Insignias", GW::Constants::Profession::Monk, "Disciple's", "084acea53003ee"},
+        {"Insignias", GW::Constants::Profession::Monk, "Wanderer's", "084acda53003ec"},
+        {"Insignias", GW::Constants::Profession::Necromancer, "Blighter's", "084ac7a53003e0"},
+        {"Insignias", GW::Constants::Profession::Necromancer, "Bonelace", "084ac5a53003dc"},
+        {"Insignias", GW::Constants::Profession::Necromancer, "Minion Master's", "084ac6a53003de"},
+        {"Insignias", GW::Constants::Profession::Necromancer, "Tormentor's", "084ac3253003d8"},
+        {"Insignias", GW::Constants::Profession::Necromancer, "Undertaker's", "084ac4a53003da"},
+        {"Insignias", GW::Constants::Profession::Ranger, "Beastmaster's", "084ad9a5300400"},
+        {"Insignias", GW::Constants::Profession::Ranger, "Earthbound", "084ad6a53003fa"},
+        {"Insignias", GW::Constants::Profession::Ranger, "Frostbound", "084ad5a53003f8"},
+        {"Insignias", GW::Constants::Profession::Ranger, "Pyrebound", "084ad7a53003fc"},
+        {"Insignias", GW::Constants::Profession::Ranger, "Scout's", "084adaa5300402"},
+        {"Insignias", GW::Constants::Profession::Ranger, "Stormbound", "084ad8a53003fe"},
+        {"Insignias", GW::Constants::Profession::Warrior, "Dreadnought", "084ad3a53003f4"},
+        {"Insignias", GW::Constants::Profession::Warrior, "Knight's", "084ad0a53003f2"},
+        {"Insignias", GW::Constants::Profession::Warrior, "Sentinel's", "084ad4a53003f6"},
     });
 
     const char* presearing_sheet_tabs[] = {"Runes", "Insignias"};
@@ -450,7 +450,17 @@ namespace {
         return true;
     }
 
+    bool ProfessionFromSheetCategory(const std::string& category, GW::Constants::Profession* out)
+    {
+        if (category == "Common") {
+            *out = GW::Constants::Profession::None;
+            return true;
+        }
+        return ToolboxUtils::GetProfessionByName(TextUtils::StringToWString(category), out);
+    }
+
     // Merges recognised rows into prices_by_identifier; only touches ids owned by this tab, leaving other tabs' cached prices intact.
+
     bool ParsePresearingSheetCsv(const char* tab_name, const std::string& csv)
     {
         const auto lines = TextUtils::Split(csv, "\n");
@@ -469,15 +479,17 @@ namespace {
 
         size_t found_count = 0;
         const std::string tab_name_str = tab_name;
-        std::string current_category;
+        GW::Constants::Profession current_category = GW::Constants::Profession::None;
+        bool has_category = false;
         for (size_t i = 1; i < lines.size(); i++) {
             const auto fields = ParseCsvLine(lines[i]);
             const auto max_col = std::max({item_name_col, low_col, high_col});
             if (fields.size() <= static_cast<size_t>(max_col)) continue;
 
             if (const auto category_cell = TextUtils::trim(fields[category_col]); !category_cell.empty()) {
-                current_category = category_cell;
+                has_category = ProfessionFromSheetCategory(category_cell, &current_category);
             }
+            if (!has_category) continue;
 
             const auto item_name = TextUtils::trim(fields[item_name_col]);
             if (item_name.empty()) continue; // extra description row for the item above, not a distinct item

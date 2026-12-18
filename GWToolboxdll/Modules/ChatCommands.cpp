@@ -1403,29 +1403,16 @@ namespace {
         });
     }
 
-    constexpr std::array english_profession_aliases = {L"", L"warrior", L"ranger", L"monk", L"necromancer", L"mesmer", L"elementalist", L"assassin", L"ritualist", L"paragon", L"dervish"};
-
-    static GW::Constants::ProfessionByte FindProfessionMatch(const std::wstring& search)
-    {
-        for (size_t i = 1; i < english_profession_aliases.size(); i++) {
-            const auto localised_name = TextUtils::ToLower(ToolboxUtils::GetProfessionName(static_cast<GW::Constants::Profession>(i))->wstring());
-            if (wcsstr(english_profession_aliases.at(i), search.c_str()) || localised_name.contains(search)) {
-                return static_cast<GW::Constants::ProfessionByte>(i);
-            }
-        }
-        return GW::Constants::ProfessionByte::None;
-    }
-
     void CHAT_CMD_FUNC(CmdAddHenchman)
     {
         const auto w = GW::GetWorldContext();
         if (!w || argc < 2) return;
         const std::wstring search = TextUtils::ToLower(GetRemainingArgsWstr(message, 1));
 
-        const auto profession = FindProfessionMatch(search);
-        if (profession != GW::Constants::ProfessionByte::None) {
+        GW::Constants::Profession profession = GW::Constants::Profession::None;
+        if (ToolboxUtils::GetProfessionByName(search, &profession)) {
             for (auto& agent_id : w->henchmen_agent_ids) {
-                if (GW::Agents::GetAgentPrimary(agent_id) == profession) {
+                if (static_cast<GW::Constants::Profession>(GW::Agents::GetAgentPrimary(agent_id)) == profession) {
                     GW::GameThread::Enqueue([agent_id]() {
                         GW::PartyMgr::AddHenchman(agent_id);
                     });
@@ -1449,10 +1436,10 @@ namespace {
         if (!w || argc < 2) return;
         const std::wstring search = TextUtils::ToLower(GetRemainingArgsWstr(message, 1));
 
-        const auto profession = FindProfessionMatch(search);
-        if (profession != GW::Constants::ProfessionByte::None) {
+        GW::Constants::Profession profession = GW::Constants::Profession::None;
+        if (ToolboxUtils::GetProfessionByName(search, &profession)) {
             for (auto& hero : w->hero_info) {
-                if (hero.primary == (GW::Constants::Profession)profession) {
+                if (hero.primary == profession) {
                     GW::GameThread::Enqueue([hero_id = hero.hero_id]() {
                         GW::PartyMgr::AddHero(hero_id);
                     });

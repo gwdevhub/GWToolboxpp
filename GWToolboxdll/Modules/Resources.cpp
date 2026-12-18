@@ -504,6 +504,9 @@ void Resources::Initialize()
         workers.push_back(new WorkerThread());
     }
     RegisterUIMessageCallback(&OnUIMessage_Hook, GW::UI::UIMessage::kPreferenceEnumChanged, OnUIMessage, 0x8000);
+    for (const auto enc_str_id : GW::EncStrings::Profession) {
+        DecodeStringId(enc_str_id, GW::Constants::Language::English)->wstring();
+    }
 }
 
 void Resources::Cleanup()
