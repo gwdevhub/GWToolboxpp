@@ -25,7 +25,6 @@
 #include <GWCA/Managers/SkillbarMgr.h>
 #include <GWCA/Managers/UIMgr.h>
 
-#include <Widgets/CartographerWidget.h>
 #include <Modules/GwDatModule.h>
 #include <Modules/Resources.h>
 #include <Windows/AgentAppearanceWindow.h>
@@ -222,6 +221,7 @@ namespace {
 
     std::vector<WorldMapWidget::ContextMenuCallback> context_menu_callbacks;
     std::vector<WorldMapWidget::OverlayCallback> overlay_callbacks;
+    std::vector<WorldMapWidget::PanelCallback> panel_callbacks;
 
     bool ContextMenuMarkerButtons()
     {
@@ -683,7 +683,7 @@ namespace {
 
         bool is_hovered = false;
         auto color = GW::QuestMgr::GetActiveQuestId() == quest->quest_id ? 0 : 0x80FFFFFF;
-        if (settings.apply_quest_colors) {
+        if (QuestModule::ApplyQuestColorOverlays()) {
             color = QuestModule::GetQuestColor(quest->quest_id);
         }
 
@@ -940,6 +940,8 @@ bool& WorldMapWidget::ShowLinesOnWorldMap()
 
 void WorldMapWidget::AddContextMenuCallback(ContextMenuCallback cb) { context_menu_callbacks.push_back(cb); }
 void WorldMapWidget::RemoveContextMenuCallback(ContextMenuCallback cb) { std::erase(context_menu_callbacks, cb); }
+void WorldMapWidget::AddPanelCallback(PanelCallback cb) { panel_callbacks.push_back(cb); }
+void WorldMapWidget::RemovePanelCallback(PanelCallback cb) { std::erase(panel_callbacks, cb); }
 GW::Vec2f WorldMapWidget::GetContextMenuWorldMapPos() { return world_map_click_pos; }
 
 void WorldMapWidget::AddOverlayCallback(OverlayCallback cb) { MapOverlay::Add(overlay_callbacks, cb); }
@@ -1059,16 +1061,8 @@ void WorldMapWidget::Draw(IDirect3DDevice9*)
     mouse_offset.y *= -1;
     if (ImGui::Begin(Name(), &visible, GetWinFlags() | ImGuiWindowFlags_AlwaysAutoResize)) {
         window = ImGui::GetCurrentWindowRead();
-        bool carto_enabled = CartographerWidget::GetEnabled();
-        if (ImGui::Checkbox("Cartographer", &carto_enabled)) {
-            GW::GameThread::Enqueue([carto_enabled] {
-                CartographerWidget::SetEnabled(carto_enabled);
-            });
-        }
-        if (carto_enabled) {
-            ImGui::Indent();
-            CartographerWidget::DrawWorldMapOptions();
-            ImGui::Unindent();
+        for (const auto& cb : panel_callbacks) {
+            cb();
         }
         if (ImGui::Checkbox("Show all areas", &settings.showing_all_outposts)) {
             GW::GameThread::Enqueue([] {
@@ -1096,27 +1090,6 @@ void WorldMapWidget::Draw(IDirect3DDevice9*)
             }
         }
         ImGui::Checkbox("Show toolbox minimap lines", &settings.show_lines_on_world_map);
-        if (ImGui::Checkbox("Show quest markers for all quests", &settings.showing_all_quests)) {
-            QuestModule::FetchMissingQuestInfo();
-        }
-        ImGui::Checkbox("Apply quest marker color overlays", &settings.apply_quest_colors);
-        if (settings.apply_quest_colors) {
-            ImGui::Indent();
-            auto color = &QuestModule::GetQuestColor((GW::Constants::QuestID)0xfff);
-            ImGui::ColorButtonPicker("Other Quests", color, ImGuiColorEditFlags_NoLabel);
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Color overlay for quests that aren't active.");
-            }
-            if (GW::QuestMgr::GetActiveQuestId() != GW::Constants::QuestID::None) {
-                ImGui::SameLine();
-                color = &QuestModule::GetQuestColor(GW::QuestMgr::GetActiveQuestId());
-                ImGui::ColorButtonPicker("Active Quest", color, ImGuiColorEditFlags_NoLabel);
-                if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Color overlay for the active quest.");
-                }
-            }
-            ImGui::Unindent();
-        }
     }
     ImGui::Checkbox("Show elite capture locations", &settings.show_any_elite_capture_locations);
     if (settings.show_any_elite_capture_locations) {
@@ -1190,7 +1163,7 @@ void WorldMapWidget::Draw(IDirect3DDevice9*)
     }
 
     hovered_quest_id = GW::Constants::QuestID::None;
-    if (settings.showing_all_quests) {
+    if (QuestModule::ShowAllQuestMarkers()) {
         if (const auto quest_log = GW::QuestMgr::GetQuestLog()) {
             for (auto& quest : *quest_log) {
                 if (DrawQuestMarkerOnWorldMap(&quest)) {

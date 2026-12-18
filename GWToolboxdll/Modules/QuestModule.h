@@ -2,6 +2,7 @@
 #include <memory>
 #include <IconsFontAwesome5.h>
 
+#include <Color.h>
 #include <ToolboxModule.h>
 
 namespace GW {
@@ -43,6 +44,11 @@ public:
     struct Settings {
         bool draw_quest_path_on_minimap = true;
         bool draw_quest_path_on_mission_map = true;
+        bool draw_quest_path_on_world_map = true;
+        uint32_t line_thickness = 1;
+        Colors::SettingColor quest_path_color = 0xFF22EF22;
+        bool show_all_quest_markers = true;
+        bool apply_quest_color_overlays = false;
         bool draw_quest_path_on_terrain = false;
         bool show_paths_to_all_quests = false;
         float custom_quest_marker_world_pos_x = 0.f;
@@ -74,6 +80,8 @@ public:
     // Fake an action of the user selecting an active quest, without making any server request.
     static bool SetActiveQuestId(GW::Constants::QuestID quest_id, bool notify_server = true);
 
+    static bool& ApplyQuestColorOverlays();
+    static bool& ShowAllQuestMarkers();
     static ImU32& GetQuestColor(GW::Constants::QuestID);
     static ImU32& GetQuestLineColor(GW::Constants::QuestID);
     static std::vector<QuestObjective> ParseQuestObjectives(GW::Constants::QuestID quest_id);

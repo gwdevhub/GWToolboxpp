@@ -137,13 +137,6 @@ namespace {
     constexpr ImU32 match_color = IM_COL32(40, 160, 70, 120);
     constexpr ImU32 running_color = IM_COL32(40, 160, 70, 70);
 
-    float PixelsPerGameUnit(const MapOverlay::Frame& frame, const GW::GamePos& at)
-    {
-        ImVec2 origin, unit;
-        if (!ProjectPoint(frame, at, origin) || !ProjectPoint(frame, {at.x + 1.f, at.y, 0}, unit)) return 0.f;
-        return std::hypot(unit.x - origin.x, unit.y - origin.y);
-    }
-
     std::vector<GW::GamePos> CirclePoints(const GW::GamePos& centre, const float radius)
     {
         constexpr int segments = 48;
@@ -201,7 +194,8 @@ namespace {
         if (!CardOutline(card, points) || !ProjectPoints(frame, points, screen)) return;
         const bool closed = card.kind != PlaybookFile::EntryKind::line;
         if (closed) screen.pop_back();
-        const float px = std::max(1.f, card.thickness * PixelsPerGameUnit(frame, points.front()));
+        const auto pixels_per_gwinch = MapOverlay::PixelsPerGameUnit(frame, [](const GW::GamePos& point, GW::Vec2f& out) { return WorldMapWidget::GamePosToWorldMap(point, out); }, points.front());
+        const float px = std::max(1.f, static_cast<float>(card.thickness) * pixels_per_gwinch);
         frame.draw_list->AddPolyline(screen.data(), static_cast<int>(screen.size()), card.color, closed ? ImDrawFlags_Closed : ImDrawFlags_None, px);
     }
 
@@ -224,6 +218,11 @@ namespace {
         if (PlaybooksWindow::Instance().draw_on_world_map) DrawOverlay(frame);
     }
 
+    void DrawWorldMapPanel()
+    {
+        ImGui::Checkbox("Show playbooks", &PlaybooksWindow::Instance().draw_on_world_map);
+    }
+
     void AddCardGeometry(std::vector<D3DVertex>& triangles, const PlaybookFile::Card& card)
     {
         std::vector<GW::GamePos> points;
@@ -238,7 +237,7 @@ namespace {
         for (const auto& point : points) {
             centre.emplace_back(point.x, point.y, card.color);
         }
-        const auto strip = D3DThickPolyline(centre, card.thickness);
+        const auto strip = D3DThickPolyline(centre, static_cast<float>(card.thickness));
         triangles.insert(triangles.end(), strip.begin(), strip.end());
     }
 
@@ -316,21 +315,7 @@ namespace {
         SyncWorldRenderables();
         if (world_renderables.empty()) return;
 
-        const D3DStateGuard state_guard(device);
-        if (!GameWorldCompositor::SetupPipeline(device, GameWorldRenderer::GetOccludeBehindTerrain(), GameWorldRenderer::GetRenderMaxDistance(), 0.f)) return;
-
-        const auto drape_timer = TIMER_INIT();
-        bool drape_budget_spent = false;
-        for (auto& renderable : world_renderables) {
-            if (renderable.vb == nullptr) {
-                if (drape_budget_spent) continue;
-                renderable.Draw(device);
-                if (TIMER_DIFF(drape_timer) >= 2) drape_budget_spent = true;
-            }
-            else {
-                renderable.Draw(device);
-            }
-        }
+        GameWorldRenderer::DrawRenderablesInWorld(device, world_renderables);
     }
 
     std::string PlaybookLabel(const PlaybookFile::Entry& entry)
@@ -521,15 +506,22 @@ void PlaybooksWindow::Initialize()
     MinimapRenderer::RegisterRenderer(&minimap_renderer);
     MissionMapWidget::AddOverlayCallback(&OnMissionMapOverlay);
     WorldMapWidget::AddOverlayCallback(&OnWorldMapOverlay);
+    WorldMapWidget::AddPanelCallback(&DrawWorldMapPanel);
     if (!world_token) world_token = GameWorldCompositor::RegisterDraw(&DrawInWorld);
 }
 
 void PlaybooksWindow::DrawSettingsInternal()
 {
-    ImGui::Checkbox("Draw playbooks on the minimap", &draw_on_minimap);
-    ImGui::Checkbox("Draw playbooks on the mission map", &draw_on_mission_map);
-    ImGui::Checkbox("Draw playbooks on the world map", &draw_on_world_map);
-    ImGui::Checkbox("Draw playbooks in the game world", &draw_in_world);
+    ImGui::Text("Draw playbooks on:");
+    ImGui::Indent();
+    ImGui::Checkbox("Minimap##playbookminimap", &draw_on_minimap);
+    ImGui::SameLine();
+    ImGui::Checkbox("Mission Map##playbookmissionmap", &draw_on_mission_map);
+    ImGui::SameLine();
+    ImGui::Checkbox("World Map##playbookworldmap", &draw_on_world_map);
+    ImGui::SameLine();
+    ImGui::Checkbox("Game World##playbookgameworld", &draw_in_world);
+    ImGui::Unindent();
     ImGui::ShowHelp("Draws the enabled playbooks for the current map on each surface ticked here.");
 }
 
@@ -545,6 +537,7 @@ void PlaybooksWindow::Terminate()
     MinimapRenderer::UnregisterRenderer(&minimap_renderer);
     MissionMapWidget::RemoveOverlayCallback(&OnMissionMapOverlay);
     WorldMapWidget::RemoveOverlayCallback(&OnWorldMapOverlay);
+    WorldMapWidget::RemovePanelCallback(&DrawWorldMapPanel);
     ToolboxWindow::Terminate();
 }
 

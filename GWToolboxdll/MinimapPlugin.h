@@ -31,6 +31,7 @@ struct MinimapRenderContext : RectF {
     const D3DMATRIX* view_override = nullptr; // game coords -> screen px
     const D3DMATRIX* projection_override = nullptr; // screen px -> clip
     float gwinches_per_pixel_override = 0.f; // 0: derive from base_scale/zoom
+    [[nodiscard]] float PixelsPerGwinch() const { return gwinches_per_pixel_override > 0.f ? gwinches_per_pixel_override : base_scale / 5000.0f / 2.f * zoom_scale; }
 
     // External line buffer drawn at the custom-lines layer, kept separate from the minimap's
     // CustomRenderer (e.g. the mission map's own draw_on_mission_map lines). Null = none.

@@ -1701,6 +1701,23 @@ namespace Carto {
 
 using namespace Carto;
 
+namespace {
+    void DrawWorldMapPanel()
+    {
+        bool carto_enabled = CartographerWidget::GetEnabled();
+        if (ImGui::Checkbox("Cartographer", &carto_enabled)) {
+            GW::GameThread::Enqueue([carto_enabled] {
+                CartographerWidget::SetEnabled(carto_enabled);
+            });
+        }
+        if (carto_enabled) {
+            ImGui::Indent();
+            CartographerWidget::DrawWorldMapOptions();
+            ImGui::Unindent();
+        }
+    }
+}
+
 void CartographerWidget::Initialize()
 {
     ToolboxWidget::Initialize();
@@ -1711,6 +1728,7 @@ void CartographerWidget::Initialize()
     WorldMapWidget::AddContextMenuCallback(&OnWorldMapContextMenu);
     MissionMapWidget::AddOverlayCallback(&OnMissionMapOverlayDraw);
     WorldMapWidget::AddOverlayCallback(&OnWorldMapOverlayDraw);
+    WorldMapWidget::AddPanelCallback(&DrawWorldMapPanel);
     RegisterUIMessageCallback(&carto_ui_entry, kCartographyUpdated, OnCartographyUpdated, 0x4000);
 }
 
@@ -1720,6 +1738,7 @@ void CartographerWidget::SignalTerminate()
     WorldMapWidget::RemoveContextMenuCallback(&OnWorldMapContextMenu);
     MissionMapWidget::RemoveOverlayCallback(&OnMissionMapOverlayDraw);
     WorldMapWidget::RemoveOverlayCallback(&OnWorldMapOverlayDraw);
+    WorldMapWidget::RemovePanelCallback(&DrawWorldMapPanel);
     GW::UI::RemoveUIMessageCallback(&carto_ui_entry);
     visible = false;
     ResetState();

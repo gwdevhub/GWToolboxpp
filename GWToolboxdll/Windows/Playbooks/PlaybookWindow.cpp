@@ -577,7 +577,7 @@ namespace {
             const auto& card = playbook.cards[i];
             const bool is_selected = selected == i;
             const float thickness = is_selected ? 2.5f : 1.f;
-            const float outline = std::max(1.f, card.thickness * view.zoom) + (is_selected ? 1.5f : 0.f);
+            const float outline = std::max(1.f, static_cast<float>(card.thickness) * view.zoom) + (is_selected ? 1.5f : 0.f);
             const auto tint = [enabled = card.enabled](const ImU32 color) { return WithEnabledAlpha(color, enabled); };
             switch (card.kind) {
                 case PlaybookFile::EntryKind::instruction: {
@@ -789,7 +789,9 @@ namespace {
             ImGui::TextUnformatted("Thickness");
             ImGui::SameLine();
             ImGui::SetNextItemWidth(input_width);
-            if (ImGui::DragFloat("##card_thickness", &card.thickness, 0.5f, 0.5f, 200.f, "%.1f")) dirty = true;
+            constexpr uint32_t min_thickness = 1;
+            constexpr uint32_t max_thickness = 200;
+            if (ImGui::DragScalar("##card_thickness", ImGuiDataType_U32, &card.thickness, 0.5f, &min_thickness, &max_thickness, "%u")) dirty = true;
             ImGui::ShowHelp("Line width in gwinches, the same units as the radius. It scales with the map's zoom.");
         }
         Color colour = card.color;

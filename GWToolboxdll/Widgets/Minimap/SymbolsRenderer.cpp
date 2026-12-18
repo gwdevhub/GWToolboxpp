@@ -44,7 +44,6 @@ void SymbolsRenderer::RegisterSettings(ToolboxModule* module)
         SettingsRegistry::RegisterField(module, key, reinterpret_cast<Colors::SettingColor*>(color));
     };
     register_color("color_quest", &color_quest);
-    register_color("color_quest_line", &color_quest_line);
     register_color("color_other_quests", &color_other_quests);
     register_color("color_north", &color_north);
     register_color("color_symbols_modifier", &color_modifier);
@@ -55,7 +54,6 @@ void SymbolsRenderer::DrawSettings()
     ImGui::SmallConfirmButton("Restore Defaults", "Are you sure?", [&](const bool result, void*) {
         if (result) {
             color_quest = 0xFF22EF22;
-            color_quest_line = 0xFF22EF22;
             color_other_quests = 0x00006400;
             color_north = 0xFFFF8000;
             color_modifier = 0x001E1E1E;
@@ -63,9 +61,6 @@ void SymbolsRenderer::DrawSettings()
         }
     });
     if (Colors::DrawSettingHueWheel("Active quest marker", &color_quest)) {
-        Invalidate();
-    }
-    if (Colors::DrawSettingHueWheel("Quest line color", &color_quest_line)) {
         Invalidate();
     }
     if (Colors::DrawSettingHueWheel("Other quest markers", &color_other_quests)) {

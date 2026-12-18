@@ -68,13 +68,14 @@ public:
             return *this;
         }
 
+        bool Prepare(IDirect3DDevice9* device);
         void Draw(IDirect3DDevice9* device);
         GW::Constants::MapID map_id{};
         unsigned int col = 0u;
         std::vector<GW::GamePos> points{};
         std::vector<D3DVertex> vertices{};
         bool filled = false;
-        float thickness = 0.f;
+        uint32_t thickness = 0;
         bool from_player_pos = false;
         bool use_dotted_effect = false;
         unsigned int vertices_processed = 0u;
@@ -104,6 +105,8 @@ public:
     // and are called directly from the render hooks and from the marker data sources.
     static void Render(IDirect3DDevice9* device);
     static void TriggerSyncAllMarkers();
+    static void DrawRenderablesInWorld(IDirect3DDevice9* device, std::vector<GenericPolyRenderable>& renderables);
+    static bool PrepareRenderables(IDirect3DDevice9* device, std::vector<GenericPolyRenderable>& renderables);
 
     struct BatchedLine {
         GW::GamePos a, b;

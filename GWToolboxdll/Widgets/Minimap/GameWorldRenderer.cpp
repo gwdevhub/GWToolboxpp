@@ -228,8 +228,6 @@ namespace {
     // Compute vertex altitudes (once, requires the correct map) then upload to the device buffer.
     bool AddPolyToDevice(GameWorldRenderer::GenericPolyRenderable& poly, IDirect3DDevice9* device)
     {
-        if (poly.vb)
-            return true; // vb exists => altitudes already done
         auto& vertices = poly.vertices;
         if (poly.vertices_processed == vertices.size())
             return true;
@@ -281,14 +279,26 @@ namespace {
             for (auto& v : vertices) v.z -= z_lift;
         }
 
-        auto res = device->CreateVertexBuffer(vertices.size() * sizeof(D3DVertex), D3DUSAGE_WRITEONLY, D3DFVF_CUSTOMVERTEX, D3DPOOL_MANAGED, &poly.vb, nullptr);
-        if (res != S_OK) {
-            poly.vb = nullptr;
-            return false;
+        if (vertices.empty())
+            return true;
+        if (poly.vb) {
+            D3DVERTEXBUFFER_DESC desc{};
+            poly.vb->GetDesc(&desc);
+            if (static_cast<size_t>(desc.Size) < vertices.size() * sizeof(D3DVertex)) {
+                poly.vb->Release();
+                poly.vb = nullptr;
+            }
+        }
+        if (!poly.vb) {
+            const auto create_res = device->CreateVertexBuffer(vertices.size() * sizeof(D3DVertex), D3DUSAGE_WRITEONLY, D3DFVF_CUSTOMVERTEX, D3DPOOL_MANAGED, &poly.vb, nullptr);
+            if (create_res != S_OK) {
+                poly.vb = nullptr;
+                return false;
+            }
         }
 
         void* mem_loc = nullptr;
-        res = poly.vb->Lock(0, vertices.size() * sizeof(D3DVertex), &mem_loc, 0);
+        const auto res = poly.vb->Lock(0, vertices.size() * sizeof(D3DVertex), &mem_loc, 0);
         if (res != S_OK || !mem_loc) {
             poly.vb->Release();
             poly.vb = nullptr;
@@ -319,9 +329,21 @@ GameWorldRenderer::GenericPolyRenderable::~GenericPolyRenderable() noexcept
     }
 }
 
-void GameWorldRenderer::GenericPolyRenderable::Draw(IDirect3DDevice9* device)
+bool GameWorldRenderer::GenericPolyRenderable::Prepare(IDirect3DDevice9* device)
 {
-    const bool thick_outline = vertices.empty() && thickness > 0.f && !filled;
+    if (thickness > 0 && from_player_pos && points.size() >= 2) {
+        const auto player = GW::Agents::GetControlledCharacter();
+        if (player && (!anchored || player->pos.x != anchor_x || player->pos.y != anchor_y)) {
+            anchor_x = player->pos.x;
+            anchor_y = player->pos.y;
+            anchored = true;
+            points.front().x = anchor_x;
+            points.front().y = anchor_y;
+            vertices.clear();
+            vertices_processed = 0;
+        }
+    }
+    const bool thick_outline = vertices.empty() && thickness > 0 && !filled;
     if (vertices.empty()) {
         if (filled && points.size() >= 3) { // need >= 3 points for one triangle
             std::vector<GW::GamePos> lerp_points{};
@@ -361,12 +383,19 @@ void GameWorldRenderer::GenericPolyRenderable::Draw(IDirect3DDevice9* device)
     }
 
     if (thick_outline)
-        vertices = D3DThickPolyline(vertices, thickness);
+        vertices = D3DThickPolyline(vertices, static_cast<float>(thickness));
 
     if (!AddPolyToDevice(*this, device))
+        return false;
+    return true;
+}
+
+void GameWorldRenderer::GenericPolyRenderable::Draw(IDirect3DDevice9* device)
+{
+    if (!Prepare(device))
         return;
 
-    if (from_player_pos && vertices.size() > 1) {
+    if (from_player_pos && thickness == 0 && vertices.size() > 1) {
         // Any movement re-anchors: a distance threshold leaves the line's start trailing the player and snapping forward, which reads as jitter.
         // Standing still still costs nothing, and a few dozen vertices against the Y-row drape index is cheap per-frame.
         const auto player = GW::Agents::GetControlledCharacter();
@@ -422,11 +451,40 @@ void GameWorldRenderer::GenericPolyRenderable::Draw(IDirect3DDevice9* device)
     if (filled) {
         if (vertices.size() >= 3) device->DrawPrimitive(D3DPT_TRIANGLELIST, 0, vertices.size() / 3);
     }
-    else if (thickness > 0.f) {
+    else if (thickness > 0) {
         if (vertices.size() >= 3) device->DrawPrimitive(D3DPT_TRIANGLELIST, 0, vertices.size() / 3);
     }
     else if (vertices.size() >= 2) {
         device->DrawPrimitive(D3DPT_LINESTRIP, 0, vertices.size() - 1);
+    }
+}
+
+bool GameWorldRenderer::PrepareRenderables(IDirect3DDevice9* device, std::vector<GenericPolyRenderable>& renderables)
+{
+    const auto drape_timer = TIMER_INIT();
+    for (auto& renderable : renderables) {
+        if (renderable.vb == nullptr && TIMER_DIFF(drape_timer) < 2) renderable.Prepare(device);
+    }
+    return std::ranges::all_of(renderables, [](const auto& renderable) { return renderable.vb != nullptr; });
+}
+
+void GameWorldRenderer::DrawRenderablesInWorld(IDirect3DDevice9* device, std::vector<GenericPolyRenderable>& renderables)
+{
+    if (renderables.empty()) return;
+    const D3DStateGuard state_guard(device);
+    if (!GameWorldCompositor::SetupPipeline(device, occlude_behind_terrain, render_max_distance, fog_factor)) return;
+
+    const auto drape_timer = TIMER_INIT();
+    bool drape_budget_spent = false;
+    for (auto& renderable : renderables) {
+        if (renderable.vb == nullptr) {
+            if (drape_budget_spent) continue;
+            renderable.Draw(device);
+            if (TIMER_DIFF(drape_timer) >= 2) drape_budget_spent = true;
+        }
+        else {
+            renderable.Draw(device);
+        }
     }
 }
 

@@ -8,6 +8,8 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
+* [Fix] The quest path no longer flickers out for a frame or two in the game world when it is recalculated.
+* [New] Quest path: **Line thickness** (in gwinches, at least 1 pixel on screen) and **Quest path color** settings. The path's world map options, quest marker options and colour overlays now sit in the world map's top-left panel.
 * [Fix] Drawings on the minimap no longer disappear while a ping is shown on it.
 * [Fix] Drawing and pinging on the minimap work with Snap to GW compass unticked while the minimap's position is locked.
 * [Minor] Profession names in Agent Appearance, the Hotkeys profession filter and `/addhero` and `/addhench` follow the game's language. The English names still work in the commands.

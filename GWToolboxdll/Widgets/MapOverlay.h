@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 #include <imgui.h>
@@ -33,5 +34,15 @@ namespace MapOverlay {
         for (const auto cb : callbacks) {
             cb(frame);
         }
+    }
+
+    template <typename ToWorldMap>
+    float PixelsPerGameUnit(const Frame& frame, ToWorldMap&& to_world_map, const GW::GamePos& at)
+    {
+        GW::Vec2f origin_world, unit_world;
+        ImVec2 origin, unit;
+        if (!to_world_map(at, origin_world) || !to_world_map(GW::GamePos{at.x + 1.f, at.y, 0}, unit_world)) return 0.f;
+        if (!frame.project(origin_world, origin) || !frame.project(unit_world, unit)) return 0.f;
+        return std::hypot(unit.x - origin.x, unit.y - origin.y);
     }
 }

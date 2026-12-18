@@ -1558,12 +1558,10 @@ void Minimap::Render(IDirect3DDevice9* device, const MinimapRenderContext& conte
     else
         device->SetTransform(D3DTS_VIEW, reinterpret_cast<const D3DMATRIX*>(&view));
 
-    [[maybe_unused]] const float gwinches_per_pixel = context.gwinches_per_pixel_override > 0.f
-        ? context.gwinches_per_pixel_override
-        : context.base_scale / 5000.0f / 2.f * context.zoom_scale;
+    [[maybe_unused]] const float pixels_per_gwinch = context.PixelsPerGwinch();
 
     if (context.draw_pmap) instance.pmap_renderer.Render(device, context);
-    if (context.draw_custom) instance.custom_renderer.Render(device, gwinches_per_pixel);
+    if (context.draw_custom) instance.custom_renderer.Render(device, pixels_per_gwinch);
     if (context.lines) context.lines->Render(device);
 
 
@@ -1572,7 +1570,7 @@ void Minimap::Render(IDirect3DDevice9* device, const MinimapRenderContext& conte
     if (context.draw_ranges) {
         translate_char = DirectX::XMMatrixTranslation(me->pos.x, me->pos.y, 0);
         device->SetTransform(D3DTS_WORLD, reinterpret_cast<const D3DMATRIX*>(&translate_char));
-        instance.range_renderer.Render(device, gwinches_per_pixel);
+        instance.range_renderer.Render(device, pixels_per_gwinch);
         device->SetTransform(D3DTS_WORLD, &reset_world);
     }
 

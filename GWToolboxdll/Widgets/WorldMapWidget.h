@@ -38,8 +38,6 @@ public:
         bool showing_all_outposts = false;
         bool highlight_locked_areas = false;
         bool show_lines_on_world_map = false;
-        bool showing_all_quests = true;
-        bool apply_quest_colors = false;
         Colors::SettingColor locked_area_highlight_color = IM_COL32(255, 160, 0, 96);
         bool hide_captured_elites = false;
         bool show_any_elite_capture_locations = false;
@@ -70,6 +68,10 @@ public:
     using ContextMenuCallback = bool(*)();
     static void AddContextMenuCallback(ContextMenuCallback cb);
     static void RemoveContextMenuCallback(ContextMenuCallback cb);
+    // Panel callback system — registered callbacks draw their options into the top-left panel while the world map is open.
+    using PanelCallback = void (*)();
+    static void AddPanelCallback(PanelCallback cb);
+    static void RemovePanelCallback(PanelCallback cb);
     // World-map coords of the right-click that opened the context menu.
     static GW::Vec2f GetContextMenuWorldMapPos();
 
