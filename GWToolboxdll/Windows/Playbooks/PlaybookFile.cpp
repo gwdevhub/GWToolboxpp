@@ -21,28 +21,6 @@ namespace {
     constexpr uint32_t format_version = 1;
     constexpr SizeOptimisedJson json_opts{{.error_on_unknown_keys = false}};
     constexpr SizeOptimisedJson pretty_json_opts{{.error_on_unknown_keys = false, .prettify = true}};
-    constexpr std::array profession_names = {
-        "Warrior", "Ranger", "Monk", "Necromancer", "Mesmer", "Elementalist", "Assassin", "Ritualist", "Paragon", "Dervish",
-    };
-
-    GW::Constants::Profession ProfessionByName(const std::string& name)
-    {
-        const auto found = std::ranges::find(profession_names, name);
-        if (found == profession_names.end()) return GW::Constants::Profession::None;
-        return static_cast<GW::Constants::Profession>(found - profession_names.begin() + 1);
-    }
-
-    void ConvertLegacyProfessionNames(glz::generic& document)
-    {
-        if (!document.is_object()) return;
-        auto& fields = document.get_object();
-        const auto found = fields.find("professions");
-        if (found == fields.end() || !found->second.is_array()) return;
-        for (auto& entry : found->second.get_array()) {
-            if (!entry.is_string()) continue;
-            entry = static_cast<double>(std::to_underlying(ProfessionByName(entry.get_string())));
-        }
-    }
 
     uint32_t save_count = 0;
     std::optional<uint32_t> library_version;
@@ -50,20 +28,9 @@ namespace {
 
     bool ParsePlaybook(const std::string& text, PlaybookFile::Playbook& out, std::string& error)
     {
-        glz::generic document;
-        if (const auto ec = glz::read<json_opts>(document, text); ec) {
-            error = glz::format_error(ec, text);
-            return false;
-        }
-        ConvertLegacyProfessionNames(document);
-        std::string converted;
-        if (const auto ec = glz::write<json_opts>(document, converted); ec) {
-            error = glz::format_error(ec, converted);
-            return false;
-        }
         PlaybookFile::Playbook parsed;
-        if (const auto ec = glz::read<json_opts>(parsed, converted); ec) {
-            error = glz::format_error(ec, converted);
+        if (const auto ec = glz::read<json_opts>(parsed, text); ec) {
+            error = glz::format_error(ec, text);
             return false;
         }
         if (parsed.format != format_name || parsed.version != format_version) {

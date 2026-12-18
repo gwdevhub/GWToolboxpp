@@ -28,7 +28,6 @@ public:
         Op_Duplicate,
     };
 
-    static const char* professions[];
     static const char* instance_types[];
 
     static bool hotkeys_changed;

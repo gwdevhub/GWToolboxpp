@@ -307,10 +307,6 @@ void TBHotkey::Save(ToolboxIni* ini, const char* section) const
     }
 }
 
-const char* TBHotkey::professions[] = {"Any", "Warrior", "Ranger",
-                                       "Monk", "Necromancer", "Mesmer",
-                                       "Elementalist", "Assassin", "Ritualist",
-                                       "Paragon", "Dervish"};
 const char* TBHotkey::instance_types[] = {"Any", "Outpost", "Explorable"};
 
 bool TBHotkey::Draw()
@@ -422,7 +418,8 @@ bool TBHotkey::Draw()
         case 1:
             for (size_t i = 1; i < _countof(prof_ids); i++) {
                 if (prof_ids[i]) {
-                    written += snprintf(&header[written], _countof(header) - written, " [%s]", professions[i]);
+                    const auto name = ToolboxUtils::GetProfessionName(static_cast<GW::Constants::Profession>(i))->string();
+                    written += snprintf(&header[written], _countof(header) - written, " [%s]", name.c_str());
                 }
             }
             break;
@@ -642,7 +639,8 @@ bool TBHotkey::DrawSettings()
             if (i > 1 && offset != 0) {
                 ImGui::SameLine(prof_w * offset + indent_offset);
             }
-            hotkey_changed |= ImGui::Checkbox(professions[i], &prof_ids[i]);
+            const auto name = ToolboxUtils::GetProfessionName(static_cast<GW::Constants::Profession>(i))->string();
+            hotkey_changed |= ImGui::Checkbox(name.c_str(), &prof_ids[i]);
         }
         ImGui::Unindent();
     }

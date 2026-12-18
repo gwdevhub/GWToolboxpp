@@ -836,15 +836,11 @@ namespace GWArmory {
 #if 0
         static Armor debug_piece("Debug Piece", 0, Profession::None, ItemType::Unknown, Campaign::Core, 0, 0);
         if (ImGui::CollapsingHeader("Debug Item")) {
-            constexpr static std::array profession_names = {
-                "None", "Warrior", "Ranger", "Monk", "Necromancer", "Mesmer", "Elementalist", "Assassin", "Ritualist", "Paragon", "Dervish"
-            };
             constexpr static std::array campaign_names = {
                 "Core", "Prophecies", "Factions", "Nightfall", "Eye of the North", "BonusMissionPack"
             };
             if (slot == Headpiece) {
                 ImGui::InputInt("model_file_id", (int*)&debug_piece.model_file_id);
-                ImGui::Combo("profession", (int*)&debug_piece.profession, profession_names.data(), profession_names.size());
                 ImGui::InputInt("type", (int*)&debug_piece.type);
                 ImGui::Combo("campaign", (int*)&debug_piece.campaign, campaign_names.data(), campaign_names.size());
                 ImGui::InputInt("dye_tint", (int*)&debug_piece.dye_tint);

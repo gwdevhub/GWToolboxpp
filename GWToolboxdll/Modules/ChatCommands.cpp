@@ -1403,14 +1403,14 @@ namespace {
         });
     }
 
-    constexpr std::array profession_names = {L"", L"warrior", L"ranger", L"monk", L"necromancer", L"mesmer", L"elementalist", L"assassin", L"ritualist", L"paragon", L"dervish"};
+    constexpr std::array english_profession_aliases = {L"", L"warrior", L"ranger", L"monk", L"necromancer", L"mesmer", L"elementalist", L"assassin", L"ritualist", L"paragon", L"dervish"};
 
-    // Returns matching profession index (1-10), or 0 if no match
     static GW::Constants::ProfessionByte FindProfessionMatch(const std::wstring& search)
     {
-        for (size_t i = 1; i < profession_names.size(); i++) {
-            if (wcsstr(profession_names.at(i), search.c_str())) {
-                return (GW::Constants::ProfessionByte)i;
+        for (size_t i = 1; i < english_profession_aliases.size(); i++) {
+            const auto localised_name = TextUtils::ToLower(ToolboxUtils::GetProfessionName(static_cast<GW::Constants::Profession>(i))->wstring());
+            if (wcsstr(english_profession_aliases.at(i), search.c_str()) || localised_name.contains(search)) {
+                return static_cast<GW::Constants::ProfessionByte>(i);
             }
         }
         return GW::Constants::ProfessionByte::None;

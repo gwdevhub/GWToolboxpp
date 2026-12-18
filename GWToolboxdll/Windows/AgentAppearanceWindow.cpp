@@ -72,7 +72,6 @@ namespace {
     using enum AgentAppearanceWindow::PlayerRelation;
     constexpr auto LayerCount = AgentAppearanceWindow::LayerCount;
 
-    constexpr const char* profession_names[] = {"Any", "Warrior", "Ranger", "Monk", "Necromancer", "Mesmer", "Elementalist", "Assassin", "Ritualist", "Paragon", "Dervish"};
     struct AllegianceChoice {
         const char* label;
         GW::Constants::Allegiance value;
@@ -945,7 +944,7 @@ namespace {
         target->override_border_color = true;
         AddDefaultRule(Any, 0xFFFFFC00, 1.f)->target_state = Marked;
         AddDefaultRule(NPC, std::nullopt, 1.25f)->boss_states = 1u;
-        for (size_t i = 1; i < std::size(profession_names); ++i) {
+        for (uint32_t i = 1; i <= std::to_underlying(GW::Constants::Profession::Dervish); ++i) {
             auto* rule = AddDefaultRule(NPC, default_profession_colors[i], 0.f, Shape_None, enemy);
             rule->profession = static_cast<GW::Constants::Profession>(i);
             rule->boss_states = 1u;
@@ -1669,7 +1668,7 @@ std::string AgentAppearanceWindow::CustomAgent::DefaultLabel() const
         if (identifier) parts.back() += std::format(" #{}", identifier);
     }
     if (allegiances) parts.emplace_back(AllegianceLabel(allegiances));
-    if (const auto index = static_cast<size_t>(profession); index > 0 && index < std::size(profession_names)) parts.emplace_back(profession_names[index]);
+    if (profession != GW::Constants::Profession::None) parts.emplace_back(ToolboxUtils::GetProfessionName(profession)->string());
     const auto add_states = [&parts](const uint32_t states, const char* first, const char* second) {
         if (states == 1u) parts.emplace_back(first);
         else if (states == 2u) parts.emplace_back(second);
@@ -1876,9 +1875,15 @@ AgentAppearanceWindow::CustomAgent::EditorAction AgentAppearanceWindow::CustomAg
         ImGui::Combo("Target state", reinterpret_cast<int*>(&target_state), target_states, _countof(target_states));
         ImGui::SetCursorPosX(x);
         ImGui::BeginDisabled(!(agent_types & TypeBit(NPC)));
-        auto profession_selection = static_cast<int>(profession);
-        if (ImGui::Combo("Profession", &profession_selection, profession_names, _countof(profession_names))) {
-            profession = static_cast<GW::Constants::Profession>(profession_selection);
+        const auto profession_preview = profession == GW::Constants::Profession::None ? std::string("Any") : ToolboxUtils::GetProfessionName(profession)->string();
+        if (ImGui::BeginCombo("Profession", profession_preview.c_str())) {
+            if (ImGui::Selectable("Any", profession == GW::Constants::Profession::None)) profession = GW::Constants::Profession::None;
+            for (uint32_t i = 1; i <= std::to_underlying(GW::Constants::Profession::Dervish); ++i) {
+                const auto candidate = static_cast<GW::Constants::Profession>(i);
+                const auto name = ToolboxUtils::GetProfessionName(candidate)->string();
+                if (ImGui::Selectable(name.c_str(), profession == candidate)) profession = candidate;
+            }
+            ImGui::EndCombo();
         }
         ImGui::SetCursorPosX(x);
         static constexpr const char* boss_state_items[] = {"Any", "Boss", "Not boss"};

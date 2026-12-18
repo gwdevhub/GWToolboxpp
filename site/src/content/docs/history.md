@@ -8,6 +8,7 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
+* [Minor] Profession names in Agent Appearance, the Hotkeys profession filter and `/addhero` and `/addhench` follow the game's language. The English names still work in the commands.
 * [New] Agent Appearance: rules can be selected together (Ctrl-click to add or remove, Shift-click for a range), then enabled, disabled, bulk edited or exported from the Bulk actions menu. Rules can be exported and imported as JSON, reordered by dragging, and copied with a **Clone** button. Allegiance and Agent type are multi-selects, and the four quest-giver default rules are now one rule.
 * [New] Agent Appearance: **Match name** has a language picker, and rules can match an encoded name as the info window shows it (for example `0x815 0xAE2`). The five spirit defaults match on encoded name, and gadget rules can require the gadget to be targettable or not. The "Gadget (Locked chest)" and "Gadget (Other)" agent types are replaced by this; saved rules that used them are converted on load.
 * [New] Agent Appearance: rules can override Brightness, Scale, Size, Shape and border thickness. Each override has its own checkbox, so a rule can change only the shape, for example. A Circle can be drawn as a ring with **Filled** and **Line thickness** options. Dead agents use a darker shade of their living colour, so the default rules have fewer dead-only entries.
