@@ -21,6 +21,7 @@ namespace {
 
     TitleTrackerWidget::Settings settings;
     bool pending_title_sort_order = false;
+    bool terminating = false;
     Color widget_background_color = IM_COL32(0,0,0,0);
     Color progress_bar_border_color = IM_COL32(80, 80, 80, 255);
 
@@ -183,6 +184,7 @@ namespace {
 
     void RefreshTitleProgress()
     {
+        if (terminating) return;
         OverrideTitleSortOrder(settings.override_title_sort_order);
         for (auto& t : title_progress_by_id) {
             t->RefreshLabels();
@@ -328,6 +330,7 @@ void TitleTrackerWidget::Initialize()
     for (const auto& msg : ui_messages) {
         RegisterUIMessageCallback(&OnPostUIMessage_HookEntry, msg, OnPostUIMessage, 0x8000);
     }
+    terminating = false;
     for (size_t i = 0; i != (size_t)GW::Constants::TitleID::Codex; i++) {
         const auto title_id = static_cast<GW::Constants::TitleID>(i);
         if (GW::PlayerMgr::IsDeprecatedTitle(title_id)) continue;
@@ -340,15 +343,15 @@ void TitleTrackerWidget::SignalTerminate()
 {
     ToolboxWidget::SignalTerminate();
 
-    for (auto t : title_progress_by_id) {
-        delete t;
-    }
-    title_progress_by_id.clear();
-    title_progress_by_title.clear();
-
     GW::UI::RemoveUIMessageCallback(&OnPostUIMessage_HookEntry);
+    terminating = true;
     pending_title_sort_order = true;
     GW::GameThread::Enqueue([]() {
+        for (auto t : title_progress_by_id) {
+            delete t;
+        }
+        title_progress_by_id.clear();
+        title_progress_by_title.clear();
         OverrideTitleSortOrder(false);
         pending_title_sort_order = false;
     });
