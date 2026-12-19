@@ -357,27 +357,33 @@ void AudioSettings::DrawSettingsInternal() {
     const auto play_sound = [](const std::wstring& filename) { PlayPreview(filename); };
     const auto play_music = [](const std::wstring& filename) { PlayMusic(filename.c_str(), SoundFlags_MusicDefault); };
     if (ImGui::CollapsingHeader("Blocked In-Game Sounds")) {
+        ImGui::PushID("blocked_sounds");
         for (const auto& filename : blocked_sounds) {
             if (log_sound(filename, play_sound))
                 break;
         }
+        ImGui::PopID();
     }
     log_sounds = ImGui::CollapsingHeader("In-Game Sound Log");
     if (log_sounds) {
+        ImGui::PushID("sound_log");
         if(ImGui::Button("Clear Logged Sounds"))
             logged_sounds.clear();
         for (const auto& filename : logged_sounds) {
             log_sound(filename, play_sound);
         }
+        ImGui::PopID();
     }
     else {
         logged_sounds.clear();
     }
     if (ImGui::CollapsingHeader("In-Game Music Log")) {
+        ImGui::PushID("music_log");
         if (ImGui::Button("Clear Logged Music")) logged_music.clear();
         for (const auto& filename : logged_music) {
             log_sound(filename, play_music);
         }
+        ImGui::PopID();
     }
 
     ImGui::Unindent();
