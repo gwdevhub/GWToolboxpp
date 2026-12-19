@@ -384,7 +384,8 @@ namespace {
     // Shared-owned so an in-flight DX-upload task never touches a GwImg freed by Terminate().
     std::map<uint64_t, std::shared_ptr<GwImg>> textures_by_file_id;
     std::map<uint32_t, std::shared_ptr<GwImg>> greyscale_textures_by_file_id;
-    std::map<std::tuple<uint32_t, uint32_t>, std::shared_ptr<GwImg>> item_images_by_file_id; // key = (model_file_id, dye bytes)
+    std::map<std::tuple<uint32_t, uint32_t>, std::shared_ptr<GwImg>> item_images_by_file_id;
+    std::map<std::tuple<uint32_t, uint32_t, uint32_t>, std::shared_ptr<GwImg>> texture_cells_by_file_id;
 
     template <typename Map, typename Key>
     const std::shared_ptr<GwImg>& GetOrCreate(Map& map, Key key)
@@ -454,6 +455,27 @@ IDirect3DTexture9** GwDatModule::LoadTextureFromFileId(uint32_t file_id, uint32_
     if (WantsDecode(img.get()))
         QueueDecode(img, [file_id, stream_id](std::vector<uint32_t>& argb, Vec2i& dims) {
             return DecodeTextureToArgb(file_id, argb, dims, stream_id);
+        }, file_id);
+    return &img->m_tex;
+}
+
+IDirect3DTexture9** GwDatModule::LoadTextureCellFromFileId(uint32_t file_id, uint32_t cell_index, uint32_t cell_size)
+{
+    const auto key = std::make_tuple(file_id, cell_index, cell_size);
+    const auto& img = GetOrCreate(texture_cells_by_file_id, key);
+    if (WantsDecode(img.get()))
+        QueueDecode(img, [file_id, cell_index, cell_size](std::vector<uint32_t>& argb, Vec2i& dims) {
+            std::vector<uint32_t> sheet;
+            Vec2i sheet_dims;
+            const auto x0 = static_cast<int>(cell_index * cell_size);
+            const auto size = static_cast<int>(cell_size);
+            if (!DecodeTextureToArgb(file_id, sheet, sheet_dims) || x0 + size > sheet_dims.x || size > sheet_dims.y)
+                return false;
+            argb.resize(static_cast<size_t>(size) * size);
+            for (int y = 0; y < size; y++)
+                std::copy_n(sheet.begin() + static_cast<size_t>(y) * sheet_dims.x + x0, size, argb.begin() + static_cast<size_t>(y) * size);
+            dims = {size, size};
+            return true;
         }, file_id);
     return &img->m_tex;
 }
@@ -579,6 +601,7 @@ void GwDatModule::Terminate()
     textures_by_file_id.clear();
     greyscale_textures_by_file_id.clear();
     item_images_by_file_id.clear();
+    texture_cells_by_file_id.clear();
     ToolboxModule::Terminate();
 }
 

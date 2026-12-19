@@ -37,7 +37,14 @@ public:
     static void PingItem(GW::Item* item, uint32_t parts = 3);
     static void PingItem(uint32_t item_id, uint32_t parts = 3);
 
+    enum class ProfessionIconSource : int {
+        GuildWarsWiki,
+        GuildWarsReforged
+    };
+
     struct Settings {
+        ProfessionIconSource profession_icon_source = ProfessionIconSource::GuildWarsWiki;
+
         bool disable_skill_descriptions_in_outpost = false;
         bool disable_skill_descriptions_in_explorable = false;
 
@@ -157,6 +164,7 @@ public:
     static void DrawPartySettings();
 
     static bool GetSettingBool(const char* setting);
+    static ProfessionIconSource GetProfessionIconSource();
 
     void Update(float delta) override;
     bool WndProc(UINT Message, WPARAM wParam, LPARAM lParam) override;

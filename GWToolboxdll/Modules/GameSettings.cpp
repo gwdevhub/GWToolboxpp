@@ -1391,6 +1391,11 @@ bool GameSettings::GetSettingBool(const char* setting)
     return false;
 }
 
+GameSettings::ProfessionIconSource GameSettings::GetProfessionIconSource()
+{
+    return settings.profession_icon_source;
+}
+
 void GameSettings::PingItem(GW::Item* item, const uint32_t parts)
 {
     if (!(item && GW::PlayerMgr::GetPlayerByID())) {
@@ -1982,6 +1987,14 @@ void GameSettings::DrawSettingsInternal()
     if (ImGui::Checkbox("Show experience progress instead of current level on your experience bar", &settings.useful_level_progress_label)) {
         GW::GameThread::Enqueue(SetXpBarLabel);
     }
+
+    ImGui::NewLine();
+    ImGui::TextUnformatted("Profession icons:");
+    ImGui::RadioButton("Guild Wars Wiki", reinterpret_cast<int*>(&settings.profession_icon_source), static_cast<int>(ProfessionIconSource::GuildWarsWiki));
+    ImGui::SameLine();
+    ImGui::RadioButton("Guild Wars Reforged", reinterpret_cast<int*>(&settings.profession_icon_source), static_cast<int>(ProfessionIconSource::GuildWarsReforged));
+    ImGui::SameLine();
+    ImGui::ShowHelp("Guild Wars Wiki downloads the icons from the wiki. Guild Wars Reforged reads them from the game's own files.");
 
     ImGui::NewLine();
     ImGui::Text("Disable animation and sound from consumables:");

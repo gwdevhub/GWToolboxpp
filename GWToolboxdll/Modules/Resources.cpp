@@ -27,6 +27,8 @@
 
 #include <GWCA/Constants/Constants.h>
 #include <Modules/Resources.h>
+#include <Modules/GameSettings.h>
+#include <Modules/GwDatModule.h>
 #include <Utils/GuiUtils.h>
 #include <Utils/HttpCache.h>
 
@@ -199,7 +201,10 @@ namespace {
         "5/5e/Paragon-tango-icon-48",
         "3/38/Dervish-tango-icon-48"
     };
-    std::unordered_map<uint32_t, IDirect3DTexture9**> profession_icons;
+    constexpr uint32_t reforged_profession_icons_file_id = 387039;
+    constexpr std::array reforged_profession_icon_cells = {10u, 9u, 7u, 4u, 5u, 3u, 2u, 0u, 8u, 6u, 1u};
+    constexpr uint32_t reforged_profession_icon_size = 64;
+    std::map<std::tuple<GameSettings::ProfessionIconSource, uint32_t>, IDirect3DTexture9**> profession_icons;
     std::unordered_map<GW::Constants::SkillID, IDirect3DTexture9**> skill_images;
     std::unordered_map<std::wstring, IDirect3DTexture9**> item_images;
     std::unordered_map<std::string, IDirect3DTexture9**> guild_wars_wiki_images;
@@ -995,12 +1000,19 @@ void Resources::Update(float)
 IDirect3DTexture9** Resources::GetProfessionIcon(GW::Constants::Profession p)
 {
     const auto prof_id = std::to_underlying(p);
-    if (profession_icons.contains(prof_id)) {
-        return profession_icons.at(prof_id);
+    const auto source = GameSettings::GetProfessionIconSource();
+    const auto key = std::make_tuple(source, prof_id);
+    if (profession_icons.contains(key)) {
+        return profession_icons.at(key);
+    }
+    if (source == GameSettings::ProfessionIconSource::GuildWarsReforged && prof_id) {
+        const auto texture = GwDatModule::LoadTextureCellFromFileId(reforged_profession_icons_file_id, reforged_profession_icon_cells[prof_id], reforged_profession_icon_size);
+        profession_icons[key] = texture;
+        return texture;
     }
     const auto texture = new IDirect3DTexture9*;
     *texture = nullptr;
-    profession_icons[prof_id] = texture;
+    profession_icons[key] = texture;
     if (profession_icon_urls[prof_id][0]) {
         const auto path = GetPath(PROF_ICONS_PATH);
         EnsureFolderExists(path);

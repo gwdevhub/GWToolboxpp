@@ -8,6 +8,8 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
+* [New] Game Settings: **Profession icons** chooses between the Guild Wars Wiki icons (the default) and the icons from the Guild Wars Reforged game files.
+* [Minor] Crash dumps are zipped after they are written, so they are much smaller to share. The original dump is removed once the zip is verified; if zipping fails, the dump is kept as before.
 * [Fix] Fixed a crash when a blocked in-game sound plays again.
 * [Fix] Audio Settings: the Play and Block buttons in each sound list now act on the sound in their own row.
 * [Fix] Audio Settings: sound previews can be stopped with a Stop Preview button, and clicking Play again stops the previous preview.
