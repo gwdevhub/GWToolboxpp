@@ -31,6 +31,8 @@ namespace {
 
     std::map<std::wstring, clock_t> blocked_sounds_until;
 
+    void* preview_handle = nullptr;
+
 struct MusicData {
         uint32_t h0000[10];
         GW::Array<wchar_t*> music_files;
@@ -128,6 +130,17 @@ struct MusicData {
         active_sound_handles.erase(handle);
         if (handle && handle->vtable) CloseHandle_Ret(handle);
         GW::Hook::LeaveHook();
+    }
+
+    void StopPreview()
+    {
+        if (preview_handle) AudioSettings::StopSound(preview_handle);
+        preview_handle = nullptr;
+    }
+    void PlayPreview(const std::wstring& filename)
+    {
+        StopPreview();
+        AudioSettings::PlaySound(filename.c_str(), nullptr, SoundFlags_None, &preview_handle);
     }
 
     GW::HookEntry OnUIMessage_HookEntry;
@@ -309,16 +322,14 @@ void AudioSettings::SaveSettings(SettingsDoc& doc)
 }
 void AudioSettings::DrawSettingsInternal() {
 
-    using PlaySoundInt_pt = bool(__cdecl*)(const wchar_t*, uint32_t, uint32_t, uint32_t);
-
-    auto log_sound = [](const std::wstring& filename, PlaySoundInt_pt PlaySound_pt, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+    auto log_sound = [](const std::wstring& filename, void (*play)(const std::wstring&)) {
         std::string buf;
         GuiUtils::ArrayToIni(filename, &buf);
         ImGui::PushID(buf.c_str());
         ImGui::TextUnformatted(buf.c_str());
         ImGui::SameLine(200.f * ImGui::FontScale());
         if (ImGui::Button("Play")) {
-            PlaySound_pt(filename.c_str(),arg1,arg2,arg3);
+            play(filename);
         }
         const auto found = std::ranges::find(blocked_sounds, filename);
         ImGui::SameLine();
@@ -340,9 +351,14 @@ void AudioSettings::DrawSettingsInternal() {
         return false;
         };
     ImGui::Indent();
+    if (preview_handle && ImGui::Button("Stop Preview")) {
+        StopPreview();
+    }
+    const auto play_sound = [](const std::wstring& filename) { PlayPreview(filename); };
+    const auto play_music = [](const std::wstring& filename) { PlayMusic(filename.c_str(), SoundFlags_MusicDefault); };
     if (ImGui::CollapsingHeader("Blocked In-Game Sounds")) {
         for (const auto& filename : blocked_sounds) {
-            if (log_sound(filename, (PlaySoundInt_pt)PlaySound,0,0,0))
+            if (log_sound(filename, play_sound))
                 break;
         }
     }
@@ -351,17 +367,17 @@ void AudioSettings::DrawSettingsInternal() {
         if(ImGui::Button("Clear Logged Sounds"))
             logged_sounds.clear();
         for (const auto& filename : logged_sounds) {
-            log_sound(filename, (PlaySoundInt_pt)PlaySound, 0, 0, 0);
+            log_sound(filename, play_sound);
         }
     }
     else {
         logged_sounds.clear();
     }
     if (ImGui::CollapsingHeader("In-Game Music Log")) {
-            if (ImGui::Button("Clear Logged Music")) logged_music.clear();
-            for (const auto& filename : logged_music) {
-                log_sound(filename, (PlaySoundInt_pt)PlayMusic, SoundFlags_MusicDefault, 0, 0);
-            }
+        if (ImGui::Button("Clear Logged Music")) logged_music.clear();
+        for (const auto& filename : logged_music) {
+            log_sound(filename, play_music);
+        }
     }
 
     ImGui::Unindent();

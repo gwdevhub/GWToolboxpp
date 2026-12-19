@@ -9,6 +9,7 @@ the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
 * [Fix] Fixed a crash when a blocked in-game sound plays again.
+* [Fix] Audio Settings: sound previews can be stopped with a Stop Preview button, and clicking Play again stops the previous preview.
 * [Minor] Crash dumps record the Guild Wars and GWToolbox builds and include their code, so crashes can be matched to the exact build. The file name includes the GWToolbox commit.
 * [Minor] Gold widget shows the platinum ingot and gold coin images instead of the words "plat" and "gold".
 * [Fix] Fixed a crash with "Combine floating numbers above character" when a merged damage number was replaced during a fight.
