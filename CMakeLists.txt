@@ -8,6 +8,31 @@ set(GWTOOLBOXDLL_VERSION "8.35")
 set(GWTOOLBOXDLL_VERSION_BETA "") # can be anything. Marks beta version if not empty.
 set(GWTOOLBOX_MODULE_VERSION "8,35,0,0")
 
+find_package(Git QUIET)
+set(GWTOOLBOX_GIT_HASH "unknown")
+if(Git_FOUND)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" rev-parse --short=10 HEAD
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        OUTPUT_VARIABLE git_hash
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+        RESULT_VARIABLE git_hash_result)
+    if(git_hash_result EQUAL 0)
+        set(GWTOOLBOX_GIT_HASH "${git_hash}")
+        execute_process(
+            COMMAND "${GIT_EXECUTABLE}" status --porcelain --untracked-files=no
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            OUTPUT_VARIABLE git_changes
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET)
+        if(NOT git_changes STREQUAL "")
+            string(APPEND GWTOOLBOX_GIT_HASH "-dirty")
+        endif()
+    endif()
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/.git/HEAD")
+
 
 # Everything below this point (toolchain checks, compiler flags, native-only dependency
 # acquisition) assumes the llvm-mingw Win32 build -- none of it applies configuring for Emscripten.
@@ -89,6 +114,7 @@ add_compile_definitions(
     "GWTOOLBOXDLL_VERSION=\"${GWTOOLBOXDLL_VERSION}\""
     "GWTOOLBOXDLL_VERSION_BETA=\"${GWTOOLBOXDLL_VERSION_BETA}\""
     "GWTOOLBOX_MODULE_VERSION=${GWTOOLBOX_MODULE_VERSION}"
+    "GWTOOLBOX_GIT_HASH=\"${GWTOOLBOX_GIT_HASH}\""
     )
 	
 # Stored in a variable so targets that turn on -Wall/-Wextra can re-apply them after it.

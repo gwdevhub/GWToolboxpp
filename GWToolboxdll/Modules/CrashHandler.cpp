@@ -37,6 +37,21 @@ namespace {
     // Set once a dump has actually landed on disk, so a second entry into Crash() doesn't report a write failure.
     wchar_t written_dump_path[MAX_PATH] = {};
 
+    constexpr ULONG32 BuildInfoStreamType = 0x47544231;
+
+    std::string DescribeModule(const char* role, const HMODULE module)
+    {
+        wchar_t path[MAX_PATH] = {};
+        GetModuleFileNameW(module, path, _countof(path));
+        const auto* base = reinterpret_cast<const uint8_t*>(module);
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+        return std::format(
+            "{}: {}\n  timestamp={:08X} checksum={:08X} size={:08X} image_base={:08X}\n",
+            role, TextUtils::WStringToString(path), nt->FileHeader.TimeDateStamp, nt->OptionalHeader.CheckSum,
+            nt->OptionalHeader.SizeOfImage, nt->OptionalHeader.ImageBase
+        );
+    }
+
     // If Defender quarantined/blocked the crash file in the last few seconds, surface the event text.
     std::wstring RecentDefenderBlock(const std::wstring& needle)
     {
@@ -372,8 +387,8 @@ LONG WINAPI CrashHandler::Crash(EXCEPTION_POINTERS* pExceptionPointers, const ch
     const auto stLocalTime = TextUtils::Time::GetCurrentSystemTime();
     wchar_t szFileName[MAX_PATH];
     const auto fn_print = swprintf(
-        szFileName, MAX_PATH, L"%ls\\%hs%hs-%04d%02d%02d-%02d%02d%02d-%ld-%ld.dmp", crash_folder.c_str(), GWTOOLBOXDLL_VERSION, GWTOOLBOXDLL_VERSION_BETA, stLocalTime.year, stLocalTime.month, stLocalTime.day, stLocalTime.hour, stLocalTime.minute,
-        stLocalTime.second, ProcessId, ThreadId
+        szFileName, MAX_PATH, L"%ls\\%hs%hs-%hs-%04d%02d%02d-%02d%02d%02d-%03d.dmp", crash_folder.c_str(), GWTOOLBOXDLL_VERSION, GWTOOLBOXDLL_VERSION_BETA, GWTOOLBOX_GIT_HASH, stLocalTime.year, stLocalTime.month, stLocalTime.day, stLocalTime.hour, stLocalTime.minute,
+        stLocalTime.second, stLocalTime.millisecond
     );
 
     if (fn_print < 0) {
@@ -400,22 +415,25 @@ LONG WINAPI CrashHandler::Crash(EXCEPTION_POINTERS* pExceptionPointers, const ch
         TerminateProcess(GetCurrentProcess(), 1);
     }
 
-    MINIDUMP_USER_STREAM_INFORMATION* UserStreamParam = nullptr;
     MINIDUMP_EXCEPTION_INFORMATION* ExpParam = nullptr;
 
     if (!extra_info && tb_exception_message) {
         extra_info = tb_exception_message;
     }
 
+    const std::string build_info = std::format(
+        "GWToolbox version: {}{} commit: {}\n{}{}",
+        GWTOOLBOXDLL_VERSION, GWTOOLBOXDLL_VERSION_BETA, GWTOOLBOX_GIT_HASH,
+        DescribeModule("Guild Wars", GetModuleHandleW(nullptr)),
+        DescribeModule("GWToolbox dll", GWToolbox::GetDLLModule())
+    );
+    MINIDUMP_USER_STREAM user_streams[2]{};
+    ULONG user_stream_count = 0;
     if (extra_info) {
-        UserStreamParam = new MINIDUMP_USER_STREAM_INFORMATION();
-        auto s = new MINIDUMP_USER_STREAM();
-        s->Type = CommentStreamA;
-        s->Buffer = (void*)extra_info;
-        s->BufferSize = static_cast<ULONG>(strlen(extra_info) + 1);
-        UserStreamParam->UserStreamCount = 1;
-        UserStreamParam->UserStreamArray = s;
+        user_streams[user_stream_count++] = {CommentStreamA, static_cast<ULONG>(strlen(extra_info) + 1), const_cast<char*>(extra_info)};
     }
+    user_streams[user_stream_count++] = {BuildInfoStreamType, static_cast<ULONG>(build_info.size() + 1), const_cast<char*>(build_info.c_str())};
+    MINIDUMP_USER_STREAM_INFORMATION user_stream_info{user_stream_count, user_streams};
 
     if (pExceptionPointers) {
         ExpParam = new MINIDUMP_EXCEPTION_INFORMATION;
@@ -423,7 +441,11 @@ LONG WINAPI CrashHandler::Crash(EXCEPTION_POINTERS* pExceptionPointers, const ch
         ExpParam->ExceptionPointers = pExceptionPointers;
         ExpParam->ClientPointers = false;
     }
-    const BOOL success = MiniDumpWriteDump(GetCurrentProcess(), ProcessId, hFile, static_cast<MINIDUMP_TYPE>(MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithDataSegs), ExpParam, UserStreamParam, nullptr);
+    const auto dump_type = static_cast<MINIDUMP_TYPE>(
+        MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithDataSegs |
+        MiniDumpWithCodeSegs | MiniDumpWithProcessThreadData | MiniDumpWithFullMemoryInfo
+    );
+    const BOOL success = MiniDumpWriteDump(GetCurrentProcess(), ProcessId, hFile, dump_type, ExpParam, &user_stream_info, nullptr);
 
     DWORD lastError = GetLastError();
     CloseHandle(hFile);
@@ -483,10 +505,6 @@ LONG WINAPI CrashHandler::Crash(EXCEPTION_POINTERS* pExceptionPointers, const ch
     if (tb_exception_message) {
         delete[] tb_exception_message;
         tb_exception_message = nullptr;
-    }
-    if (UserStreamParam) {
-        delete UserStreamParam->UserStreamArray;
-        delete UserStreamParam;
     }
     delete ExpParam;
 

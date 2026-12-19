@@ -8,6 +8,7 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
+* [Minor] Crash dumps record the Guild Wars and GWToolbox builds and include their code, so crashes can be matched to the exact build. The file name includes the GWToolbox commit.
 * [Minor] Gold widget shows the platinum ingot and gold coin images instead of the words "plat" and "gold".
 * [Fix] Fixed a crash with "Combine floating numbers above character" when a merged damage number was replaced during a fight.
 * [Fix] Daily Quests: the "Show daily quests for the next N days" setting is remembered after restarting the toolbox.
