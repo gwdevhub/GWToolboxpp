@@ -99,18 +99,12 @@ struct MusicData {
             cb(&status, filename, props);
         }
 
-        if (!status.blocked) {
-            if (!force_play_sound) {
-                bool found = std::ranges::find(blocked_sounds, filename) != blocked_sounds.end();
-                if (!found) {
-                    found = blocked_sounds_until.contains(filename);
-                }
-                if (!found) {
-                    ret = ret_func(filename, props);
-                }
-            }
-            else {
-                ret = ret_func(filename, props);
+        const bool listed = !force_play_sound && (std::ranges::find(blocked_sounds, filename) != blocked_sounds.end() || blocked_sounds_until.contains(filename));
+        const bool silence = status.blocked || listed;
+        if (!silence || StopSound_Func) {
+            ret = ret_func(filename, props);
+            if (silence && ret) {
+                StopSound_Func(ret, 0);
             }
         }
 
