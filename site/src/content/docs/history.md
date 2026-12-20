@@ -8,6 +8,12 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
+* [Fix] Playbooks: instruction entries with Draw on map ticked now show on the minimap, mission map and world map.
+* [New] Line widths on the world map, mission map, quest path and navmesh overlay can be set in gwinches (scales with zoom) or pixels (fixed).
+* [New] Playbooks: direction arrows have an adjustable size and spacing.
+* [New] Playbooks: direction arrows show on the minimap and in the world, as well as on the map.
+* [New] Playbook editor: drag a corner handle of a selected line or polygon to move just that corner.
+* [New] Playbooks: each entry has a **Draw on map** option. Instructions are off by default; lines and polygons can show **Direction arrows** along their segments.
 * [New] Game Settings: **Profession icons** chooses between the Guild Wars Wiki icons (the default) and the icons from the Guild Wars Reforged game files.
 * [Minor] Crash dumps are zipped after they are written, so they are much smaller to share. The original dump is removed once the zip is verified; if zipping fails, the dump is kept as before.
 * [Fix] Fixed a crash when a blocked in-game sound plays again.

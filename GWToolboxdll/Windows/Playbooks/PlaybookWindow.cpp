@@ -17,6 +17,7 @@
 #include <Utils/GuiUtils.h>
 #include <Windows/Playbooks/ContinentTiles.h>
 #include <Windows/Playbooks/PlaybookFile.h>
+#include <Windows/Playbooks/PlaybookGeometry.h>
 #include <Windows/Playbooks/PlaybookMap.h>
 #include <Utils/ProfessionPicker.h>
 #include <Utils/SkillPicker.h>
@@ -143,6 +144,22 @@ namespace {
         return std::nullopt;
     }
 
+    bool FindCornerHandle(const PlaybookFile::Card& card, const MapView& view, const ImVec2 mouse, size_t& index)
+    {
+        if (card.kind != PlaybookFile::EntryKind::line && card.kind != PlaybookFile::EntryKind::polygon) return false;
+        float nearest = marker_pick_radius;
+        bool found = false;
+        for (size_t i = 0; i < card.points.size(); i++) {
+            const auto corner = view.ToScreen(card.points[i].x, card.points[i].y);
+            const float distance = std::hypot(corner.x - mouse.x, corner.y - mouse.y);
+            if (distance > nearest) continue;
+            nearest = distance;
+            index = i;
+            found = true;
+        }
+        return found;
+    }
+
     void MoveCard(PlaybookFile::Card& card, const GW::Vec2f delta)
     {
         if (card.kind == PlaybookFile::EntryKind::line || card.kind == PlaybookFile::EntryKind::polygon) {
@@ -226,6 +243,7 @@ namespace {
         bool map_dragged = false;
         bool right_dragged = false;
         std::optional<size_t> moving_card;
+        std::optional<size_t> moving_point;
         GW::Vec2f move_last_pointer;
         std::optional<PlaybookFile::EntryKind> plot_kind;
         std::vector<PlaybookFile::Point> plot_points;
@@ -449,7 +467,13 @@ namespace {
         }
         if (ImGui::IsItemActivated()) {
             map_dragged = false;
-            if (selected && ImGui::IsMouseDown(ImGuiMouseButton_Left) && CardAt(io.MousePos) == selected) {
+            size_t corner = 0;
+            if (selected && ImGui::IsMouseDown(ImGuiMouseButton_Left) && FindCornerHandle(playbook.cards[*selected], view, io.MousePos, corner)) {
+                moving_card = selected;
+                moving_point = corner;
+                move_last_pointer = view.ToGame(io.MousePos);
+            }
+            else if (selected && ImGui::IsMouseDown(ImGuiMouseButton_Left) && CardAt(io.MousePos) == selected) {
                 moving_card = selected;
                 move_last_pointer = view.ToGame(io.MousePos);
             }
@@ -459,12 +483,18 @@ namespace {
                 map_dragged = true;
                 ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
                 const auto pointer = view.ToGame(io.MousePos);
-                MoveCard(playbook.cards[*moving_card], {pointer.x - move_last_pointer.x, pointer.y - move_last_pointer.y});
+                if (moving_point) {
+                    playbook.cards[*moving_card].points[*moving_point] = {pointer.x, pointer.y};
+                }
+                else {
+                    MoveCard(playbook.cards[*moving_card], {pointer.x - move_last_pointer.x, pointer.y - move_last_pointer.y});
+                }
                 move_last_pointer = pointer;
                 dirty = true;
             }
             else {
                 moving_card.reset();
+                moving_point.reset();
             }
         }
         if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, drag_threshold)) map_dragged = true;
@@ -576,37 +606,23 @@ namespace {
         for (size_t i = 0; i < playbook.cards.size(); i++) {
             const auto& card = playbook.cards[i];
             const bool is_selected = selected == i;
-            const float thickness = is_selected ? 2.5f : 1.f;
-            const float outline = std::max(1.f, static_cast<float>(card.thickness) * view.zoom) + (is_selected ? 1.5f : 0.f);
-            const auto tint = [enabled = card.enabled](const ImU32 color) { return WithEnabledAlpha(color, enabled); };
-            switch (card.kind) {
-                case PlaybookFile::EntryKind::instruction: {
-                    const auto center = view.ToScreen(card.location.x, card.location.y);
-                    const ImU32 color = tint(is_selected ? selected_color : marker_color);
-                    dl->AddCircle(center, card.radius * view.zoom, color, 48, thickness);
-                    dl->AddCircleFilled(center, is_selected ? 5.f : 3.f, color);
-                    dl->AddText(ImVec2(center.x + 6.f, center.y - 6.f), label_color, card.name.c_str());
-                    break;
-                }
-                case PlaybookFile::EntryKind::circle: {
-                    const auto center = view.ToScreen(card.location.x, card.location.y);
-                    if (card.filled) dl->AddCircleFilled(center, card.radius * view.zoom, tint(card.color), 48);
-                    dl->AddCircle(center, card.radius * view.zoom, tint(card.color), 48, outline);
-                    break;
-                }
-                case PlaybookFile::EntryKind::line: {
-                    if (card.points.size() < 2) break;
-                    const auto start = view.ToScreen(card.points[0].x, card.points[0].y);
-                    const auto end = view.ToScreen(card.points[1].x, card.points[1].y);
-                    dl->AddLine(start, end, tint(card.color), outline);
-                    break;
-                }
-                case PlaybookFile::EntryKind::polygon: {
-                    const auto polygon = ScreenPoints(view, card.points);
-                    if (polygon.size() < 3) break;
-                    if (card.filled) dl->AddConcavePolyFilled(polygon.data(), static_cast<int>(polygon.size()), tint(card.color));
-                    dl->AddPolyline(polygon.data(), static_cast<int>(polygon.size()), tint(card.color), card.filled ? ImDrawFlags_Closed : ImDrawFlags_None, outline);
-                    break;
+            const auto tint = [visible = card.enabled && PlaybookFile::IsDrawn(card)](const ImU32 color) { return WithEnabledAlpha(color, visible); };
+            if (card.kind == PlaybookFile::EntryKind::instruction) {
+                const float thickness = is_selected ? 2.5f : 1.f;
+                const auto center = view.ToScreen(card.location.x, card.location.y);
+                const ImU32 color = tint(is_selected ? selected_color : marker_color);
+                dl->AddCircle(center, card.radius * view.zoom, color, 48, thickness);
+                dl->AddCircleFilled(center, is_selected ? 5.f : 3.f, color);
+                dl->AddText(ImVec2(center.x + 6.f, center.y - 6.f), label_color, card.name.c_str());
+                continue;
+            }
+            for (const auto& triangle : PlaybookGeometry::BuildCardTriangles(card)) {
+                dl->AddTriangleFilled(view.ToScreen(triangle.corners[0].x, triangle.corners[0].y), view.ToScreen(triangle.corners[1].x, triangle.corners[1].y),
+                                      view.ToScreen(triangle.corners[2].x, triangle.corners[2].y), tint(card.color));
+            }
+            if (is_selected && (card.kind == PlaybookFile::EntryKind::line || card.kind == PlaybookFile::EntryKind::polygon)) {
+                for (const auto& corner : card.points) {
+                    dl->AddCircleFilled(view.ToScreen(corner.x, corner.y), 4.f, selected_color);
                 }
             }
         }
@@ -705,6 +721,12 @@ namespace {
         ImGui::SetNextItemWidth(control_width);
         if (ImGui::InputText("Name", card.name, name_max_length)) dirty = true;
         ImGui::ShowHelp("The heading shown for this entry in the widget, and the label on the map.");
+        bool draw = PlaybookFile::IsDrawn(card);
+        if (ImGui::Checkbox("Draw on map", &draw)) {
+            card.draw = draw;
+            dirty = true;
+        }
+        ImGui::ShowHelp("Entries are drawn on the map by default, except instructions. Untick to keep this entry in the file but off the map.");
         if (card.kind != PlaybookFile::EntryKind::instruction) {
             DrawDrawingControls(card);
             return;
@@ -784,6 +806,22 @@ namespace {
         }
         if (card.kind == PlaybookFile::EntryKind::circle || card.kind == PlaybookFile::EntryKind::polygon) {
             if (ImGui::Checkbox("Filled", &card.filled)) dirty = true;
+        }
+        if (card.kind == PlaybookFile::EntryKind::line || (card.kind == PlaybookFile::EntryKind::polygon && !card.filled)) {
+            if (ImGui::Checkbox("Direction arrows", &card.direction)) dirty = true;
+            ImGui::ShowHelp("Draws arrows along the path, pointing from each corner toward the next.");
+            if (card.direction) {
+                ImGui::TextUnformatted("Arrow size");
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(input_width);
+                if (ImGui::DragFloat("##arrow_size", &card.arrow_size, 1.f, 0.f, 1000.f, "%.0f")) dirty = true;
+                ImGui::ShowHelp("Arrow length in gwinches. 0 uses three times the line thickness.");
+                ImGui::TextUnformatted("Arrow spacing");
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(input_width);
+                if (ImGui::DragFloat("##arrow_spacing", &card.arrow_spacing, 10.f, 0.f, 10000.f, "%.0f")) dirty = true;
+                ImGui::ShowHelp("Distance between arrows along the path, in gwinches. 0 puts one arrow on each segment.");
+            }
         }
         if (card.kind == PlaybookFile::EntryKind::circle || card.kind == PlaybookFile::EntryKind::line || card.kind == PlaybookFile::EntryKind::polygon) {
             ImGui::TextUnformatted("Thickness");

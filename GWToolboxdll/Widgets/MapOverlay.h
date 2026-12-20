@@ -36,6 +36,14 @@ namespace MapOverlay {
         }
     }
 
+    template <typename ToScreen>
+    float PixelsPerGwinch(const GW::GamePos& at, ToScreen&& to_screen)
+    {
+        ImVec2 origin, unit;
+        if (!to_screen(at, origin) || !to_screen(GW::GamePos{at.x + 1.f, at.y, 0}, unit)) return 0.f;
+        return std::hypot(unit.x - origin.x, unit.y - origin.y);
+    }
+
     template <typename ToWorldMap>
     float PixelsPerGameUnit(const Frame& frame, ToWorldMap&& to_world_map, const GW::GamePos& at)
     {

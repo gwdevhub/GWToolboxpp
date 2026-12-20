@@ -4,6 +4,7 @@
 
 #include <Color.h>
 #include <ToolboxModule.h>
+#include <Utils/ShapeGeometry.h>
 
 namespace GW {
     namespace Constants {
@@ -45,7 +46,7 @@ public:
         bool draw_quest_path_on_minimap = true;
         bool draw_quest_path_on_mission_map = true;
         bool draw_quest_path_on_world_map = true;
-        uint32_t line_thickness = 1;
+        ShapeGeometry::LineWidth line_width{1.f, true};
         Colors::SettingColor quest_path_color = 0xFF22EF22;
         bool show_all_quest_markers = true;
         bool apply_quest_color_overlays = false;

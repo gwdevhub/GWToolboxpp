@@ -15,6 +15,7 @@
 // ReSharper disable once CppUnusedIncludeDirective
 #include <Utils/EncString.h>
 #include <Utils/TextUtils.h>
+#include <Utils/ShapeGeometry.h>
 
 namespace GW {
     namespace SkillbarMgr {
@@ -31,6 +32,8 @@ namespace GuiUtils {
         std::same_as<
             T,
             std::unordered_map<typename T::key_type, typename T::mapped_type, typename T::hasher, typename T::key_equal, typename T::allocator_type>>;
+
+    bool LineWidthInput(const char* id, ShapeGeometry::LineWidth& width);
 
     std::string WikiUrl(const std::wstring& term);
     std::string WikiUrl(const std::string& term);

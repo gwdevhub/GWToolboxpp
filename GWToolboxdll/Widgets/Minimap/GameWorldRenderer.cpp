@@ -82,6 +82,7 @@ namespace {
     };
     NavmeshBatch navmesh_batch;
     float navmesh_sample_spacing = 5.f; // gw between surface samples when draping overlay edges (user-tunable)
+    ShapeGeometry::LineWidth navmesh_world_map_line_width;
     constexpr size_t kMaxNavmeshBatchVerts = 4'000'000;
     bool navmesh_batch_capped_warned = false;
 
@@ -617,6 +618,16 @@ void GameWorldRenderer::DrawSettings()
 void GameWorldRenderer::TriggerSyncAllMarkers()
 {
     need_sync_markers = true;
+}
+
+void GameWorldRenderer::SetNavmeshWorldMapLineWidth(const ShapeGeometry::LineWidth& width)
+{
+    navmesh_world_map_line_width = width;
+}
+
+const ShapeGeometry::LineWidth& GameWorldRenderer::GetNavmeshWorldMapLineWidth()
+{
+    return navmesh_world_map_line_width;
 }
 
 void GameWorldRenderer::SetNavmeshLines(GW::Constants::MapID map_id, std::vector<BatchedLine> lines)

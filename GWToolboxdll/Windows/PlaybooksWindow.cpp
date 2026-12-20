@@ -34,6 +34,7 @@
 #include <Widgets/MissionMapWidget.h>
 #include <Widgets/WorldMapWidget.h>
 #include <Windows/Playbooks/PlaybookFile.h>
+#include <Windows/Playbooks/PlaybookGeometry.h>
 #include <Windows/Playbooks/PlaybookWindow.h>
 #include <Windows/PlaybooksWindow.h>
 
@@ -111,99 +112,34 @@ namespace {
         return FindPlaybooks(static_cast<uint32_t>(GW::Map::GetMapID()), instance, GetPlayer(*self));
     }
 
-    GW::GamePos ToGamePos(const PlaybookFile::Point& point)
-    {
-        return GW::GamePos{point.x, point.y, 0};
-    }
-
     bool ProjectPoint(const MapOverlay::Frame& frame, const GW::GamePos& point, ImVec2& out)
     {
         GW::Vec2f world_map_pos;
         return WorldMapWidget::GamePosToWorldMap(point, world_map_pos) && frame.project(world_map_pos, out);
     }
 
-    bool ProjectPoints(const MapOverlay::Frame& frame, const std::vector<GW::GamePos>& points, std::vector<ImVec2>& out)
-    {
-        out.clear();
-        out.reserve(points.size());
-        for (const auto& point : points) {
-            ImVec2 screen;
-            if (!ProjectPoint(frame, point, screen)) return false;
-            out.push_back(screen);
-        }
-        return true;
-    }
-
     constexpr ImU32 match_color = IM_COL32(40, 160, 70, 120);
     constexpr ImU32 running_color = IM_COL32(40, 160, 70, 70);
 
-    std::vector<GW::GamePos> CirclePoints(const GW::GamePos& centre, const float radius)
+    bool ProjectTriangle(const MapOverlay::Frame& frame, const PlaybookGeometry::Triangle& triangle, std::array<ImVec2, 3>& out)
     {
-        constexpr int segments = 48;
-        std::vector<GW::GamePos> points;
-        points.reserve(segments);
-        for (int i = 0; i < segments; i++) {
-            const float angle = static_cast<float>(i) * DirectX::XM_2PI / segments;
-            points.push_back({centre.x + radius * std::cos(angle), centre.y + radius * std::sin(angle), 0});
-        }
-        return points;
-    }
-
-    bool CardRing(const PlaybookFile::Card& card, std::vector<GW::GamePos>& ring)
-    {
-        ring.clear();
-        switch (card.kind) {
-            case PlaybookFile::EntryKind::circle:
-                ring = CirclePoints(ToGamePos(card.location), card.radius);
-                return true;
-            case PlaybookFile::EntryKind::polygon:
-                if (card.points.size() < 3) return false;
-                for (const auto& point : card.points) ring.push_back(ToGamePos(point));
-                return true;
-            case PlaybookFile::EntryKind::instruction:
-            case PlaybookFile::EntryKind::line:
-                return false;
-        }
-        return false;
-    }
-
-    bool CardFill(const PlaybookFile::Card& card, std::vector<GW::GamePos>& fill)
-    {
-        return card.filled && CardRing(card, fill);
-    }
-
-    bool CardOutline(const PlaybookFile::Card& card, std::vector<GW::GamePos>& outline)
-    {
-        if (card.kind == PlaybookFile::EntryKind::line) {
-            if (card.points.size() < 2) return false;
-            outline = {ToGamePos(card.points[0]), ToGamePos(card.points[1])};
-            return true;
-        }
-        if (!CardRing(card, outline)) return false;
-        outline.push_back(outline.front());
-        return true;
+        return ProjectPoint(frame, triangle.corners[0], out[0]) && ProjectPoint(frame, triangle.corners[1], out[1]) && ProjectPoint(frame, triangle.corners[2], out[2]);
     }
 
     void DrawCard(const MapOverlay::Frame& frame, const PlaybookFile::Card& card)
     {
-        std::vector<GW::GamePos> points;
-        std::vector<ImVec2> screen;
-        if (CardFill(card, points) && ProjectPoints(frame, points, screen)) {
-            frame.draw_list->AddConcavePolyFilled(screen.data(), static_cast<int>(screen.size()), card.color);
+        for (const auto& triangle : PlaybookGeometry::BuildCardTriangles(card)) {
+            std::array<ImVec2, 3> screen;
+            if (!ProjectTriangle(frame, triangle, screen)) continue;
+            frame.draw_list->AddTriangleFilled(screen[0], screen[1], screen[2], card.color);
         }
-        if (!CardOutline(card, points) || !ProjectPoints(frame, points, screen)) return;
-        const bool closed = card.kind != PlaybookFile::EntryKind::line;
-        if (closed) screen.pop_back();
-        const auto pixels_per_gwinch = MapOverlay::PixelsPerGameUnit(frame, [](const GW::GamePos& point, GW::Vec2f& out) { return WorldMapWidget::GamePosToWorldMap(point, out); }, points.front());
-        const float px = std::max(1.f, static_cast<float>(card.thickness) * pixels_per_gwinch);
-        frame.draw_list->AddPolyline(screen.data(), static_cast<int>(screen.size()), card.color, closed ? ImDrawFlags_Closed : ImDrawFlags_None, px);
     }
 
     void DrawOverlay(const MapOverlay::Frame& frame)
     {
         for (const auto* entry : ApplicablePlaybooks()) {
             for (const auto& card : entry->playbook.cards) {
-                if (card.enabled) DrawCard(frame, card);
+                if (card.enabled && PlaybookFile::IsDrawn(card)) DrawCard(frame, card);
             }
         }
     }
@@ -223,22 +159,13 @@ namespace {
         ImGui::Checkbox("Show playbooks", &PlaybooksWindow::Instance().draw_on_world_map);
     }
 
-    void AddCardGeometry(std::vector<D3DVertex>& triangles, const PlaybookFile::Card& card)
+    void AddCardGeometry(std::vector<D3DVertex>& vertices, const PlaybookFile::Card& card)
     {
-        std::vector<GW::GamePos> points;
-        if (CardFill(card, points)) {
-            for (const auto idx : mapbox::earcut<unsigned>(std::vector{{points}})) {
-                triangles.emplace_back(points[idx].x, points[idx].y, card.color);
+        for (const auto& triangle : PlaybookGeometry::BuildCardTriangles(card)) {
+            for (const auto& corner : triangle.corners) {
+                vertices.emplace_back(corner.x, corner.y, card.color);
             }
         }
-        if (!CardOutline(card, points)) return;
-        std::vector<D3DVertex> centre;
-        centre.reserve(points.size());
-        for (const auto& point : points) {
-            centre.emplace_back(point.x, point.y, card.color);
-        }
-        const auto strip = D3DThickPolyline(centre, static_cast<float>(card.thickness));
-        triangles.insert(triangles.end(), strip.begin(), strip.end());
     }
 
     std::vector<D3DVertex> BuildMinimapTriangles()
@@ -276,10 +203,14 @@ namespace {
     void AddCardToWorld(std::vector<GameWorldRenderer::GenericPolyRenderable>& out, const GW::Constants::MapID map_id, const PlaybookFile::Card& card)
     {
         std::vector<GW::GamePos> points;
-        if (CardFill(card, points)) out.emplace_back(map_id, points, card.color, true);
-        if (!CardOutline(card, points)) return;
-        auto& outline = out.emplace_back(map_id, points, card.color, false);
-        outline.thickness = card.thickness;
+        if (PlaybookGeometry::CardFillRing(card, points)) out.emplace_back(map_id, points, card.color, true);
+        if (PlaybookGeometry::CardOutline(card, points)) {
+            auto& outline = out.emplace_back(map_id, points, card.color, false);
+            outline.thickness = card.thickness;
+        }
+        for (const auto& arrow : PlaybookGeometry::CardArrows(card)) {
+            out.emplace_back(map_id, std::vector<GW::GamePos>(std::begin(arrow.corners), std::end(arrow.corners)), card.color, true);
+        }
     }
 
     std::vector<std::string> ApplicableFileNames(const std::vector<const PlaybookFile::Entry*>& applicable)

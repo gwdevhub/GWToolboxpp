@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Utils/ShapeGeometry.h>
+
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/GameContainers/GamePos.h>
 #include <D3DContainers.h>
@@ -124,6 +126,8 @@ public:
     static void RequestClearNavmeshLines();
     static const std::vector<BatchedLine>& GetNavmeshWorldMapLines();
     static GW::Constants::MapID GetNavmeshWorldMapMapId();
+    static void SetNavmeshWorldMapLineWidth(const ShapeGeometry::LineWidth& width);
+    static const ShapeGeometry::LineWidth& GetNavmeshWorldMapLineWidth();
     // Max in-world render distance (game units) — the shared "Maximum render distance" for terrain overlays.
     static float GetRenderMaxDistance();
 

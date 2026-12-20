@@ -78,6 +78,11 @@ namespace {
 }
 
 namespace PlaybookFile {
+    bool IsDrawn(const Card& card)
+    {
+        return card.draw.value_or(card.kind != EntryKind::instruction);
+    }
+
     std::filesystem::path FolderPath()
     {
         const auto folder = Resources::GetSettingsFolderPath() / L"playbook";

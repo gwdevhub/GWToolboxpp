@@ -539,6 +539,14 @@ namespace {
         return {world_map_proj_scale.x * (marker_world_pos.x - top_left.x) + viewport_offset.x, world_map_proj_scale.y * (marker_world_pos.y - top_left.y) + viewport_offset.y};
     }
 
+    bool WorldMapPointToViewport(const GW::GamePos& point, const ImVec2& top_left, ImVec2& out)
+    {
+        GW::Vec2f world;
+        if (!WorldMapWidget::GamePosToWorldMap(point, world)) return false;
+        out = CalculateViewportPos(world, top_left);
+        return true;
+    }
+
     GW::Vec2f GetMapMarkerPoint(GW::AreaInfo* map_info)
     {
         if (!map_info) return {};
@@ -1240,7 +1248,11 @@ void WorldMapWidget::Draw(IDirect3DDevice9*)
             // Skip segments whose screen-space bounding box doesn't intersect the visible area.
             if (std::max(p1.x, p2.x) < clip_min.x || std::min(p1.x, p2.x) > clip_max.x || std::max(p1.y, p2.y) < clip_min.y || std::min(p1.y, p2.y) > clip_max.y) continue;
 
-            draw_list->AddLine(p1, p2, line->color);
+            const GW::Vec2f mid_world{(line_start.x + line_end.x) * 0.5f, (line_start.y + line_end.y) * 0.5f};
+            GW::GamePos mid_game;
+            if (!WorldMapToGamePos(mid_world, mid_game, map_id)) continue;
+            const auto to_screen = [&top_left = world_map_context->top_left](const GW::GamePos& point, ImVec2& out) { return WorldMapPointToViewport(point, top_left, out); };
+            draw_list->AddLine(p1, p2, line->color, ShapeGeometry::ToPixels(line->width, MapOverlay::PixelsPerGwinch(mid_game, to_screen)));
         }
 
         if (GameWorldRenderer::GetNavmeshWorldMapMapId() == map_id) {
@@ -1249,7 +1261,10 @@ void WorldMapWidget::Draw(IDirect3DDevice9*)
                 if (!GamePosToWorldMap(e.b, line_end)) continue;
                 const auto p1 = CalculateViewportPos(line_start, world_map_context->top_left);
                 const auto p2 = CalculateViewportPos(line_end, world_map_context->top_left);
-                draw_list->AddLine(p1, p2, e.color);
+                const GW::GamePos mid_game{(e.a.x + e.b.x) * 0.5f, (e.a.y + e.b.y) * 0.5f, 0};
+                const auto to_screen = [&top_left = world_map_context->top_left](const GW::GamePos& point, ImVec2& out) { return WorldMapPointToViewport(point, top_left, out); };
+                const auto thickness = ShapeGeometry::ToPixels(GameWorldRenderer::GetNavmeshWorldMapLineWidth(), MapOverlay::PixelsPerGwinch(mid_game, to_screen));
+                draw_list->AddLine(p1, p2, e.color, thickness);
             }
         }
     }

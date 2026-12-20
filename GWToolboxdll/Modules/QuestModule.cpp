@@ -18,6 +18,7 @@
 #include <Modules/Resources.h>
 #include <MinimapPlugin.h>
 #include <D3DContainers.h>
+#include <Utils/ShapeGeometry.h>
 #include <Utils/GameWorldCompositor.h>
 #include <Widgets/MapOverlay.h>
 #include <Widgets/MissionMapWidget.h>
@@ -652,7 +653,7 @@ namespace {
             if (!settings.draw_quest_path_on_minimap || context.view_override) return;
             const float pixels_per_gwinch = context.PixelsPerGwinch();
             if (pixels_per_gwinch <= 0.f) return;
-            const float thickness = std::max(static_cast<float>(settings.line_thickness), 1.f / pixels_per_gwinch);
+            const float thickness = std::max(ShapeGeometry::ToGwinches(settings.line_width, pixels_per_gwinch), 1.f / pixels_per_gwinch);
 
             std::vector<QuestSegment> game;
             CollectGameSegments(game);
@@ -661,9 +662,11 @@ namespace {
 
             std::vector<D3DVertex> triangles;
             const auto add_segment = [&](const GW::GamePos& a, const GW::GamePos& b, const Color color) {
-                const std::vector<D3DVertex> centre = {{a.x, a.y, color}, {b.x, b.y, color}};
-                const auto strip = D3DThickPolyline(centre, thickness);
-                triangles.insert(triangles.end(), strip.begin(), strip.end());
+                for (const auto& triangle : ShapeGeometry::Stroke({a, b}, thickness)) {
+                    for (const auto& corner : triangle.corners) {
+                        triangles.emplace_back(corner.x, corner.y, color);
+                    }
+                }
             };
             for (const auto& s : game) {
                 add_segment(s.a, s.b, s.color);
@@ -687,7 +690,7 @@ namespace {
     {
         const auto* player = GW::PlayerMgr::GetPlayerPosition();
         const float pixels_per_gwinch = player ? MapOverlay::PixelsPerGameUnit(frame, [](const GW::GamePos& point, GW::Vec2f& out) { return WorldMapWidget::GamePosToWorldMap(point, out); }, *player) : 0.f;
-        const float thickness = std::max(1.f, static_cast<float>(settings.line_thickness) * pixels_per_gwinch);
+        const float thickness = std::max(1.f, ShapeGeometry::ToPixels(settings.line_width, pixels_per_gwinch));
         std::vector<QuestSegment> game;
         CollectGameSegments(game);
         for (const auto& s : game) {
@@ -721,17 +724,17 @@ namespace {
     bool world_route_swap_pending = false;
     uint32_t world_route_revision = std::numeric_limits<uint32_t>::max();
     GW::Constants::MapID world_route_map{};
-    uint32_t world_route_thickness = 0;
+    ShapeGeometry::LineWidth world_route_width;
     Color world_route_color = 0;
     int world_route_token = 0;
 
     void SyncWorldRoutes()
     {
         const auto map_id = GW::Map::GetMapID();
-        if (world_route_revision == route_revision && world_route_map == map_id && world_route_thickness == settings.line_thickness && world_route_color == settings.quest_path_color.value) return;
+        if (world_route_revision == route_revision && world_route_map == map_id && world_route_width == settings.line_width && world_route_color == settings.quest_path_color.value) return;
         world_route_revision = route_revision;
         world_route_map = map_id;
-        world_route_thickness = settings.line_thickness;
+        world_route_width = settings.line_width;
         world_route_color = settings.quest_path_color.value;
         world_route_building.clear();
         world_route_swap_pending = true;
@@ -741,7 +744,7 @@ namespace {
             auto& renderable = world_route_building.emplace_back(map_id, std::vector{s.a, s.b}, s.color, false);
             renderable.from_player_pos = s.from_player;
             renderable.use_dotted_effect = true;
-            renderable.thickness = settings.line_thickness;
+            renderable.thickness = settings.line_width.in_gwinches ? static_cast<uint32_t>(std::max(1.f, settings.line_width.value)) : 1u;
         }
     }
 
@@ -934,9 +937,9 @@ void QuestModule::DrawSettingsInternal()
         ImGui::SameLine();
         ImGui::Checkbox("World Map##worldmapquestpath", &settings.draw_quest_path_on_world_map);
         ImGui::Unindent();
-        constexpr uint32_t min_line_thickness = 1;
-        constexpr uint32_t max_line_thickness = 200;
-        ImGui::DragScalar("Line thickness##questpaththickness", ImGuiDataType_U32, &settings.line_thickness, 0.2f, &min_line_thickness, &max_line_thickness, "%u gwinches");
+        ImGui::TextUnformatted("Line thickness");
+        ImGui::SameLine();
+        GuiUtils::LineWidthInput("##questpaththickness", settings.line_width);
         Colors::DrawSettingHueWheel("Quest path color##questpathcolor", &settings.quest_path_color.value);
 #ifdef _DEBUG
         recalc_quest_paths |= ImGui::Checkbox("Show paths to all quests##drawallquestpaths", &settings.show_paths_to_all_quests);

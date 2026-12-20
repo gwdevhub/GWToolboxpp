@@ -100,6 +100,7 @@ void CustomRenderer::LoadMarkers()
             line->color = entry.color;
             line->visible = entry.visible;
             line->draw_on_terrain = entry.draw_on_terrain;
+            line->width = entry.width;
             lines.push_back(line);
         }
         for (const auto& entry : data.markers) {
@@ -206,6 +207,7 @@ void CustomRenderer::SaveMarkers()
             entry.map = static_cast<uint32_t>(line->map);
             entry.visible = line->visible;
             entry.draw_on_terrain = line->draw_on_terrain;
+            entry.width = line->width;
         }
         for (const auto& marker : markers) {
             if (marker.owner) continue;
@@ -358,6 +360,8 @@ void CustomRenderer::DrawLineSettings()
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Line Color");
         }
+        ImGui::SameLine(0.0f, spacing);
+        markers_changed |= GuiUtils::LineWidthInput("##width", line.width);
         ImGui::SameLine(0.0f, spacing);
 
         markers_changed |= ImGui::MapPicker("##map", &line.map);

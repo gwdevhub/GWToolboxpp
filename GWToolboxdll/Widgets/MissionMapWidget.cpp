@@ -589,6 +589,15 @@ namespace {
 
     }
 
+    bool MissionPointToScreen(const GW::GamePos& point, ImVec2& out)
+    {
+        GW::Vec2f world, screen;
+        if (!WorldMapWidget::GamePosToWorldMap(point, world)) return false;
+        if (!WorldMapCoordsToMissionMapScreenPos(world, screen)) return false;
+        out = {screen.x, screen.y};
+        return true;
+    }
+
     void DrawWorldCoordRouteLines()
     {
         const auto& lines = Minimap::Instance().custom_renderer.GetLines();
@@ -596,12 +605,15 @@ namespace {
 
         auto* draw_list = ImGui::GetBackgroundDrawList();
         draw_list->PushClipRect({mission_map_top_left.x, mission_map_top_left.y}, {mission_map_bottom_right.x, mission_map_bottom_right.y}, true);
-        const float thickness = 1.5f * mission_map_scale.x;
         for (const auto& line : lines) {
             if (!(line->visible && line->world_coords && line->draw_on_mission_map)) continue;
             GW::Vec2f s1, s2;
             WorldMapCoordsToMissionMapScreenPos({line->p1.x, line->p1.y}, s1);
             WorldMapCoordsToMissionMapScreenPos({line->p2.x, line->p2.y}, s2);
+            const GW::Vec2f mid_world{(line->p1.x + line->p2.x) * 0.5f, (line->p1.y + line->p2.y) * 0.5f};
+            GW::GamePos mid_game;
+            if (!WorldMapWidget::WorldMapToGamePos(mid_world, mid_game)) continue;
+            const auto thickness = ShapeGeometry::ToPixels(line->width, MapOverlay::PixelsPerGwinch(mid_game, MissionPointToScreen));
             draw_list->AddLine({s1.x, s1.y}, {s2.x, s2.y}, line->color, thickness);
         }
         draw_list->PopClipRect();

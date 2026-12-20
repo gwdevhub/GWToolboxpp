@@ -31,15 +31,21 @@ namespace PlaybookFile {
     struct Card {
         std::string name;
         bool enabled = true;
+        std::optional<bool> draw;
         EntryKind kind = EntryKind::instruction;
         Point location;
         float radius = GW::Constants::Range::Earshot;
         uint32_t thickness = 5;
         std::vector<Point> points;
         bool filled = false;
+        bool direction = false;
+        float arrow_size = 0.f;
+        float arrow_spacing = 0.f;
         Colors::SettingColor color = 0xFFFFFFFF;
         std::vector<std::string> lines;
     };
+
+    bool IsDrawn(const Card& card);
 
     struct Playbook {
         std::string format;

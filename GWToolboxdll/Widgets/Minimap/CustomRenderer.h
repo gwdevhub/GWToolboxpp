@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Utils/ShapeGeometry.h>
+
 #include <GWCA/GameContainers/GamePos.h>
 
 #include <D3DContainers.h>
@@ -32,6 +34,7 @@ class CustomRenderer : public D3DVertexBuffer {
             uint32_t map = 0;
             bool visible = true;
             bool draw_on_terrain = false;
+            ShapeGeometry::LineWidth width;
         };
 
         struct Marker {
@@ -141,6 +144,7 @@ public:
         Color color{0xFFFFFFFF};
         bool visible = true;
         bool draw_on_terrain = false;
+        ShapeGeometry::LineWidth width;
         bool draw_on_minimap = true;
         bool draw_on_mission_map = true;
         bool draw_everywhere = false;

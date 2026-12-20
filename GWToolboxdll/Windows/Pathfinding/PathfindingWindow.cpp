@@ -2585,6 +2585,11 @@ void PathfindingWindow::DrawSettingsInternal()
             GameWorldRenderer::RedrapeNavmesh(); // re-drape live so the change is visible immediately
         }
         ImGui::ShowHelp(navmesh_sample_spacing_help);
+        ImGui::TextUnformatted("World map line width");
+        ImGui::SameLine();
+        if (GuiUtils::LineWidthInput("##navmesh_world_width", settings.navmesh_world_map_line_width)) {
+            GameWorldRenderer::SetNavmeshWorldMapLineWidth(settings.navmesh_world_map_line_width);
+        }
         color_edit("Wall colour (ground plane)", &settings.navmesh_wall_color);
         color_edit("Wall colour (other planes)", &settings.navmesh_wall_color_hi);
         color_edit("Connection colour (ground plane)", &settings.navmesh_connection_color);
@@ -2597,6 +2602,7 @@ void PathfindingWindow::LoadSettings(SettingsDoc& doc, ToolboxIni* legacy)
     ToolboxModule::LoadSettings(doc, legacy);
     doc.GetStruct(Name(), settings);
     GameWorldRenderer::SetNavmeshSampleSpacing(settings.navmesh_sample_spacing);
+    GameWorldRenderer::SetNavmeshWorldMapLineWidth(settings.navmesh_world_map_line_width);
 }
 
 void PathfindingWindow::SaveSettings(SettingsDoc& doc)
@@ -3036,6 +3042,7 @@ void PathfindingWindow::Initialize()
     SettingsRegistry::Describe(this, "draw_navmesh_overlay", "Navmesh overlay", navmesh_overlay_help);
     SettingsRegistry::Describe(this, "path_recalc_distance", "Path recalc distance", path_recalc_distance_help);
     SettingsRegistry::Describe(this, "navmesh_sample_spacing", "Terrain sample spacing", navmesh_sample_spacing_help);
+    SettingsRegistry::Describe(this, "navmesh_world_map_line_width", "World map line width");
     SettingsRegistry::Describe(this, "navmesh_wall_color", "Wall colour (ground plane)");
     SettingsRegistry::Describe(this, "navmesh_wall_color_hi", "Wall colour (other planes)");
     SettingsRegistry::Describe(this, "navmesh_connection_color", "Connection colour (ground plane)");

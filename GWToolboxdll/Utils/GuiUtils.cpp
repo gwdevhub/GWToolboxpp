@@ -411,6 +411,28 @@ namespace GuiUtils {
         out_str = oss.str();
     }
 
+    bool LineWidthInput(const char* id, ShapeGeometry::LineWidth& width)
+    {
+        ImGui::PushID(id);
+        const bool value_changed = ImGui::DragFloat("##width", &width.value, 0.1f, 0.1f, 1000.f, width.in_gwinches ? "%.0f gwinches" : "%.1f px");
+        bool unit_changed = false;
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::CalcTextSize("gwinches").x + ImGui::GetStyle().FramePadding.x * 4.f + ImGui::GetFrameHeight());
+        if (ImGui::BeginCombo("##unit", width.in_gwinches ? "gwinches" : "pixels")) {
+            if (ImGui::Selectable("gwinches", width.in_gwinches)) {
+                width.in_gwinches = true;
+                unit_changed = true;
+            }
+            if (ImGui::Selectable("pixels", !width.in_gwinches)) {
+                width.in_gwinches = false;
+                unit_changed = true;
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::PopID();
+        return value_changed || unit_changed;
+    }
+
     size_t IniToArray(const std::string& in, std::wstring& out)
     {
         out.resize((in.size() + 1) / 5);
@@ -520,5 +542,4 @@ namespace GuiUtils {
         }
         return true;
     }
-
 }
