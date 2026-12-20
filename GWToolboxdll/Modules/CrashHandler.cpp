@@ -442,8 +442,8 @@ LONG WINAPI CrashHandler::Crash(EXCEPTION_POINTERS* pExceptionPointers, const ch
         ExpParam->ClientPointers = false;
     }
     const auto dump_type = static_cast<MINIDUMP_TYPE>(
-        MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithDataSegs |
-        MiniDumpWithCodeSegs | MiniDumpWithProcessThreadData | MiniDumpWithFullMemoryInfo
+        MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithDataSegs | MiniDumpWithUnloadedModules |
+        MiniDumpWithModuleHeaders
     );
     const BOOL success = MiniDumpWriteDump(GetCurrentProcess(), ProcessId, hFile, dump_type, ExpParam, &user_stream_info, nullptr);
 
