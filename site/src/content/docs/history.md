@@ -8,6 +8,7 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
+* [Fix] Title Tracker: the game no longer crashes when the toolbox is reloaded or the widget is switched on or off while title progress updates.
 * [Fix] Playbooks: instruction entries with Draw on map ticked now show on the minimap, mission map and world map.
 * [New] Line widths on the world map, mission map, quest path and navmesh overlay can be set in gwinches (scales with zoom) or pixels (fixed).
 * [New] Playbooks: direction arrows have an adjustable size and spacing.

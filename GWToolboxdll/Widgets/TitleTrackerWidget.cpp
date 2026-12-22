@@ -51,6 +51,8 @@ namespace {
 
     std::vector<TitleProgress*> title_progress_by_id;
     std::vector<TitleProgress*> title_progress_by_title;
+    // The render thread fills, draws and frees these lists while game thread tasks and UI messages sort them.
+    std::recursive_mutex titles_mutex;
 
     const uint32_t GetTitleMax(GW::Constants::TitleID title_id)
     {
@@ -121,7 +123,10 @@ namespace {
         const auto title_1 = GW::PlayerMgr::GetTitleTrack(t1->title_id);
         const auto title_2 = GW::PlayerMgr::GetTitleTrack(t2->title_id);
 
-        if (!title_1 || !title_2) return false;
+        if (!title_1 || !title_2) {
+            if (title_1 != title_2) return title_1 != nullptr;
+            return t1->title_id < t2->title_id;
+        }
 
         bool unavailable_1 = (title_1->points_needed_next_rank == 0xFFFFFFFF);
         bool unavailable_2 = (title_2->points_needed_next_rank == 0xFFFFFFFF);
@@ -184,6 +189,7 @@ namespace {
 
     void RefreshTitleProgress()
     {
+        const std::lock_guard lock(titles_mutex);
         if (terminating) return;
         OverrideTitleSortOrder(settings.override_title_sort_order);
         for (auto& t : title_progress_by_id) {
@@ -191,9 +197,12 @@ namespace {
             t->RefreshProgress();
         }
         std::ranges::sort(title_progress_by_id, CompareTitleProgress);
-        std::ranges::sort(title_progress_by_title, [](TitleProgress* t1, TitleProgress* t2) {
-            return t1->title_label.string() < t2->title_label.string();
-        });
+        // Reading a label can finish other labels' decodes on this thread, so sort on names read once up front.
+        std::vector<std::pair<std::string, TitleProgress*>> by_name;
+        by_name.reserve(title_progress_by_title.size());
+        for (const auto t : title_progress_by_title) by_name.emplace_back(t->title_label.string(), t);
+        std::ranges::sort(by_name);
+        for (size_t i = 0; i < by_name.size(); ++i) title_progress_by_title[i] = by_name[i].second;
         title_for_bounty = settings.automatically_show_title_progress_for_current_map ? GW::Map::GetTitlesForMap(GW::Map::GetMapID()) : std::vector<GW::Constants::TitleID>();
     }
 
@@ -330,6 +339,7 @@ void TitleTrackerWidget::Initialize()
     for (const auto& msg : ui_messages) {
         RegisterUIMessageCallback(&OnPostUIMessage_HookEntry, msg, OnPostUIMessage, 0x8000);
     }
+    const std::lock_guard lock(titles_mutex);
     terminating = false;
     for (size_t i = 0; i != (size_t)GW::Constants::TitleID::Codex; i++) {
         const auto title_id = static_cast<GW::Constants::TitleID>(i);
@@ -347,6 +357,7 @@ void TitleTrackerWidget::SignalTerminate()
     terminating = true;
     pending_title_sort_order = true;
     GW::GameThread::Enqueue([]() {
+        const std::lock_guard lock(titles_mutex);
         for (auto t : title_progress_by_id) {
             delete t;
         }
@@ -382,6 +393,7 @@ void TitleTrackerWidget::Draw(IDirect3DDevice9*)
         ImU32 color_start = settings.progress_bar_foreground_color;
         ImU32 color_end = ImGui::ColorConvertFloat4ToU32(light_color);
 
+        const std::lock_guard lock(titles_mutex);
         for (const auto p : title_progress_by_id) {
             if (p->percent == 1.f && settings.hide_completed_titles) continue;
             if (!p->show && std::ranges::find(title_for_bounty.begin(), title_for_bounty.end(), p->title_id) == title_for_bounty.end()) {
@@ -486,6 +498,7 @@ void TitleTrackerWidget::DrawSettingsInternal()
     ImGui::Text("Show/Hide Titles:");
     ImGui::Indent();
     ImGui::StartSpacedElements(240.f);
+    std::unique_lock titles_lock(titles_mutex);
     for (auto p : title_progress_by_title) {
         if (!p->IsValid()) continue;
         const auto& str = p->title_label.string();
@@ -493,6 +506,7 @@ void TitleTrackerWidget::DrawSettingsInternal()
         ImGui::NextSpacedElement();
         ImGui::Checkbox(str.c_str(), &p->show);
     }
+    titles_lock.unlock();
     ImGui::Unindent();
 
     ImGui::TextUnformatted("Widget colors");
@@ -516,6 +530,7 @@ void TitleTrackerWidget::DrawSettingsInternal()
 void TitleTrackerWidget::SaveSettings(SettingsDoc& doc)
 {
     std::vector<uint32_t> show_title_progress_widgets;
+    const std::lock_guard lock(titles_mutex);
     for (auto p : title_progress_by_id) {
         if (p->show) {
             show_title_progress_widgets.push_back(std::to_underlying(p->title_id));
@@ -532,6 +547,7 @@ void TitleTrackerWidget::LoadSettings(SettingsDoc& doc, ToolboxIni* legacy)
     doc.GetStruct(Name(), settings);
     std::vector<uint32_t> show_title_progress_widgets;
     GuiUtils::IniToArray(settings.show_title_progress_widgets_str, show_title_progress_widgets);
+    const std::lock_guard lock(titles_mutex);
     for (auto p : title_progress_by_id) {
         p->show = std::ranges::find(show_title_progress_widgets, std::to_underlying(p->title_id)) != show_title_progress_widgets.end();
     }
