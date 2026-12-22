@@ -1,0 +1,50 @@
+---
+title: "Day and Night"
+description: "Replace the sky and relight the world with a day and night cycle, clouds, stars, northern lights, haze, sun and moon shadows, livelier water, firelight with shadows, light from spells and sharpening."
+section: windows
+---
+
+import ToolboxPath from '../../components/ToolboxPath.astro';
+
+Open from <ToolboxPath kind="window" steps={["Toolbox", "Day and Night"]} /> or <ToolboxPath kind="command" steps={["/show Day and Night"]} />. The window is off by default; turn it on under <ToolboxPath steps={["Settings", "Toolbox Settings"]} />.
+
+Tick **Mod effects** to replace the game's sky and relight the world. Untick it to return to the original look straight away.
+
+The look follows the map you are in: Ascalon, Kryta, the Shiverpeaks, Cantha, Elona and the other regions each have their own sky colours and haze. Indoor maps, festival versions of towns, and maps with a special sky keep their own sky, colours and time of day, but lighting, shadows, firelight, light from spells, water and sharpening still work there, lit by an afternoon sun (or the sun you place yourself).
+
+## Main page
+
+- **3-hour cycle** runs a full day and night every three hours. Untick it to hold the current time.
+- **Replace the sky** and **Clouds** control the sky itself.
+- **Regional ambience** sets how strongly the region's colours and haze apply.
+- **Night brightness** sets how dark nights are.
+- **Sun and moon shadows** lets buildings, trees, props and characters cast soft shadows that follow the sun by day and the moon by night. It replaces the game's own shadow blobs and baked ground shadows.
+- **Improved rivers and lakes** gives water moving ripples, sun and moon glitter, sky reflections and foam at the shore.
+- **Firelight on nearby surfaces** lets campfires, braziers and torches light the ground and walls around them. Walls and characters block the light and cast shadows, and glowing effects in the world, such as skill effects, light their surroundings in the effect's own colour, brightening and fading as the effect animates.
+- **Performance** picks a profile: **Quality**, **Balanced**, **Smooth** or **Speed**. Each sets shadow resolution and distance, and how many fires light their surroundings and whether they cast shadows. Hover a profile to see what it sets. Changing one of those settings yourself shows **Custom**.
+- **Sharpening** makes textures and edges crisper.
+
+## Advanced pages
+
+- **Time** has the clock mode, length of a day, time of day, sun rays and moonlight. **Place the sun yourself** fixes the sun, or the moon at night, at a **Direction** and **Height** you choose instead of following the time of day; the line below shows where the sun is now. Clouds still pass in front of it.
+- **Sky** has cloud type and speed, stars, the Milky Way and the northern lights.
+- **Atmosphere** has the climate override, distance haze and painted light.
+- **Water** has the strength, ripples, flow speed, glitter and colour of rivers and lakes. It says when no supported water is in view.
+- **Lights** has the brightness, reach and flicker of firelight, how many fires are lit at once, **Fires cast shadows**, **Light from glowing effects**, **Light from glowing equipment and objects**, which lets glowing parts of armour, weapons and map objects cast a soft light in their own colour (glowing parts stay bright in shade and at night), and **Glow around flames and spells**, which makes fires, torches and glowing spell effects bloom softly into their surroundings, and shows how many fires were found nearby and how many cast shadows. A fire is lit after it has burned in place for about a second. Up to four of the nearest fires cast shadows; a newly lit fire gets its shadows a frame later.
+- **Shadows** has the darkness, softness and distance of shadows. **Softer with height** keeps shadows sharp where an object meets the ground and softens them the higher the part that casts them, so a tree crown casts a softer shadow than a fence post. **Sky colour in shade** gives shade the cool tint of the sky, bluer when the sun is low. **Detailed character shadows** gives characters shadows shaped like their bodies; **Replace the game's own shadows** hides the game's shadow blobs and baked ground shadows so they do not double up. **High-resolution shadows** gives sharper shadows at some cost to frame rate. Hills cast shadows across the whole map, and buildings, trees and other map models cast shadows from the moment the map loads, including ones off screen; the number of map models casting shadows is shown below the settings. Only the map itself, its models and characters cast shadows: spell effects, glowing parts of models and markers such as the click-to-move arrow do not, and see-through parts such as hair and cloth edges let light through. Shadows fall on the surface of rivers, lakes and the sea, so a pier or cliff shadows the water as it does the shore.
+- **Image** has sharpening and the colour grade.
+
+## Requirements
+
+- Turn off the game's anti-aliasing. The window shows a message if it is on.
+- The first time you enable the effects, the cloud and star textures are prepared in the background and saved. Until then the sky shows without them.
+
+## Not implemented yet
+
+These parts of the original GW Forever mod are not in the toolbox yet:
+
+- Bloom, ambient occlusion, automatic exposure, SMAA and temporal anti-aliasing, resolution scaling, and the remaster colour style. The game's own graphics options list HD bloom and ambient occlusion.
+- Sunlight dappled through tree crowns, and smoother shadow edges on terrain. Objects you have not yet looked at in a map cast no shadow until they first come into view.
+- Surface relief (normal maps) on scenery.
+- Wildlife and regional events such as passing flocks, dragonflies over water and birds on the ground.
+- Adaptive quality that adjusts itself to a frame-rate target. Pick a **Performance** profile instead.

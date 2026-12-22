@@ -34,6 +34,7 @@ import sys
 import tempfile
 
 BYTES_PER_ROW = 12
+D3D_COMPILE_STANDARD_FILE_INCLUDE = ctypes.c_void_p(1)
 VALUELESS_FXC_FLAGS = {"/nologo", "/Od", "/O0", "/O1", "/O2", "/O3", "/Zi", "/Zpr", "/Zpc"}
 D3DCOMPILE_FLAGS = {"/Zi": 1 << 0, "/Od": 1 << 2, "/Zpr": 1 << 3, "/Zpc": 1 << 4,
                     "/O0": 1 << 14, "/O1": 0, "/O2": (1 << 14) | (1 << 15), "/O3": 1 << 15}
@@ -73,7 +74,7 @@ def compile_with_d3dcompiler(entry, profile, source, fxc_argv):
     with open(source, "rb") as source_file:
         text = source_file.read()
     code, errors = ctypes.c_void_p(), ctypes.c_void_p()
-    result = compiler.D3DCompile(text, len(text), source.encode(), None, None, entry.encode(), profile.encode(),
+    result = compiler.D3DCompile(text, len(text), os.path.abspath(source).encode(), None, D3D_COMPILE_STANDARD_FILE_INCLUDE, entry.encode(), profile.encode(),
                                  flags, 0, ctypes.byref(code), ctypes.byref(errors))
 
     def blob_bytes(blob):
@@ -96,8 +97,8 @@ def compile_with_vkd3d(vkd3d_compiler, entry, profile, source):
     try:
         result = subprocess.run(
             [vkd3d_compiler, "-x", "hlsl", "-p", profile, "-b", "d3dbc",
-             "-e", entry, "-o", bytecode_path, source],
-            capture_output=True, text=True)
+             "-e", entry, "-o", bytecode_path, os.path.basename(source)],
+            capture_output=True, text=True, cwd=os.path.dirname(os.path.abspath(source)))
         if result.returncode:
             sys.stderr.write(result.stdout + result.stderr)
             sys.exit(result.returncode)

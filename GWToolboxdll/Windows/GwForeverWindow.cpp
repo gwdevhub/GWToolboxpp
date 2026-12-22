@@ -1,0 +1,456 @@
+#include "stdafx.h"
+
+#include <GWCA/Managers/RenderMgr.h>
+
+#include <ImGuiAddons.h>
+#include <Utils/SettingsRegistry.h>
+#include <Windows/GwForever/MapModels.h>
+#include <Windows/GwForever/SceneRenderer.h>
+#include <Windows/GwForever/SkyTextures.h>
+#include <Windows/GwForeverWindow.h>
+
+namespace {
+    using namespace GwForever;
+
+    constexpr float kDefaultCycleMinutes = 180.f;
+    const ImVec4 kGold = {.99f, .79f, .46f, 1.f};
+    const ImVec4 kMuted = {.65f, .73f, .78f, 1.f};
+
+    bool effects_enabled = false;
+    bool advanced = false;
+    EnvironmentSettings environment;
+    ImageSettings image;
+    WaterSettings water;
+    LightSettings lights;
+    ShadowSettings shadows;
+
+    void ForEachSetting(const auto& add)
+    {
+        add("effects_enabled", effects_enabled);
+        add("advanced", advanced);
+        add("sky", environment.sky);
+        add("clouds", environment.clouds);
+        add("stars", environment.stars);
+        add("milky_way", environment.milky_way);
+        add("moonlight", environment.moonlight);
+        add("haze", environment.haze);
+        add("clock_mode", environment.clock_mode);
+        add("cycle_minutes", environment.cycle_minutes);
+        add("cycle_offset_hours", environment.cycle_offset_hours);
+        add("fixed_hour", environment.fixed_hour);
+        add("place_sun", environment.place_sun);
+        add("sun_azimuth", environment.sun_azimuth);
+        add("sun_elevation", environment.sun_elevation);
+        add("region", environment.region);
+        add("cloud_kind", environment.cloud_kind);
+        add("aurora_mode", environment.aurora_mode);
+        add("cloud_speed", environment.cloud_speed);
+        add("sky_style", environment.sky_style);
+        add("style_strength", environment.style_strength);
+        add("ambience", environment.ambience);
+        add("sun_rays", environment.sun_rays);
+        add("sun_glow", environment.sun_glow);
+        add("moon_rays", environment.moon_rays);
+        add("moon_strength", environment.moon_strength);
+        add("night_light", environment.night_light);
+        add("galaxy_strength", environment.galaxy_strength);
+        add("galaxy_angle", environment.galaxy_angle);
+        add("aurora_strength", environment.aurora_strength);
+        add("water", water.enabled);
+        add("water_strength", water.strength);
+        add("water_ripples", water.ripples);
+        add("water_speed", water.speed);
+        add("water_sparkle", water.sparkle);
+        add("water_tint", water.tint);
+        add("fire_lights", lights.enabled);
+        add("fire_light_strength", lights.intensity);
+        add("fire_light_radius", lights.radius);
+        add("fire_light_flicker", lights.flicker);
+        add("fire_light_count", lights.max_lights);
+        add("shadows", shadows.enabled);
+        add("shadow_strength", shadows.strength);
+        add("shadow_softness", shadows.softness);
+        add("shadow_tint", shadows.shade_tint);
+        add("shadow_contact_hardening", shadows.contact_hardening);
+        add("shadow_distance", shadows.distance);
+        add("character_shadows", shadows.characters);
+        add("replace_game_shadows", shadows.replace_native);
+        add("high_resolution_shadows", shadows.high_resolution);
+        add("spell_lights", lights.spells);
+        add("glow_lights", lights.glowing);
+        add("light_glow", lights.glow);
+        add("fire_shadows", shadows.fire_shadows);
+        add("sharpening", image.sharpen);
+        add("sharpening_strength", image.sharpen_strength);
+        add("grade", image.grade);
+        add("exposure", image.exposure);
+        add("contrast", image.contrast);
+        add("saturation", image.saturation);
+        add("warmth", image.warmth);
+    }
+
+    void RegisterSettings(ToolboxModule* module)
+    {
+        ForEachSetting([module](const std::string_view key, auto& value) { SettingsRegistry::RegisterField(module, key, &value); });
+    }
+
+    void ClampSettings()
+    {
+        const auto clamp_choice = [](int& value, const auto count) { value = std::clamp(value, 0, static_cast<int>(count) - 1); };
+        clamp_choice(environment.clock_mode, ClockMode::Count);
+        clamp_choice(environment.cloud_kind, CloudKind::Count);
+        clamp_choice(environment.aurora_mode, AuroraMode::Count);
+        environment.sun_azimuth = std::clamp(environment.sun_azimuth, 0.f, 360.f);
+        environment.sun_elevation = std::clamp(environment.sun_elevation, -5.f, 90.f);
+        clamp_choice(environment.region, Region::Indoors);
+        environment.cycle_minutes = std::clamp(environment.cycle_minutes, 10.f, 1440.f);
+        lights.radius = std::clamp(lights.radius, 150.f, 800.f);
+        lights.intensity = std::clamp(lights.intensity, 0.f, 5.f);
+        lights.glow = std::clamp(lights.glow, 0.f, 1.f);
+        lights.max_lights = std::clamp(lights.max_lights, 1, static_cast<int>(kMaxPointLights));
+        shadows.strength = std::clamp(shadows.strength, 0.f, 1.f);
+        shadows.softness = std::clamp(shadows.softness, 0.f, 2.f);
+        shadows.shade_tint = std::clamp(shadows.shade_tint, 0.f, 1.f);
+        shadows.contact_hardening = std::clamp(shadows.contact_hardening, 0.f, 2.f);
+        shadows.distance = std::clamp(shadows.distance, 1200.f, 4800.f);
+    }
+
+    bool IsRendering()
+    {
+        const auto status = SceneRenderer::GetStatus();
+        return status == RendererStatus::Rendering || status == RendererStatus::OwnSky;
+    }
+
+    const char* GetStatusText()
+    {
+        switch (SceneRenderer::GetStatus()) {
+            case RendererStatus::Off: return "Effects are off.";
+            case RendererStatus::WaitingForWorld: return "Waiting for a map to load.";
+            case RendererStatus::OwnSky: return "This map keeps its own sky and time of day (indoors or a special sky). Lighting and shadows still apply.";
+            case RendererStatus::Multisampled: return "Turn off the game's anti-aliasing to use the effects.";
+            case RendererStatus::DepthUnavailable: return "This graphics device has no readable depth buffer.";
+            case RendererStatus::DeviceError: return "The graphics device refused a resource the effects need.";
+            default: return SkyTextures::IsBaking() ? "Preparing the cloud and star textures. This happens once." : nullptr;
+        }
+    }
+
+    const char* GetPhaseName(const float hour)
+    {
+        if (hour < 5.f || hour >= 21.f) return "Night";
+        if (hour < 8.f) return "Dawn";
+        return hour < 18.f ? "Day" : "Dusk";
+    }
+
+    void DrawHeading(const char* title)
+    {
+        ImGui::Spacing();
+        ImGui::TextColored(kGold, "%s", title);
+        ImGui::Separator();
+    }
+
+    template <typename E>
+    void DrawChoice(const char* label, int& value, const E count, const char* (*get_name)(E))
+    {
+        if (!ImGui::BeginCombo(label, get_name(static_cast<E>(value)))) return;
+        for (auto i = 0; i < static_cast<int>(count); ++i) {
+            if (ImGui::Selectable(get_name(static_cast<E>(i)), value == i)) value = i;
+        }
+        ImGui::EndCombo();
+    }
+
+    void DrawPercent(const char* label, float& value, const float maximum = 1.f)
+    {
+        auto percent = value * 100.f;
+        if (ImGui::SliderFloat(label, &percent, 0.f, maximum * 100.f, "%.0f %%", ImGuiSliderFlags_AlwaysClamp)) value = percent * .01f;
+    }
+
+    void DrawClock()
+    {
+        const auto& state = SceneRenderer::GetEnvironment();
+        const auto minute = static_cast<int>(state.hour * 60.f) % 1440;
+        const auto origin = ImGui::GetCursorScreenPos();
+        const auto card_height = ImGui::GetFrameHeight() * 1.8f;
+        const auto card_width = ImGui::GetContentRegionAvail().x;
+        const auto text_y = origin.y + (card_height - ImGui::GetTextLineHeight()) * .5f;
+        const ImVec2 center = {origin.x + card_height * .5f, origin.y + card_height * .5f};
+        const auto radius = card_height * .2f;
+        constexpr auto card_color = IM_COL32(23, 43, 54, 255);
+        const auto draw_list = ImGui::GetWindowDrawList();
+        draw_list->AddRectFilled(origin, {origin.x + card_width, origin.y + card_height}, card_color, 6.f);
+        if (state.hour < 6.f || state.hour >= 20.f) {
+            draw_list->AddCircleFilled(center, radius, IM_COL32(193, 219, 253, 255));
+            draw_list->AddCircleFilled({center.x + radius * .4f, center.y - radius * .3f}, radius * .8f, card_color);
+        }
+        else {
+            constexpr auto sun_color = IM_COL32(251, 202, 119, 255);
+            draw_list->AddCircleFilled(center, radius * .7f, sun_color);
+            for (auto ray = 0; ray < 8; ++ray) {
+                const auto angle = IM_PI * .25f * ray;
+                const ImVec2 direction = {std::cos(angle), std::sin(angle)};
+                draw_list->AddLine({center.x + direction.x * radius, center.y + direction.y * radius}, {center.x + direction.x * radius * 1.4f, center.y + direction.y * radius * 1.4f}, sun_color, 1.5f);
+            }
+        }
+        char text[48];
+        snprintf(text, sizeof(text), "%02d:%02d   %s", minute / 60, minute % 60, GetPhaseName(state.hour));
+        draw_list->AddText({origin.x + card_height, text_y}, IM_COL32(240, 246, 244, 255), text);
+
+        auto default_cycle = environment.clock_mode == static_cast<int>(ClockMode::Cycle) && environment.cycle_minutes == kDefaultCycleMinutes;
+        constexpr auto label = "3-hour cycle";
+        const auto toggle_width = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x;
+        ImGui::SetCursorScreenPos({origin.x + card_width - toggle_width, origin.y + (card_height - ImGui::GetFrameHeight()) * .5f});
+        if (ImGui::Checkbox(label, &default_cycle)) {
+            if (default_cycle) environment.cycle_minutes = kDefaultCycleMinutes;
+            SetClock(environment, default_cycle ? ClockMode::Cycle : ClockMode::Fixed, state.hour);
+        }
+        ImGui::SetCursorScreenPos({origin.x, origin.y + card_height});
+        ImGui::Dummy({card_width, 0.f});
+    }
+
+    struct PerformanceProfile {
+        const char* name;
+        const char* summary;
+        bool high_resolution_shadows;
+        float shadow_distance;
+        bool character_shadows;
+        int fire_lights;
+        bool fire_shadows;
+    };
+
+    constexpr PerformanceProfile kProfiles[] = {
+        {"Quality", "4096 shadows, 2400 shadow distance, 8 fires lit with shadows.", true, 2400.f, true, 8, true},
+        {"Balanced", "2048 shadows, 2400 shadow distance, 6 fires lit with shadows.", false, 2400.f, true, 6, true},
+        {"Smooth", "2048 shadows, 1800 shadow distance, 4 fires lit with shadows.", false, 1800.f, true, 4, true},
+        {"Speed", "2048 shadows, 1400 shadow distance, game character shadows, 2 fires lit without shadows.", false, 1400.f, false, 2, false},
+    };
+
+    bool UsesProfile(const PerformanceProfile& profile)
+    {
+        return shadows.high_resolution == profile.high_resolution_shadows && shadows.distance == profile.shadow_distance && shadows.characters == profile.character_shadows &&
+               lights.max_lights == profile.fire_lights && shadows.fire_shadows == profile.fire_shadows;
+    }
+
+    void DrawPerformance()
+    {
+        const auto active = std::ranges::find_if(kProfiles, UsesProfile);
+        if (!ImGui::BeginCombo("Performance", active == std::end(kProfiles) ? "Custom" : active->name)) return;
+        for (const auto& profile : kProfiles) {
+            if (ImGui::Selectable(profile.name, &profile == active)) {
+                shadows.high_resolution = profile.high_resolution_shadows;
+                shadows.distance = profile.shadow_distance;
+                shadows.characters = profile.character_shadows;
+                lights.max_lights = profile.fire_lights;
+                shadows.fire_shadows = profile.fire_shadows;
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", profile.summary);
+        }
+        ImGui::EndCombo();
+    }
+
+    void DrawSharpening()
+    {
+        ImGui::Checkbox("Sharpening", &image.sharpen);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-1.f);
+        DrawPercent("##sharpen_strength", image.sharpen_strength);
+    }
+
+    void DrawNormalPage()
+    {
+        DrawClock();
+        DrawHeading("SKY");
+        ImGui::Checkbox("Replace the sky", &environment.sky);
+        ImGui::SameLine();
+        ImGui::Checkbox("Clouds", &environment.clouds);
+        DrawHeading("ATMOSPHERE");
+        DrawPercent("Regional ambience", environment.ambience);
+        DrawPercent("Night brightness", environment.night_light);
+        ImGui::Checkbox("Improved rivers and lakes", &water.enabled);
+        ImGui::Checkbox("Firelight on nearby surfaces", &lights.enabled);
+        ImGui::Checkbox("Sun and moon shadows", &shadows.enabled);
+        DrawHeading("IMAGE QUALITY");
+        DrawPerformance();
+        ImGui::ShowHelp("Sets shadow resolution and distance, and how many fires light their surroundings. Changing any of these on the advanced pages shows Custom.");
+        DrawSharpening();
+    }
+
+    void DrawTimePage()
+    {
+        constexpr const char* modes[] = {"System time", "Accelerated cycle", "Fixed time"};
+        auto hour = SceneRenderer::GetEnvironment().hour;
+        auto mode = environment.clock_mode;
+        if (ImGui::Combo("Clock", &mode, modes, std::size(modes))) SetClock(environment, static_cast<ClockMode>(mode), hour);
+        if (mode == static_cast<int>(ClockMode::Cycle)) {
+            auto minutes = environment.cycle_minutes;
+            if (ImGui::SliderFloat("Length of a day", &minutes, 10.f, 1440.f, "%.0f min", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic)) {
+                environment.cycle_minutes = minutes;
+                SetClock(environment, ClockMode::Cycle, hour);
+            }
+        }
+        if (mode != static_cast<int>(ClockMode::System) && ImGui::SliderFloat("Time of day", &hour, 0.f, 23.99f, "%.2f h", ImGuiSliderFlags_AlwaysClamp)) SetClock(environment, static_cast<ClockMode>(mode), hour);
+        DrawHeading("SUN");
+        ImGui::Checkbox("Place the sun yourself", &environment.place_sun);
+        ImGui::ShowHelp("Fixes the sun (or the moon at night) at a direction and height of your choosing instead of following the time of day.");
+        if (environment.place_sun) {
+            ImGui::SliderFloat("Direction", &environment.sun_azimuth, 0.f, 360.f, "%.0f degrees", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Height", &environment.sun_elevation, -5.f, 90.f, "%.0f degrees", ImGuiSliderFlags_AlwaysClamp);
+        }
+        const auto& light = SceneRenderer::GetEnvironment().light_direction;
+        const auto sun_direction = std::fmod(std::atan2(light.g, light.r) * 180.f / DirectX::XM_PI + 360.f, 360.f);
+        const auto sun_height = std::asin(std::clamp(light.b, -1.f, 1.f)) * 180.f / DirectX::XM_PI;
+        ImGui::TextDisabled("Sun direction %.0f degrees, height %.0f degrees", sun_direction, sun_height);
+        DrawPercent("Sun rays", environment.sun_rays, 1.5f);
+        DrawPercent("Sun glow", environment.sun_glow);
+        DrawHeading("MOON AND NIGHT");
+        ImGui::Checkbox("Moonlight", &environment.moonlight);
+        DrawPercent("Moon strength", environment.moon_strength);
+        DrawPercent("Moon rays", environment.moon_rays, 1.5f);
+        DrawPercent("Night brightness", environment.night_light);
+    }
+
+    void DrawSkyPage()
+    {
+        constexpr const char* aurora_modes[] = {"In the far north", "Every night", "Never"};
+        ImGui::Checkbox("Replace the sky", &environment.sky);
+        DrawPercent("Regional sky colours", environment.sky_style);
+        DrawHeading("CLOUDS");
+        ImGui::Checkbox("Clouds", &environment.clouds);
+        DrawChoice("Cloud type", environment.cloud_kind, CloudKind::Count, GetCloudKindName);
+        DrawPercent("Cloud speed", environment.cloud_speed, 3.f);
+        DrawHeading("NIGHT SKY");
+        ImGui::Checkbox("Stars", &environment.stars);
+        ImGui::SameLine();
+        ImGui::Checkbox("Milky Way", &environment.milky_way);
+        DrawPercent("Milky Way brightness", environment.galaxy_strength);
+        ImGui::SliderFloat("Milky Way angle", &environment.galaxy_angle, -180.f, 180.f, "%.0f deg", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::Combo("Northern lights", &environment.aurora_mode, aurora_modes, std::size(aurora_modes));
+        DrawPercent("Northern lights brightness", environment.aurora_strength, 2.f);
+    }
+
+    void DrawAtmospherePage()
+    {
+        DrawChoice("Climate", environment.region, Region::Indoors, GetRegionName);
+        ImGui::ShowHelp("Automatic follows the map. Maps with an indoor or special sky keep their own sky and time of day;\nlighting and shadows still apply there.");
+        ImGui::Checkbox("Distance haze", &environment.haze);
+        DrawPercent("Regional ambience", environment.ambience);
+        DrawPercent("Painted light", environment.style_strength);
+    }
+
+    void DrawWaterPage()
+    {
+        ImGui::Checkbox("Improved rivers and lakes", &water.enabled);
+        ImGui::BeginDisabled(!water.enabled);
+        DrawPercent("Strength", water.strength);
+        DrawPercent("Ripples", water.ripples, 2.f);
+        DrawPercent("Flow speed", water.speed, 3.f);
+        DrawPercent("Sun and moon glitter", water.sparkle);
+        DrawPercent("Colour", water.tint);
+        ImGui::EndDisabled();
+        if (water.enabled && IsRendering() && !WaterMaterial::GetDrawCount()) ImGui::TextColored(kMuted, "No supported water in view.");
+    }
+
+    void DrawLightsPage()
+    {
+        ImGui::Checkbox("Firelight on nearby surfaces", &lights.enabled);
+        ImGui::BeginDisabled(!lights.enabled);
+        DrawPercent("Brightness", lights.intensity, 5.f);
+        ImGui::SliderFloat("Reach", &lights.radius, 150.f, 800.f, "%.0f");
+        ImGui::Checkbox("Flicker", &lights.flicker);
+        ImGui::SliderInt("Fires lit at once", &lights.max_lights, 1, static_cast<int>(kMaxPointLights), "%d", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::Checkbox("Fires cast shadows", &shadows.fire_shadows);
+        ImGui::Checkbox("Light from glowing effects", &lights.spells);
+        ImGui::Checkbox("Light from glowing equipment and objects", &lights.glowing);
+        DrawPercent("Glow around flames and spells", lights.glow);
+        ImGui::ShowHelp("Fires, torches and glowing spell effects bloom softly into their surroundings.");
+        ImGui::EndDisabled();
+        if (lights.enabled && IsRendering()) {
+            ImGui::TextColored(kMuted, "Fires found nearby: %zu, with shadows: %zu", FlameLights::GetTrackedCount(), SunShadows::GetFireShadowCount());
+        }
+    }
+
+    void DrawShadowsPage()
+    {
+        ImGui::Checkbox("Sun and moon shadows", &shadows.enabled);
+        ImGui::BeginDisabled(!shadows.enabled);
+        DrawPercent("Darkness", shadows.strength);
+        DrawPercent("Softness", shadows.softness, 2.f);
+        DrawPercent("Softer with height", shadows.contact_hardening, 2.f);
+        ImGui::ShowHelp("Shadows stay sharp where an object meets the ground and soften the higher the part that casts them,\nso a tree crown casts a softer shadow than a fence post.");
+        DrawPercent("Sky colour in shade", shadows.shade_tint);
+        ImGui::ShowHelp("Shade is lit by the blue sky rather than the sun, so it takes a cool tint, bluer when the sun is low.");
+        ImGui::SliderFloat("Distance", &shadows.distance, 1200.f, 4800.f, "%.0f");
+        ImGui::Checkbox("Detailed character shadows", &shadows.characters);
+        ImGui::Checkbox("Replace the game's own shadows", &shadows.replace_native);
+        ImGui::Checkbox("High-resolution shadows", &shadows.high_resolution);
+        ImGui::EndDisabled();
+        if (shadows.enabled && IsRendering()) {
+            ImGui::TextColored(kMuted, "Map models casting shadows: %zu", MapModels::GetInstanceCount());
+        }
+    }
+
+    void DrawImagePage()
+    {
+        DrawSharpening();
+        DrawHeading("COLOUR");
+        ImGui::Checkbox("Colour grade", &image.grade);
+        ImGui::BeginDisabled(!image.grade);
+        ImGui::SliderFloat("Exposure", &image.exposure, .5f, 1.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderFloat("Contrast", &image.contrast, 0.f, 5.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderFloat("Vibrance", &image.saturation, 0.f, 10.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderFloat("Warmth", &image.warmth, 0.f, 10.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::EndDisabled();
+    }
+
+    void DrawAdvancedPages()
+    {
+        if (!ImGui::BeginTabBar("advanced")) return;
+        constexpr std::pair<const char*, void (*)()> pages[] = {{"Time", DrawTimePage}, {"Sky", DrawSkyPage}, {"Atmosphere", DrawAtmospherePage}, {"Water", DrawWaterPage}, {"Lights", DrawLightsPage}, {"Shadows", DrawShadowsPage}, {"Image", DrawImagePage}};
+        for (const auto& [name, draw_page] : pages) {
+            if (!ImGui::BeginTabItem(name)) continue;
+            draw_page();
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+} // namespace
+
+void GwForeverWindow::Initialize()
+{
+    ToolboxWindow::Initialize();
+    RegisterSettings(this);
+}
+
+void GwForeverWindow::Terminate()
+{
+    SceneRenderer::Terminate();
+    ToolboxWindow::Terminate();
+}
+
+void GwForeverWindow::Update(float)
+{
+    ClampSettings();
+    if (effects_enabled != SceneRenderer::IsEnabled()) {
+        const auto device = GW::Render::GetDevice();
+        if (!device) return;
+        if (!effects_enabled) SceneRenderer::Disable(device);
+        else if (!SceneRenderer::Enable(device)) effects_enabled = false;
+    }
+    SceneRenderer::BeginFrame(environment, image, water, lights, shadows);
+}
+
+void GwForeverWindow::OnDeviceReset(IDirect3DDevice9* device) { SceneRenderer::OnDeviceReset(device); }
+
+void GwForeverWindow::Draw(IDirect3DDevice9*)
+{
+    if (!visible) return;
+    ImGui::SetNextWindowSize({520.f, 480.f}, ImGuiCond_FirstUseEver);
+    if (ImGui::Begin(Name(), GetVisiblePtr(), GetWinFlags())) {
+        ImGui::Checkbox("Mod effects", &effects_enabled);
+        ImGui::SameLine();
+        ImGui::Checkbox("Advanced", &advanced);
+        if (const auto text = GetStatusText()) ImGui::TextColored(kMuted, "%s", text);
+        ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * .55f);
+        advanced ? DrawAdvancedPages() : DrawNormalPage();
+        ImGui::PopItemWidth();
+    }
+    ImGui::End();
+}

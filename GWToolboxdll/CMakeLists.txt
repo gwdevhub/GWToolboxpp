@@ -162,6 +162,8 @@ file(GLOB SOURCES CONFIGURE_DEPENDS
     "Widgets/*.cpp"
     "Widgets/Minimap/*.h"
     "Widgets/Minimap/*.cpp"
+    "Windows/GwForever/*.h"
+    "Windows/GwForever/*.cpp"
     "Windows/Playbooks/*.h"
     "Windows/Playbooks/*.cpp"
     "Windows/*.h"
@@ -387,9 +389,14 @@ endif()
 
 file(GLOB HLSL_VERTEX_SHADER_FILES CONFIGURE_DEPENDS
     Widgets/Minimap/Shaders/*_vs.hlsl
+    Windows/GwForever/Shaders/*_vs.hlsl
 )
 file(GLOB HLSL_PIXEL_SHADER_FILES CONFIGURE_DEPENDS
     Widgets/Minimap/Shaders/*_ps.hlsl
+    Windows/GwForever/Shaders/*_ps.hlsl
+)
+file(GLOB HLSL_INCLUDE_FILES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/Windows/GwForever/Shaders/*.hlsli
 )
 
 set_source_files_properties(${HLSL_VERTEX_SHADER_FILES} PROPERTIES ShaderType "vs")
@@ -403,6 +410,7 @@ foreach(FILE ${HLSL_VERTEX_SHADER_FILES} ${HLSL_PIXEL_SHADER_FILES})
   add_custom_command(OUTPUT ${OUTPUT_FILE}
                      COMMAND ${HLSL_COMPILE_COMMAND} /nologo /E main /T ${shadertype}_3_0 /Vn ${FILE_NOEXT} /O3 /Zi /Fh ${OUTPUT_FILE} ${FILE}
                      MAIN_DEPENDENCY ${FILE}
+                     DEPENDS ${HLSL_INCLUDE_FILES}
                      COMMENT "HLSL ${FILE}"
                      WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
                      VERBATIM)

@@ -1,0 +1,21 @@
+#pragma once
+
+#include <Windows/GwForever/MapModels.h>
+#include <Windows/GwForever/View.h>
+
+namespace GwForever::CasterCache {
+    struct TerrainField {
+        IDirect3DTexture9* texture = nullptr;
+        std::array<float, 8> constants{};
+    };
+
+    using CasterFilter = std::function<bool(const Vector3& center, float radius)>;
+
+    void BeginFrame(GW::Constants::MapID map_id);
+    [[nodiscard]] bool GetTerrainField(IDirect3DDevice9* device, TerrainField* field);
+    void Draw(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted, float terrain_bias = 0.f, const CasterFilter& animated_elsewhere = {});
+    void DrawAnimated(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted);
+    void DrawAgents(IDirect3DDevice9* device, const std::array<float, 16>& clip, const MapModels::AgentFilter& wanted);
+    void ReleaseDeviceResources();
+    void Release();
+} // namespace GwForever::CasterCache

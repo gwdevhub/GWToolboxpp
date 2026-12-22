@@ -1,0 +1,1376 @@
+#include "stdafx.h"
+
+#include <GWCA/Context/MapContext.h>
+#include <GWCA/GameEntities/Agent.h>
+#include <GWCA/GameEntities/Pathing.h>
+#include <GWCA/Managers/AgentMgr.h>
+#include <GWCA/Managers/MapMgr.h>
+#include <GWCA/Utilities/Scanner.h>
+
+#include <Modules/GwDatModule.h>
+#include <Utils/ArenaNetFileParser.h>
+#include <Windows/GwForever/ExtendedMapContext.h>
+#include <Windows/GwForever/MapModels.h>
+
+#include "Shaders/map_sway_vs.h"
+
+namespace {
+    using namespace GwForever;
+
+    constexpr uint32_t kModelKey = 0x6d646c20;
+    constexpr uint32_t kGeosetType = 4;
+    constexpr uint32_t kModelType = 5;
+    constexpr uint32_t kCameraType = 3;
+    constexpr uint32_t kOrthographic = 0x10;
+    constexpr float kDepthScale = 1024.f / 1023.f;
+    constexpr float kDepthBias = 1.f / 1024.f;
+    constexpr uintptr_t kIdManagerStride = 0x38;
+    constexpr uint32_t kDrawParticlesCommand = 0x18;
+    constexpr uint32_t kDrawGeosetCommand = 0x19;
+    constexpr uint32_t kMaxRecords = 4096;
+    constexpr uint32_t kLods = 3;
+    constexpr uint32_t kMaxStages = 256;
+    constexpr uint32_t kMaxGeosetId = 1u << 20;
+    constexpr uint32_t kMaxGridSlots = 1u << 20;
+    constexpr uint32_t kCheckFrames = 60;
+    constexpr uint32_t kAgentCheckFrames = 10;
+    constexpr uint32_t kPendingRefreshFrames = 600;
+    constexpr uint32_t kFvfPosition = 0x1;
+    constexpr uint32_t kFvfGroup = 0x2;
+    constexpr size_t kGroupOffset = 12;
+    constexpr uint32_t kMaxBones = 40;
+    constexpr UINT kBoneRegister = 4;
+    constexpr float kSameInstance = 50.f;
+    constexpr float kAgentReach = 400.f;
+    constexpr float kFlameLift = 60.f;
+    constexpr uint32_t kForgetPoseFrames = 600;
+    constexpr uint32_t kRotates = 0x20000;
+    constexpr uint32_t kCutoutOps[] = {1, 4};
+    constexpr size_t kStageBlit = 0;
+    constexpr uint32_t kNoBlit = 6;
+    constexpr size_t kStageMaterialStart = 2;
+    constexpr size_t kStageOp = 5;
+    constexpr size_t kStageTexture = 6;
+    constexpr size_t kStageFields = 7;
+    constexpr UINT kPageVertices = 1u << 18;
+    constexpr UINT kPageIndices = 1u << 20;
+    constexpr size_t kMaxPages = 8;
+    constexpr UINT kMaxMeshVertices = 0xffff;
+    constexpr float kCutoutReference = .5f;
+    // Characters' blended materials are alpha tested at ref 1, so only fully clear texels drop out.
+    constexpr float kCharacterCutoutReference = 1.f / 255.f;
+    constexpr uint32_t kTestedOp = 1, kAdditiveOp = 3, kBlendedOp = 4, kBlendedLayerOp = 7;
+    constexpr float kMinGlowStrength = .04f;
+    constexpr uint32_t kGlowSeenFrames = 2;
+    constexpr uint32_t kTextureRetryFrames = 30;
+    constexpr uint32_t kTextureKey = 0x67727478;
+    constexpr uint32_t kRenderModelKey = 0x67726d64;
+    constexpr uint32_t kGrDxt1 = 0xf, kGrDxt3 = 0x11, kGrDxt5 = 0x13;
+    constexpr size_t kContextDevice = 0x1b8;
+    constexpr size_t kContextDrawing = 0x1c0;
+    constexpr size_t kContextCommand = 0xe3c;
+
+    struct ContextArray {
+        const uint8_t* const* contexts;
+        uint32_t capacity;
+        uint32_t count;
+    };
+
+    struct CasterVertex {
+        float x, y, z, u, v, group;
+    };
+
+    struct Page {
+        IDirect3DVertexBuffer9* vertices = nullptr;
+        IDirect3DIndexBuffer9* indices = nullptr;
+        UINT used_vertices = 0, used_indices = 0;
+    };
+
+    struct Submesh {
+        size_t page = 0;
+        UINT base_vertex = 0, vertex_count = 0, start_index = 0, primitives = 0;
+        IDirect3DTexture9** cutout = nullptr;
+        float cutout_reference = kCutoutReference;
+        uint32_t groups = 0, anchor_group = 0;
+        Vector3 anchor;
+    };
+
+    struct GlowPart {
+        Vector3 local;
+        float size = 0.f;
+        uint32_t group = 0;
+        IDirect3DTexture9** texture = nullptr;
+        bool colored = false;
+        Rgb color;
+        float strength = 0.f;
+    };
+
+    struct PlacedGlow {
+        Vector3 position;
+        float size = 0.f;
+        IDirect3DTexture9** texture = nullptr;
+    };
+
+    struct GlowColor {
+        Rgb color;
+        float strength = 0.f;
+    };
+
+    struct Geometry {
+        uint64_t identity = 0;
+        std::vector<Submesh> submeshes;
+        std::vector<GlowPart> glows;
+        Vector3 center;
+        float radius = 0.f;
+    };
+
+    struct Instance {
+        size_t geometry = 0;
+        std::array<float, 16> placement{};
+        Vector3 center;
+        float radius = 0.f;
+        std::vector<uint64_t> pose_models;
+    };
+
+    struct SkinnedPart {
+        Submesh submesh;
+        std::vector<uint32_t> bones;
+    };
+
+    struct SkinnedMesh {
+        const GW::GrGeosetData* source = nullptr;
+        std::vector<SkinnedPart> parts;
+        uint32_t bones = 0;
+        bool glows = false, texture_pending = false;
+        float cutout_reference = 0.f;
+        GlowPart glow;
+        IDirect3DTexture9** cutout = nullptr;
+    };
+
+    struct AgentGlow {
+        uint32_t agent_id = 0, frame = 0, model_id = 0, submodel = 0;
+    };
+
+    struct AgentPose {
+        uint32_t agent_id = 0, frame = 0, model_id = 0, submodel = 0, bone_count = 0;
+        Vector3 position;
+    };
+
+    struct LiveBones {
+        const GW::GrBone* first = nullptr;
+        uint32_t count = 0;
+        bool fresh = false;
+    };
+
+    struct Owner {
+        size_t geometry = 0, submesh = 0;
+    };
+
+    GW::Constants::MapID map_id = GW::Constants::MapID::None;
+    uint32_t frames_since_check = kCheckFrames;
+    uint32_t frames_since_agents = kAgentCheckFrames;
+    std::vector<uint32_t> agent_owners, next_agent_owners;
+    std::unordered_map<uint32_t, SkinnedMesh> agent_meshes;
+    std::unordered_map<uint32_t, AgentPose> agent_poses;
+    std::unordered_map<uint32_t, AgentGlow> agent_glows;
+    std::vector<PlacedGlow> map_glows;
+    std::unordered_map<IDirect3DTexture9**, GlowColor> glow_colors;
+    std::unordered_map<uint64_t, IDirect3DTexture9*> blit_copies;
+    std::unordered_map<uint32_t, Vector3> flame_positions;
+    std::unordered_map<uint32_t, uint32_t> agent_posed_frame;
+    struct PosedPart {
+        Submesh submesh;
+        std::vector<float> palette;
+    };
+    struct PosedAgent {
+        Vector3 position;
+        std::vector<PosedPart> parts;
+    };
+    std::vector<PosedAgent> posed_agents;
+    uint32_t posed_agents_frame = 0;
+    uint32_t frame = 0;
+    uint32_t frames_since_refresh = 0;
+    uint64_t signature = 0;
+    uint32_t models_without_geosets = 0;
+    uint32_t generation = 0;
+    bool check_due = true;
+    bool scanned = false;
+    bool full = false;
+    const ContextArray* context_array = nullptr;
+    const GW::GrIdManager* geoset_registry = nullptr;
+    const uint8_t* draw_context = nullptr;
+    IDirect3DDevice9* draw_device = nullptr;
+    std::vector<bool> geoset_ids, next_ids, swaying_geosets;
+    std::unordered_set<uint32_t> map_render_models, next_map_render_models;
+    std::unordered_map<const GW::ModelGeometry*, size_t> visited;
+    std::vector<float> sway_palette;
+
+    std::vector<Page> pages;
+    std::vector<Geometry> geometries;
+    std::unordered_map<const GW::ModelGeometry*, size_t> geometry_index;
+    std::vector<Instance> instances, next_instances;
+    std::vector<IDirect3DTexture9**> pending_cutouts;
+    std::unordered_map<uint32_t, Owner> owners, next_owners;
+    std::vector<std::vector<size_t>> instances_of_geometry;
+    std::vector<size_t> animated_instances;
+    std::unordered_set<uint64_t> known_pose_models;
+    IDirect3DVertexShader9* sway_shader = nullptr;
+    IDirect3DVertexDeclaration9* sway_declaration = nullptr;
+    bool sway_failed = false;
+
+    template <typename T>
+    void ReleaseObject(T*& object)
+    {
+        if (!object) return;
+        object->Release();
+        object = nullptr;
+    }
+
+    uint64_t Mix(const uint64_t hash, const uint64_t value) { return (hash ^ value) * 1099511628211ull; }
+
+    template <typename T>
+    const T* LiveObject(const GW::GrIdManager* manager, const uint32_t id, const uint32_t type)
+    {
+        if (!manager || !id) return nullptr;
+        // The game reads id slots under the manager's lock and asserts a live id's slot is never null.
+        auto& lock = const_cast<CRITICAL_SECTION&>(manager->lock);
+        EnterCriticalSection(&lock);
+        const auto object = id < manager->count ? static_cast<const T*>(manager->objects[id]) : nullptr;
+        LeaveCriticalSection(&lock);
+        return object && object->id == id && object->type == type ? object : nullptr;
+    }
+
+    const GW::GrIdManager* IdManager(const uint32_t type) { return geoset_registry ? reinterpret_cast<const GW::GrIdManager*>(reinterpret_cast<uintptr_t>(geoset_registry) + (static_cast<intptr_t>(type) - static_cast<intptr_t>(kGeosetType)) * static_cast<intptr_t>(kIdManagerStride)) : nullptr; }
+
+    void ClearCasters()
+    {
+        for (auto& page : pages) {
+            ReleaseObject(page.vertices);
+            ReleaseObject(page.indices);
+        }
+        pages.clear();
+        geometries.clear();
+        geometry_index.clear();
+        instances.clear();
+        instances_of_geometry.clear();
+        animated_instances.clear();
+        swaying_geosets.clear();
+        known_pose_models.clear();
+        owners.clear();
+        agent_meshes.clear();
+        agent_poses.clear();
+        agent_glows.clear();
+        map_glows.clear();
+        glow_colors.clear();
+        for (auto& [key, copy] : blit_copies) ReleaseObject(copy);
+        blit_copies.clear();
+        agent_posed_frame.clear();
+        posed_agents.clear();
+        posed_agents_frame = 0;
+        flame_positions.clear();
+        pending_cutouts.clear();
+        full = false;
+        ++generation;
+    }
+
+    Page* PageWithRoom(IDirect3DDevice9* device, const UINT vertex_count, const UINT index_count)
+    {
+        if (!pages.empty()) {
+            auto& last = pages.back();
+            if (last.used_vertices + vertex_count <= kPageVertices && last.used_indices + index_count <= kPageIndices) return &last;
+        }
+        if (pages.size() >= kMaxPages) {
+            full = true;
+            return nullptr;
+        }
+        Page page;
+        if (FAILED(device->CreateVertexBuffer(kPageVertices * sizeof(CasterVertex), D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &page.vertices, nullptr)) ||
+            FAILED(device->CreateIndexBuffer(kPageIndices * sizeof(uint16_t), D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &page.indices, nullptr))) {
+            ReleaseObject(page.vertices);
+            ReleaseObject(page.indices);
+            full = true;
+            return nullptr;
+        }
+        return &pages.emplace_back(page);
+    }
+
+    uint64_t Identity(const GW::ModelGeometry& geometry)
+    {
+        auto hash = Mix(14695981039346656037ull, geometry.record_count);
+        if (!geometry.render_records) return 0;
+        for (uint32_t i = 0; i < geometry.record_count; ++i) {
+            const auto record = geometry.render_records[i];
+            if (!record) return 0;
+            for (const auto value : {record->material, record->index_counts[0], record->vertex_count, record->fvf}) hash = Mix(hash, value);
+        }
+        return hash;
+    }
+
+    Vector3 Transform(const float* rows, const Vector3& p)
+    {
+        return {rows[0] * p.x + rows[1] * p.y + rows[2] * p.z + rows[3], rows[4] * p.x + rows[5] * p.y + rows[6] * p.z + rows[7], rows[8] * p.x + rows[9] * p.y + rows[10] * p.z + rows[11]};
+    }
+
+    bool FirstStage(const GW::ModelGeometry& geometry, const uint32_t material, uint32_t* first)
+    {
+        const auto stages = geometry.stage_count;
+        if (stages > kMaxStages || !geometry.stage_fields) return false;
+        const auto starts = geometry.stage_fields[kStageMaterialStart];
+        if (!starts || !geometry.stage_fields[kStageOp] || !geometry.stage_fields[kStageTexture]) return false;
+        uint32_t seen = 0;
+        for (uint32_t stage = 0; stage < stages; ++stage) {
+            if (starts[stage] != 0 || seen++ != material) continue;
+            *first = stage;
+            return true;
+        }
+        return false;
+    }
+
+    IDirect3DTexture9** StageTexture(const GW::ModelGeometry& geometry, const uint32_t stage)
+    {
+        const auto texture = geometry.stage_fields[kStageTexture][stage];
+        if (texture >= geometry.texture_count || !geometry.texture_files) return nullptr;
+        const auto file = geometry.texture_files[texture];
+        const auto file_id = file ? ArenaNetFileParser::FileHashToFileId(file) : 0;
+        return file_id ? GwDatModule::LoadTextureFromFileId(file_id) : nullptr;
+    }
+
+    IDirect3DTexture9** FindCutout(const GW::ModelGeometry& geometry, const uint32_t material)
+    {
+        uint32_t stage = 0;
+        if (!FirstStage(geometry, material, &stage) || std::ranges::find(kCutoutOps, geometry.stage_fields[kStageOp][stage]) == std::end(kCutoutOps)) return nullptr;
+        return StageTexture(geometry, stage);
+    }
+
+    bool ReadMesh(const GW::GrGeosetData& mesh, std::vector<CasterVertex>* vertices, std::vector<uint32_t>* groups)
+    {
+        const auto fvf = mesh.fvf;
+        const auto index_count = mesh.index_count;
+        const auto vertex_count = mesh.vertex_count;
+        const auto stride = mesh.stride;
+        const auto uv_sets = static_cast<uint32_t>(std::popcount((fvf >> 8) & 0xf));
+        const auto attributes = stride - 8 * static_cast<uint32_t>(std::popcount((fvf >> 8) & 0xff));
+        if (!(fvf & kFvfPosition) || index_count < 3 || vertex_count < 3 || vertex_count > kMaxMeshVertices || stride < 12 || attributes > stride) return false;
+        if (!mesh.indices || !mesh.vertices) return false;
+        if (std::ranges::any_of(std::span(mesh.indices, index_count), [&](const uint16_t index) { return index >= vertex_count; })) return false;
+        // Two UV sets put the cut-out alpha on the second, as the game's own declarations showed.
+        const auto uv_offset = attributes + (uv_sets >= 2 ? 8u : 0u);
+        vertices->assign(vertex_count, {});
+        groups->assign(vertex_count, 0);
+        for (uint32_t v = 0; v < vertex_count; ++v) {
+            const auto source = mesh.vertices + static_cast<size_t>(v) * stride;
+            auto& target = (*vertices)[v];
+            memcpy(&target.x, source, 3 * sizeof(float));
+            if (uv_sets) memcpy(&target.u, source + uv_offset, 2 * sizeof(float));
+            if (fvf & kFvfGroup) (*groups)[v] = *reinterpret_cast<const uint32_t*>(source + kGroupOffset);
+        }
+        return true;
+    }
+
+    bool Upload(IDirect3DDevice9* device, const std::span<const CasterVertex> vertices, const std::span<const uint16_t> indices, Submesh* out)
+    {
+        const auto vertex_count = static_cast<UINT>(vertices.size()), index_count = static_cast<UINT>(indices.size());
+        const auto page = PageWithRoom(device, vertex_count, index_count);
+        if (!page) return false;
+        void* mapped = nullptr;
+        if (FAILED(page->vertices->Lock(page->used_vertices * sizeof(CasterVertex), vertex_count * sizeof(CasterVertex), &mapped, 0))) return false;
+        memcpy(mapped, vertices.data(), vertex_count * sizeof(CasterVertex));
+        page->vertices->Unlock();
+        if (FAILED(page->indices->Lock(page->used_indices * sizeof(uint16_t), index_count * sizeof(uint16_t), &mapped, 0))) return false;
+        memcpy(mapped, indices.data(), index_count * sizeof(uint16_t));
+        page->indices->Unlock();
+        out->page = static_cast<size_t>(page - pages.data());
+        out->base_vertex = page->used_vertices;
+        out->vertex_count = vertex_count;
+        out->start_index = page->used_indices;
+        out->primitives = index_count / 3;
+        page->used_vertices += vertex_count;
+        page->used_indices += index_count;
+        return true;
+    }
+
+    bool BuildSubmesh(IDirect3DDevice9* device, const GW::GrGeosetData& mesh, Submesh* out, Vector3* low, Vector3* high)
+    {
+        std::vector<CasterVertex> vertices;
+        std::vector<uint32_t> groups;
+        if (!ReadMesh(mesh, &vertices, &groups)) return false;
+        uint32_t anchor_vertices = 0;
+        for (size_t v = 0; v < vertices.size(); ++v) {
+            auto& vertex = vertices[v];
+            const auto group = groups[v];
+            if (group >= kMaxBones) return false;
+            vertex.group = static_cast<float>(group);
+            if (mesh.fvf & kFvfGroup) {
+                out->groups = std::max(out->groups, group + 1);
+                if (v == 0) out->anchor_group = group;
+                if (group == out->anchor_group) {
+                    out->anchor = out->anchor + Vector3{vertex.x, vertex.y, vertex.z};
+                    ++anchor_vertices;
+                }
+            }
+            *low = {std::min(low->x, vertex.x), std::min(low->y, vertex.y), std::min(low->z, vertex.z)};
+            *high = {std::max(high->x, vertex.x), std::max(high->y, vertex.y), std::max(high->z, vertex.z)};
+        }
+        if (anchor_vertices) out->anchor = out->anchor * (1.f / static_cast<float>(anchor_vertices));
+        return Upload(device, vertices, std::span(mesh.indices, mesh.index_count), out);
+    }
+
+    const GW::GrTextureData* BlitTexture(const GW::Model& model, const uint32_t slot)
+    {
+        const auto handle = slot < std::size(model.blit_textures) ? model.blit_textures[slot] : nullptr;
+        // ModelGetTexture reads a model's built textures through handles keyed 'grtx'.
+        const auto texture = handle && handle->object && handle->key == kTextureKey ? static_cast<const GW::GrTexture*>(handle->object) : nullptr;
+        const auto data = texture ? texture->data : nullptr;
+        if (!data || !data->level_bits || !data->level_bits[0] || !data->width || !data->height || !data->levels) return nullptr;
+        return data->format == kGrDxt1 || data->format == kGrDxt3 || data->format == kGrDxt5 ? data : nullptr;
+    }
+
+    std::array<float, 3> Color565(const uint16_t value) { return {((value >> 11) & 31) / 31.f, ((value >> 5) & 63) / 63.f, (value & 31) / 31.f}; }
+
+    std::array<float, 4> Texel(const GW::GrTextureData& data, const float u, const float v)
+    {
+        const auto x = std::min(static_cast<uint32_t>((u - std::floor(u)) * static_cast<float>(data.width)), data.width - 1);
+        const auto y = std::min(static_cast<uint32_t>((v - std::floor(v)) * static_cast<float>(data.height)), data.height - 1);
+        const auto block_bytes = data.format == kGrDxt1 ? 8u : 16u;
+        const auto blocks_x = std::max(1u, (data.width + 3) / 4);
+        const auto block = data.level_bits[0] + (static_cast<size_t>(y / 4) * blocks_x + x / 4) * block_bytes;
+        const auto pixel = (y % 4) * 4 + x % 4;
+        const auto colors = block + block_bytes - 8;
+        uint16_t c0, c1;
+        uint32_t indices;
+        memcpy(&c0, colors, 2);
+        memcpy(&c1, colors + 2, 2);
+        memcpy(&indices, colors + 4, 4);
+        const auto a = Color565(c0), b = Color565(c1);
+        const auto index = (indices >> (pixel * 2)) & 3;
+        const auto four = data.format != kGrDxt1 || c0 > c1;
+        std::array<float, 4> out{0.f, 0.f, 0.f, 1.f};
+        for (int k = 0; k < 3; ++k) {
+            switch (index) {
+                case 0: out[k] = a[k]; break;
+                case 1: out[k] = b[k]; break;
+                case 2: out[k] = four ? (2.f * a[k] + b[k]) / 3.f : (a[k] + b[k]) * .5f; break;
+                default: out[k] = four ? (a[k] + 2.f * b[k]) / 3.f : 0.f; break;
+            }
+        }
+        if (data.format == kGrDxt1) {
+            if (!four && index == 3) out[3] = 0.f;
+        }
+        else if (data.format == kGrDxt3) {
+            out[3] = static_cast<float>((block[pixel / 2] >> ((pixel % 2) * 4)) & 0xf) / 15.f;
+        }
+        else {
+            const auto a0 = static_cast<float>(block[0]), a1 = static_cast<float>(block[1]);
+            uint64_t bits = 0;
+            memcpy(&bits, block + 2, 6);
+            const auto code = static_cast<uint32_t>((bits >> (pixel * 3)) & 7);
+            if (code == 0) out[3] = a0 / 255.f;
+            else if (code == 1) out[3] = a1 / 255.f;
+            else if (a0 > a1) out[3] = ((8 - code) * a0 + (code - 1) * a1) / 7.f / 255.f;
+            else if (code == 6) out[3] = 0.f;
+            else if (code == 7) out[3] = 1.f;
+            else out[3] = ((6 - code) * a0 + (code - 1) * a1) / 5.f / 255.f;
+        }
+        return out;
+    }
+
+    IDirect3DTexture9** CopyBlitTexture(IDirect3DDevice9* device, const GW::GrTextureData& data)
+    {
+        const auto key = Mix(Mix(Mix(reinterpret_cast<uintptr_t>(&data), data.width), data.height), reinterpret_cast<uintptr_t>(data.level_bits[0]));
+        if (const auto copied = blit_copies.find(key); copied != blit_copies.end()) return copied->second ? &copied->second : nullptr;
+        auto& copy = blit_copies[key];
+        uint32_t levels = 0;
+        while (levels < data.levels && data.level_bits[levels]) ++levels;
+        const auto format = data.format == kGrDxt1 ? D3DFMT_DXT1 : data.format == kGrDxt3 ? D3DFMT_DXT3 : D3DFMT_DXT5;
+        if (FAILED(device->CreateTexture(data.width, data.height, levels, 0, format, D3DPOOL_MANAGED, &copy, nullptr))) {
+            copy = nullptr;
+            return nullptr;
+        }
+        const auto block_bytes = data.format == kGrDxt1 ? 8u : 16u;
+        for (uint32_t level = 0; level < levels; ++level) {
+            const auto blocks_x = std::max(1u, ((data.width >> level) + 3) / 4), blocks_y = std::max(1u, ((data.height >> level) + 3) / 4);
+            const auto row = blocks_x * block_bytes;
+            D3DLOCKED_RECT locked{};
+            if (FAILED(copy->LockRect(level, &locked, nullptr, 0))) continue;
+            for (uint32_t block_row = 0; block_row < blocks_y; ++block_row) memcpy(static_cast<uint8_t*>(locked.pBits) + static_cast<size_t>(block_row) * locked.Pitch, data.level_bits[level] + static_cast<size_t>(block_row) * row, row);
+            copy->UnlockRect(level);
+        }
+        return &copy;
+    }
+
+    bool MeasureGlow(const GW::GrGeosetData& mesh, GlowPart* glow, const GW::GrTextureData* texels)
+    {
+        std::vector<CasterVertex> vertices;
+        std::vector<uint32_t> groups;
+        if (!ReadMesh(mesh, &vertices, &groups)) return false;
+        std::unordered_map<uint32_t, uint32_t> counts;
+        for (const auto group : groups) ++counts[group];
+        glow->group = std::ranges::max_element(counts, {}, [](const auto& entry) { return entry.second; })->first;
+        Vector3 low = {FLT_MAX, FLT_MAX, FLT_MAX}, high = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+        for (size_t v = 0; v < vertices.size(); ++v) {
+            if (groups[v] != glow->group) continue;
+            const auto& vertex = vertices[v];
+            low = {std::min(low.x, vertex.x), std::min(low.y, vertex.y), std::min(low.z, vertex.z)};
+            high = {std::max(high.x, vertex.x), std::max(high.y, vertex.y), std::max(high.z, vertex.z)};
+        }
+        glow->local = (low + high) * .5f;
+        const auto extent = high - low;
+        glow->size = std::sqrt(Dot(extent, extent)) * .5f;
+        if (!texels) return true;
+        // The part is drawn additively, so what it gives off is its texture colour over its surface area, alpha unused.
+        constexpr std::array<std::array<float, 3>, 4> kSamplePoints = {{{1.f / 3, 1.f / 3, 1.f / 3}, {2.f / 3, 1.f / 6, 1.f / 6}, {1.f / 6, 2.f / 3, 1.f / 6}, {1.f / 6, 1.f / 6, 2.f / 3}}};
+        Rgb emitted;
+        auto total_area = 0.f, lit_area = 0.f, lit_brightness = 0.f;
+        for (uint32_t i = 0; i + 2 < mesh.index_count; i += 3) {
+            const auto& a = vertices[mesh.indices[i]];
+            const auto& b = vertices[mesh.indices[i + 1]];
+            const auto& c = vertices[mesh.indices[i + 2]];
+            const auto normal = Cross(Vector3{b.x - a.x, b.y - a.y, b.z - a.z}, Vector3{c.x - a.x, c.y - a.y, c.z - a.z});
+            const auto area = std::sqrt(Dot(normal, normal)) * .5f;
+            if (!(area > 0.f)) continue;
+            for (const auto& weight : kSamplePoints) {
+                const auto texel = Texel(*texels, a.u * weight[0] + b.u * weight[1] + c.u * weight[2], a.v * weight[0] + b.v * weight[1] + c.v * weight[2]);
+                const auto share = area / kSamplePoints.size();
+                const auto brightness = std::max({texel[0], texel[1], texel[2]});
+                emitted = {emitted.r + texel[0] * share, emitted.g + texel[1] * share, emitted.b + texel[2] * share};
+                lit_area += brightness * share;
+                lit_brightness += brightness * brightness * share;
+            }
+            total_area += area;
+        }
+        if (!(total_area > 0.f) || !(lit_area > 0.f)) return false;
+        const auto peak = std::max({emitted.r, emitted.g, emitted.b});
+        // Dark gaps between the glowing shapes set the hue's mix but should not dim the light, so brightness is weighted by itself.
+        glow->strength = lit_brightness / lit_area;
+        if (glow->strength < kMinGlowStrength || !(peak > 0.f)) return false;
+        glow->color = {emitted.r / peak, emitted.g / peak, emitted.b / peak};
+        glow->colored = true;
+        return true;
+    }
+
+    bool TextureGlow(IDirect3DTexture9** texture, GlowColor* out)
+    {
+        if (const auto known = glow_colors.find(texture); known != glow_colors.end()) {
+            *out = known->second;
+            return out->strength > 0.f;
+        }
+        if (!texture || !*texture) return false;
+        auto& color = glow_colors[texture];
+        D3DSURFACE_DESC desc{};
+        D3DLOCKED_RECT locked{};
+        if (FAILED((*texture)->GetLevelDesc(0, &desc)) || desc.Format != D3DFMT_A8R8G8B8 || desc.Pool != D3DPOOL_MANAGED || !desc.Width || !desc.Height) return false;
+        if (FAILED((*texture)->LockRect(0, &locked, nullptr, D3DLOCK_READONLY))) return false;
+        const auto step = std::max<UINT>(1, std::max(desc.Width, desc.Height) / 64);
+        double red = 0., green = 0., blue = 0.;
+        size_t samples = 0;
+        for (UINT y = 0; y < desc.Height; y += step) {
+            const auto row = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(locked.pBits) + static_cast<size_t>(y) * locked.Pitch);
+            for (UINT x = 0; x < desc.Width; x += step, ++samples) {
+                const auto texel = row[x];
+                const auto alpha = static_cast<double>(texel >> 24) / 255.;
+                red += alpha * ((texel >> 16) & 0xff) / 255.;
+                green += alpha * ((texel >> 8) & 0xff) / 255.;
+                blue += alpha * (texel & 0xff) / 255.;
+            }
+        }
+        (*texture)->UnlockRect(0);
+        const Rgb emitted = {static_cast<float>(red / samples), static_cast<float>(green / samples), static_cast<float>(blue / samples)};
+        const auto strength = std::max({emitted.r, emitted.g, emitted.b});
+        if (strength < kMinGlowStrength) return false;
+        color = {{emitted.r / strength, emitted.g / strength, emitted.b / strength}, strength};
+        *out = color;
+        return true;
+    }
+
+    bool BuildSkinnedMesh(IDirect3DDevice9* device, const GW::GrGeosetData& mesh, SkinnedMesh* out)
+    {
+        std::vector<CasterVertex> vertices;
+        std::vector<uint32_t> groups;
+        if (!ReadMesh(mesh, &vertices, &groups)) return false;
+        out->bones = *std::ranges::max_element(groups) + 1;
+        const std::span indices(mesh.indices, mesh.index_count);
+        std::unordered_map<uint32_t, float> part_group;
+        std::unordered_map<uint16_t, uint16_t> part_vertex;
+        std::vector<CasterVertex> part_vertices;
+        std::vector<uint16_t> part_indices;
+        SkinnedPart part;
+        const auto flush = [&] {
+            if (part_indices.empty()) return true;
+            if (!Upload(device, part_vertices, part_indices, &part.submesh)) return false;
+            part.submesh.groups = static_cast<uint32_t>(part.bones.size());
+            out->parts.push_back(std::move(part));
+            part = {};
+            part_group.clear();
+            part_vertex.clear();
+            part_vertices.clear();
+            part_indices.clear();
+            return true;
+        };
+        // The sway shader holds kMaxBones bones, so a mesh with more is split into parts that each need no more.
+        for (size_t t = 0; t + 2 < indices.size(); t += 3) {
+            std::array triangle_groups = {groups[indices[t]], groups[indices[t + 1]], groups[indices[t + 2]]};
+            std::ranges::sort(triangle_groups);
+            const auto distinct = std::ranges::unique(triangle_groups).begin() - triangle_groups.begin();
+            const auto added = std::count_if(triangle_groups.begin(), triangle_groups.begin() + distinct, [&](const uint32_t group) { return !part_group.contains(group); });
+            if (part.bones.size() + added > kMaxBones && !flush()) return false;
+            for (size_t k = 0; k < 3; ++k) {
+                const auto vertex = indices[t + k];
+                const auto [slot, added_vertex] = part_vertex.try_emplace(vertex, static_cast<uint16_t>(part_vertices.size()));
+                if (added_vertex) {
+                    const auto [group, added_group] = part_group.try_emplace(groups[vertex], static_cast<float>(part.bones.size()));
+                    if (added_group) part.bones.push_back(groups[vertex]);
+                    part_vertices.push_back(vertices[vertex]);
+                    part_vertices.back().group = group->second;
+                }
+                part_indices.push_back(slot->second);
+            }
+        }
+        return flush() && !out->parts.empty();
+    }
+
+    bool ModelBones(const uint32_t model_id, const uint32_t submodel, LiveBones* bones)
+    {
+        const auto model = LiveObject<GW::GrModel>(IdManager(kModelType), model_id, kModelType);
+        if (!model || submodel + 1 >= model->submodel_bound_count || !model->submodel_first_bone || !model->bones) return false;
+        const auto first = model->submodel_first_bone[submodel], end = model->submodel_first_bone[submodel + 1];
+        if (first >= end || end > model->bone_count || end > model->bone_total) return false;
+        *bones = {model->bones + first, end - first, !model->bones_dirty};
+        return true;
+    }
+
+    bool FreshBones(const uint32_t* command, LiveBones* bones) { return ModelBones(command[2], command[3], bones) && bones->fresh; }
+
+    const GW::GrGeoset* GeosetAt(const GW::ModelGeometry& source, const uint32_t lod, const uint32_t i)
+    {
+        const auto handle = source.geosets[lod * source.record_count + i];
+        const auto geoset = handle ? static_cast<const GW::GrGeoset*>(handle->object) : nullptr;
+        return geoset && geoset->type == kGeosetType && geoset->id < kMaxGeosetId ? geoset : nullptr;
+    }
+
+    size_t GeometryFor(IDirect3DDevice9* device, const GW::ModelGeometry* source)
+    {
+        const auto identity = Identity(*source);
+        if (!identity) return SIZE_MAX;
+        if (const auto found = geometry_index.find(source); found != geometry_index.end() && geometries[found->second].identity == identity) return found->second;
+        if (full) return SIZE_MAX;
+        if (!source->geosets) {
+            ++models_without_geosets;
+            return SIZE_MAX;
+        }
+        Geometry geometry;
+        geometry.identity = identity;
+        Vector3 low = {FLT_MAX, FLT_MAX, FLT_MAX}, high = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+        geometry.submeshes.resize(source->record_count);
+        for (uint32_t i = 0; i < source->record_count; ++i) {
+            const auto geoset = GeosetAt(*source, 0, i);
+            const auto mesh = geoset ? geoset->data : nullptr;
+            auto& submesh = geometry.submeshes[i];
+            uint32_t stage = 0;
+            if (mesh && FirstStage(*source, source->render_records[i]->material, &stage) && source->stage_fields[kStageOp][stage] == kAdditiveOp) {
+                GlowPart glow;
+                glow.texture = StageTexture(*source, stage);
+                if (glow.texture && MeasureGlow(*mesh, &glow, nullptr)) geometry.glows.push_back(glow);
+                submesh = {};
+                continue;
+            }
+            if (!mesh || !BuildSubmesh(device, *mesh, &submesh, &low, &high)) {
+                submesh = {};
+                continue;
+            }
+            submesh.cutout = (mesh->fvf >> 8) & 0xf ? FindCutout(*source, source->render_records[i]->material) : nullptr;
+            if (submesh.cutout && !*submesh.cutout) pending_cutouts.push_back(submesh.cutout);
+        }
+        if (low.x > high.x) return SIZE_MAX;
+        geometry.center = (low + high) * .5f;
+        const auto extent = high - low;
+        geometry.radius = std::sqrt(Dot(extent, extent)) * .5f;
+        geometry_index[source] = geometries.size();
+        geometries.push_back(std::move(geometry));
+        return geometries.size() - 1;
+    }
+
+    std::array<float, 16> Placement(const GW::Model& model)
+    {
+        std::array<float, 9> turn = {1.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 1.f};
+        if (model.flags & kRotates) {
+            const auto& a = model.axis_a;
+            const auto& b = model.axis_b;
+            const auto c = Cross({a.x, a.y, a.z}, {b.x, b.y, b.z});
+            turn = {-c.x, c.y, -c.z, -a.x, a.y, -a.z, -b.x, b.y, -b.z};
+        }
+        if (model.scale != 0.f && model.scale != 1.f) {
+            for (auto& value : turn) value *= model.scale;
+        }
+        const auto& t = model.position;
+        return {turn[0], turn[1], turn[2], t.x, turn[3], turn[4], turn[5], t.y, turn[6], turn[7], turn[8], t.z, 0.f, 0.f, 0.f, 1.f};
+    }
+
+    const GW::Model* ModelFromHandle(const void* handle_record)
+    {
+        const auto handle = static_cast<const GW::ObjectHandle*>(handle_record);
+        if (!handle || (handle->key && handle->key != kModelKey)) return nullptr;
+        return static_cast<const GW::Model*>(handle->object);
+    }
+
+    void AddModel(IDirect3DDevice9* device, const GW::Model* model)
+    {
+        if (!model) return;
+        if (const auto handle = model->gr_model; handle && handle->key == kRenderModelKey) {
+            const auto render_model = static_cast<const GW::GrModel*>(handle->object);
+            if (render_model && render_model->type == kModelType) next_map_render_models.insert(render_model->id);
+        }
+        const auto source = model->geometry;
+        if (!source || source->record_count > kMaxRecords) return;
+        const auto [seen, first_sight] = visited.try_emplace(source, SIZE_MAX);
+        if (first_sight) seen->second = GeometryFor(device, source);
+        const auto index = seen->second;
+        if (index == SIZE_MAX) return;
+        const auto& geometry = geometries[index];
+        Instance instance;
+        instance.geometry = index;
+        instance.placement = Placement(*model);
+        const auto& m = instance.placement;
+        const auto& c = geometry.center;
+        instance.center = {m[0] * c.x + m[1] * c.y + m[2] * c.z + m[3], m[4] * c.x + m[5] * c.y + m[6] * c.z + m[7], m[8] * c.x + m[9] * c.y + m[10] * c.z + m[11]};
+        auto stretch = 0.f;
+        for (const auto row : {0, 4, 8}) stretch = std::max(stretch, std::sqrt(m[row] * m[row] + m[row + 1] * m[row + 1] + m[row + 2] * m[row + 2]));
+        instance.radius = geometry.radius * stretch;
+        next_instances.push_back(instance);
+
+        if (!first_sight) return;
+        for (uint32_t lod = 0; lod < kLods; ++lod) {
+            for (uint32_t i = 0; i < source->record_count; ++i) {
+                const auto geoset = geometry.submeshes[i].primitives ? GeosetAt(*source, lod, i) : nullptr;
+                if (!geoset) continue;
+                next_owners[geoset->id] = {index, i};
+                if (geoset->id >= next_ids.size()) next_ids.resize(geoset->id + 1);
+                next_ids[geoset->id] = true;
+            }
+        }
+    }
+
+    void AddZoneModels(IDirect3DDevice9* device, const GW::ZonesContext& zones)
+    {
+        for (const auto& level : zones.levels) {
+            if (level.count > kMaxGridSlots || !level.slots) continue;
+            for (uint32_t i = 0; i < level.count; ++i) {
+                uint32_t count = 0;
+                const auto zone_instances = GW::GetZoneSlotInstances(zones, level.slots[i], &count);
+                if (!zone_instances) continue;
+                for (uint32_t j = 0; j < count; ++j) {
+                    // Level 0 zones keep a model-info value in this field instead of a model handle.
+                    if (zone_instances[j].level) AddModel(device, ModelFromHandle(zone_instances[j].model));
+                }
+            }
+        }
+    }
+
+    void FindDrawContext(IDirect3DDevice9* device)
+    {
+        draw_device = device;
+        draw_context = nullptr;
+        if (!scanned) {
+            scanned = true;
+            const auto load = GW::Scanner::Find("\xa1\x00\x00\x00\x00\x6a\x00\x8b\x04\x98\x89\x45\xf0", "x????xxxxxxxx", 1);
+            if (load) context_array = *reinterpret_cast<const ContextArray* const*>(load);
+            const auto registry = GW::Scanner::Find("\xb9\x00\x00\x00\x00\x57\xc7\x47\x04\x00\x00\x00\x00\xc7\x07\x00\x00\x00\x00\xc7\x47\x0c\x04\x00\x00\x00\xe8", "x????xxxxxxxxxx????xxxxxxxx", 1);
+            if (registry) geoset_registry = *reinterpret_cast<const GW::GrIdManager* const*>(registry);
+        }
+        if (!context_array || context_array->count > 16 || !context_array->contexts) return;
+        for (uint32_t i = 0; i < context_array->count; ++i) {
+            const auto context = context_array->contexts[i];
+            if (context && *reinterpret_cast<IDirect3DDevice9* const*>(context + kContextDevice) == device) draw_context = context;
+        }
+    }
+
+    uint64_t MapSignature()
+    {
+        auto hash = 14695981039346656037ull;
+        const auto map = GW::GetMapContext();
+        hash = Mix(hash, reinterpret_cast<uintptr_t>(map));
+        if (!map) return hash;
+        const auto props = map->props;
+        hash = Mix(hash, reinterpret_cast<uintptr_t>(props));
+        if (props) hash = Mix(Mix(hash, reinterpret_cast<uintptr_t>(props->propArray.begin())), props->propArray.size());
+        const auto zones = reinterpret_cast<const GW::ExtendedMapContext*>(map)->zones;
+        hash = Mix(hash, reinterpret_cast<uintptr_t>(zones));
+        if (!zones) return hash;
+        for (const auto& pool : zones->pools) hash = Mix(Mix(hash, reinterpret_cast<uintptr_t>(pool.instances)), pool.count);
+        for (const auto& level : zones->levels) hash = Mix(Mix(hash, reinterpret_cast<uintptr_t>(level.slots)), level.count);
+        return hash;
+    }
+
+    void Refresh(IDirect3DDevice9* device)
+    {
+        visited.clear();
+        models_without_geosets = 0;
+        next_ids.assign(geoset_ids.size(), false);
+        next_instances.clear();
+        next_owners.clear();
+        next_map_render_models.clear();
+        FindDrawContext(device);
+        const auto map = GW::GetMapContext();
+        if (map && GW::Map::GetIsMapLoaded()) {
+            if (const auto props = map->props) {
+                for (const auto prop : props->propArray)
+                    if (prop) AddModel(device, ModelFromHandle(prop->interactive_model));
+            }
+            if (const auto zones = reinterpret_cast<const GW::ExtendedMapContext*>(map)->zones) AddZoneModels(device, *zones);
+        }
+        geoset_ids.swap(next_ids);
+        instances.swap(next_instances);
+        owners.swap(next_owners);
+        map_render_models.swap(next_map_render_models);
+        instances_of_geometry.assign(geometries.size(), {});
+        swaying_geosets.assign(geoset_ids.size(), false);
+        for (const auto& [id, owner] : owners) {
+            if (!geometries[owner.geometry].submeshes[owner.submesh].groups) continue;
+            if (id >= swaying_geosets.size()) swaying_geosets.resize(id + 1);
+            swaying_geosets[id] = true;
+        }
+        animated_instances.clear();
+        for (size_t i = 0; i < instances.size(); ++i) {
+            instances_of_geometry[instances[i].geometry].push_back(i);
+            if (std::ranges::any_of(geometries[instances[i].geometry].submeshes, [](const Submesh& submesh) { return submesh.groups && submesh.primitives; })) animated_instances.push_back(i);
+        }
+        map_glows.clear();
+        for (const auto& instance : instances) {
+            const auto& p = instance.placement;
+            const auto scale = std::sqrt(p[0] * p[0] + p[4] * p[4] + p[8] * p[8]);
+            for (const auto& glow : geometries[instance.geometry].glows) map_glows.push_back({Transform(p.data(), glow.local), glow.size * scale, glow.texture});
+        }
+        known_pose_models.clear();
+        ++generation;
+    }
+    template <typename Visit>
+    void ForEachAgentGeometry(const GW::Agent& agent, const Visit& visit)
+    {
+        const auto add = [&](const uintptr_t handle_record) {
+            const auto model = ModelFromHandle(reinterpret_cast<const void*>(handle_record));
+            const auto geometry = model ? model->geometry : nullptr;
+            if (geometry && geometry->geosets && geometry->record_count <= kMaxRecords) visit(*model, *geometry);
+        };
+        add(agent.model_handle);
+        const auto living = agent.GetAsAgentLiving();
+        const auto equipment = living && living->equip ? *living->equip : nullptr;
+        if (!equipment) return;
+        for (const auto link : equipment->link_model_handles) add(reinterpret_cast<uintptr_t>(link));
+    }
+
+    void RefreshAgents()
+    {
+        next_agent_owners.assign(next_agent_owners.size(), 0);
+        if (const auto agents = GW::Agents::GetAgentArray()) {
+            for (const auto agent : *agents) {
+                if (!agent) continue;
+                ForEachAgentGeometry(*agent, [&](const GW::Model&, const GW::ModelGeometry& geometry) {
+                    for (uint32_t lod = 0; lod < kLods; ++lod) {
+                        for (uint32_t i = 0; i < geometry.record_count; ++i) {
+                            const auto geoset = GeosetAt(geometry, lod, i);
+                            if (!geoset) continue;
+                            if (geoset->id >= next_agent_owners.size()) next_agent_owners.resize(geoset->id + 1);
+                            next_agent_owners[geoset->id] = agent->agent_id;
+                        }
+                    }
+                });
+            }
+        }
+        agent_owners.swap(next_agent_owners);
+        std::erase_if(agent_poses, [](const auto& pose) { return frame - pose.second.frame > kForgetPoseFrames; });
+        std::erase_if(agent_glows, [](const auto& glow) { return frame - glow.second.frame > kForgetPoseFrames; });
+    }
+
+    const uint32_t* CurrentCommand(const uint32_t type)
+    {
+        if (!draw_context || *reinterpret_cast<const uint32_t*>(draw_context + kContextDrawing) != 1) return nullptr;
+        const auto command = *reinterpret_cast<const uint32_t* const*>(draw_context + kContextCommand);
+        return command && command[1] == type ? command : nullptr;
+    }
+
+    bool SameInstance(const Instance& instance, const Submesh& submesh, const GW::GrBone* bones)
+    {
+        const auto d = Transform(instance.placement.data(), submesh.anchor) - Transform(bones[submesh.anchor_group].rows, submesh.anchor);
+        return Dot(d, d) < kSameInstance * kSameInstance;
+    }
+
+    void CapturePose(const uint32_t* command)
+    {
+        if (command[4] >= swaying_geosets.size() || !swaying_geosets[command[4]]) return;
+        const auto model = static_cast<uint64_t>(command[2]) << 32 | command[3];
+        if (known_pose_models.contains(model)) return;
+        const auto owner = owners.find(command[4]);
+        if (owner == owners.end()) return;
+        const auto& submesh = geometries[owner->second.geometry].submeshes[owner->second.submesh];
+        if (!submesh.groups) return;
+        LiveBones bones;
+        if (!FreshBones(command, &bones) || bones.count < submesh.groups) return;
+        known_pose_models.insert(model);
+        const auto drawn = Transform(bones.first[submesh.anchor_group].rows, submesh.anchor);
+        auto best = kSameInstance;
+        Instance* found = nullptr;
+        for (const auto index : instances_of_geometry[owner->second.geometry]) {
+            auto& instance = instances[index];
+            const auto d = Transform(instance.placement.data(), submesh.anchor) - drawn;
+            const auto distance = std::sqrt(Dot(d, d));
+            if (distance >= best) continue;
+            best = distance;
+            found = &instance;
+        }
+        if (!found) return;
+        found->pose_models.resize(geometries[owner->second.geometry].submeshes.size());
+        found->pose_models[owner->second.submesh] = model;
+    }
+
+    bool EnsureSwayProgram(IDirect3DDevice9* device)
+    {
+        if (sway_failed) return false;
+        if (sway_declaration) return true;
+        constexpr D3DVERTEXELEMENT9 elements[] = {
+            {0, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
+            {0, 12, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0},
+            {0, 20, D3DDECLTYPE_FLOAT1, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 1},
+            D3DDECL_END(),
+        };
+        if (SUCCEEDED(device->CreateVertexShader(reinterpret_cast<const DWORD*>(map_sway_vs), &sway_shader)) && SUCCEEDED(device->CreateVertexDeclaration(elements, &sway_declaration))) return true;
+        ReleaseObject(sway_shader);
+        ReleaseObject(sway_declaration);
+        sway_failed = true;
+        return false;
+    }
+
+    void DrawSubmesh(IDirect3DDevice9* device, const Submesh& submesh, size_t* bound_page)
+    {
+        const auto texture = submesh.cutout ? *submesh.cutout : nullptr;
+        if (submesh.cutout && !texture) return;
+        if (submesh.page != *bound_page) {
+            *bound_page = submesh.page;
+            device->SetStreamSource(0, pages[submesh.page].vertices, 0, sizeof(CasterVertex));
+            device->SetIndices(pages[submesh.page].indices);
+        }
+        const std::array cutout = {submesh.cutout_reference, texture ? 1.f : 0.f, 0.f, 0.f};
+        device->SetTexture(0, texture);
+        device->SetPixelShaderConstantF(0, cutout.data(), 1);
+        device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, static_cast<INT>(submesh.base_vertex), 0, submesh.vertex_count, submesh.start_index, submesh.primitives);
+    }
+    class SwayProgram {
+    public:
+        SwayProgram(IDirect3DDevice9* device, const std::array<float, 16>& clip)
+            : device(device)
+        {
+            device->GetVertexShader(&shader);
+            device->GetVertexDeclaration(&declaration);
+            device->SetVertexShader(sway_shader);
+            device->SetVertexDeclaration(sway_declaration);
+            device->SetVertexShaderConstantF(0, clip.data(), 4);
+        }
+
+        ~SwayProgram()
+        {
+            device->SetVertexShader(shader);
+            device->SetVertexDeclaration(declaration);
+            ReleaseObject(shader);
+            ReleaseObject(declaration);
+        }
+
+        SwayProgram(const SwayProgram&) = delete;
+        SwayProgram& operator=(const SwayProgram&) = delete;
+
+    private:
+        IDirect3DVertexDeclaration9* declaration = nullptr;
+        IDirect3DVertexShader9* shader = nullptr;
+        IDirect3DDevice9* device;
+    };
+
+    void ResolveAgentTextures(IDirect3DDevice9* device, const GW::Agent& agent, const uint32_t id, SkinnedMesh* mesh)
+    {
+        auto found = false, named = false;
+        IDirect3DTexture9** file_texture = nullptr;
+        const GW::GrTextureData* blit = nullptr;
+        ForEachAgentGeometry(agent, [&](const GW::Model& model, const GW::ModelGeometry& geometry) {
+            for (uint32_t lod = 0; lod < kLods; ++lod) {
+                for (uint32_t i = 0; i < geometry.record_count; ++i) {
+                    const auto geoset = GeosetAt(geometry, lod, i);
+                    const auto record = geoset && geoset->id == id && geometry.render_records ? geometry.render_records[i] : nullptr;
+                    uint32_t stage = 0;
+                    if (!record || !FirstStage(geometry, record->material, &stage)) continue;
+                    found = true;
+                    const auto op = geometry.stage_fields[kStageOp][stage];
+                    mesh->glows = op == kAdditiveOp;
+                    mesh->cutout_reference = op == kTestedOp ? kCutoutReference : op == kBlendedOp || op == kBlendedLayerOp ? kCharacterCutoutReference : 0.f;
+                    const auto blit_id = geometry.stage_fields[kStageBlit] ? geometry.stage_fields[kStageBlit][stage] : kNoBlit;
+                    named = blit_id >= std::size(model.blit_textures);
+                    file_texture = named ? StageTexture(geometry, stage) : nullptr;
+                    blit = named ? nullptr : BlitTexture(model, blit_id);
+                }
+            }
+        });
+        mesh->texture_pending = found && !named && !blit && (mesh->glows || mesh->cutout_reference > 0.f);
+        if (mesh->glows) {
+            mesh->glow.texture = file_texture;
+            mesh->glows = MeasureGlow(*mesh->source, &mesh->glow, blit) && (mesh->glow.colored || file_texture);
+            return;
+        }
+        mesh->cutout = mesh->cutout_reference > 0.f && (mesh->source->fvf >> 8) & 0xf ? (blit ? CopyBlitTexture(device, *blit) : file_texture) : nullptr;
+        for (auto& part : mesh->parts) {
+            part.submesh.cutout = mesh->cutout;
+            part.submesh.cutout_reference = mesh->cutout_reference;
+        }
+    }
+
+    const SkinnedMesh* AgentMesh(IDirect3DDevice9* device, const GW::Agent& agent, const uint32_t id)
+    {
+        const auto geoset = LiveObject<GW::GrGeoset>(geoset_registry, id, kGeosetType);
+        const auto source = geoset ? geoset->data : nullptr;
+        if (const auto built = agent_meshes.find(id); built != agent_meshes.end() && built->second.source == source) {
+            if (built->second.texture_pending && frame % kTextureRetryFrames == 0) ResolveAgentTextures(device, agent, id, &built->second);
+            return &built->second;
+        }
+        if (full || !source) return nullptr;
+        auto& mesh = agent_meshes[id];
+        mesh = {};
+        mesh.source = source;
+        ResolveAgentTextures(device, agent, id, &mesh);
+        if (mesh.glows || !BuildSkinnedMesh(device, *source, &mesh)) mesh.parts.clear();
+        for (auto& part : mesh.parts) {
+            part.submesh.cutout = mesh.cutout;
+            part.submesh.cutout_reference = mesh.cutout_reference;
+        }
+        return &mesh;
+    }
+
+    const GW::GrGeosetData* CurrentGeosetMesh()
+    {
+        const auto command = CurrentCommand(kDrawGeosetCommand);
+        const auto geoset = command ? LiveObject<GW::GrGeoset>(geoset_registry, command[4], kGeosetType) : nullptr;
+        const auto data = geoset ? geoset->data : nullptr;
+        return data && data->indices && data->vertices ? data : nullptr;
+    }
+
+    bool IsParticleDraw() { return CurrentCommand(kDrawParticlesCommand) != nullptr; }
+
+    bool IsMapModelDraw(IDirect3DDevice9* device)
+    {
+        if (check_due || device != draw_device) {
+            check_due = false;
+            const auto current = MapSignature();
+            if (current != signature || device != draw_device || (models_without_geosets && frames_since_refresh >= kPendingRefreshFrames)) {
+                signature = current;
+                frames_since_refresh = 0;
+                Refresh(device);
+            }
+        }
+        const auto command = CurrentCommand(kDrawGeosetCommand);
+        if (!command) return false;
+        const auto id = command[4];
+        if (id >= geoset_ids.size() || !geoset_ids[id]) return false;
+        CapturePose(command);
+        return true;
+    }
+
+    bool CaptureAgentPose(IDirect3DDevice9* device)
+    {
+        const auto command = CurrentCommand(kDrawGeosetCommand);
+        if (!command || command[4] >= agent_owners.size() || !agent_owners[command[4]]) return false;
+        const auto id = command[4];
+        const auto agent_id = agent_owners[id];
+        const auto agent = GW::Agents::GetAgentByID(agent_id);
+        const auto mesh = agent ? AgentMesh(device, *agent, id) : nullptr;
+        if (mesh && mesh->glows) {
+            agent_glows[id] = {agent_id, frame, command[2], command[3]};
+            return true;
+        }
+        LiveBones bones;
+        if (!mesh || mesh->parts.empty() || !FreshBones(command, &bones) || bones.count < mesh->bones) return true;
+        agent_poses[id] = {agent_id, frame, command[2], command[3], bones.count, {agent->pos.x, agent->pos.y, agent->z}};
+        agent_posed_frame[agent_id] = frame;
+        return true;
+    }
+
+    bool GeosetBounds(const uint32_t* command, Vector3* low, Vector3* high)
+    {
+        const auto mesh = CurrentGeosetMesh();
+        LiveBones bones;
+        if (!mesh || !(mesh->fvf & kFvfPosition) || mesh->stride < 12 || mesh->vertex_count < 3 || !FreshBones(command, &bones)) return false;
+        const auto grouped = (mesh->fvf & kFvfGroup) != 0;
+        *low = {FLT_MAX, FLT_MAX, FLT_MAX};
+        *high = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+        for (uint32_t v = 0; v < mesh->vertex_count; ++v) {
+            const auto source = mesh->vertices + static_cast<size_t>(v) * mesh->stride;
+            const auto group = grouped ? *reinterpret_cast<const uint32_t*>(source + kGroupOffset) : 0u;
+            if (group >= bones.count) return false;
+            Vector3 local;
+            memcpy(&local, source, sizeof(local));
+            const auto world = Transform(bones.first[group].rows, local);
+            *low = {std::min(low->x, world.x), std::min(low->y, world.y), std::min(low->z, world.z)};
+            *high = {std::max(high->x, world.x), std::max(high->y, world.y), std::max(high->z, world.z)};
+        }
+        return true;
+    }
+} // namespace
+
+namespace GwForever::MapModels {
+    void BeginFrame(const GW::Constants::MapID next_map)
+    {
+        if (next_map != map_id) {
+            map_id = next_map;
+            geoset_ids.clear();
+            agent_owners.clear();
+            ClearCasters();
+            signature = 0;
+            frames_since_check = kCheckFrames;
+            frames_since_agents = kAgentCheckFrames;
+        }
+        ++frame;
+        if (++frames_since_agents >= kAgentCheckFrames) {
+            frames_since_agents = 0;
+            RefreshAgents();
+        }
+        if (std::erase_if(pending_cutouts, [](IDirect3DTexture9** texture) { return *texture != nullptr; })) ++generation;
+        ++frames_since_refresh;
+        if (++frames_since_check < kCheckFrames) return;
+        frames_since_check = 0;
+        check_due = true;
+    }
+
+    bool CurrentCameraClip(std::array<float, 16>* clip)
+    {
+        auto command = CurrentCommand(kDrawGeosetCommand);
+        if (!command) command = CurrentCommand(kDrawParticlesCommand);
+        if (!command || !geoset_registry) return false;
+        const auto camera = LiveObject<GW::GrCamera>(IdManager(kCameraType), command[5], kCameraType);
+        if (!camera || camera->flags & kOrthographic) return false;
+        const auto& p = camera->projection;
+        std::array<float, 16> projection = {p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7],
+            p[8] * kDepthScale, p[9] * kDepthScale, p[10] * kDepthScale, (p[11] - kDepthBias) * kDepthScale, p[8], p[9], p[10], p[11]};
+        if (p[10] == 0.f) return false;
+        for (auto& value : projection) value /= p[10];
+        const auto& v = camera->view;
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 4; ++c) {
+                (*clip)[r * 4 + c] = projection[r * 4] * v[c] + projection[r * 4 + 1] * v[4 + c] + projection[r * 4 + 2] * v[8 + c] + (c == 3 ? projection[r * 4 + 3] : 0.f);
+            }
+        }
+        return true;
+    }
+
+    // Only map objects burn: a skill's warm particles at a standing character would otherwise settle into a fire.
+    bool CurrentFlamePosition(Vector3* position)
+    {
+        if (const auto command = CurrentCommand(kDrawGeosetCommand)) {
+            if (!map_render_models.contains(command[2])) return false;
+            Vector3 low, high;
+            if (!GeosetBounds(command, &low, &high)) return false;
+            *position = {(low.x + high.x) * .5f, (low.y + high.y) * .5f, low.z + (high.z - low.z) * .25f};
+            flame_positions[command[2]] = *position;
+            return true;
+        }
+        const auto command = CurrentCommand(kDrawParticlesCommand);
+        if (!command || !map_render_models.contains(command[2])) return false;
+        if (const auto known = flame_positions.find(command[2]); known != flame_positions.end()) {
+            *position = known->second;
+            return true;
+        }
+        LiveBones bones;
+        if (!ModelBones(command[2], 0, &bones) || !bones.fresh) return false;
+        const auto& root = bones.first->rows;
+        *position = {root[3], root[7], root[11] - kFlameLift};
+        return true;
+    }
+
+    bool CurrentEffectPart(IDirect3DDevice9* device, EffectPart* part)
+    {
+        const auto command = CurrentCommand(kDrawGeosetCommand);
+        if (!command || IsMapModelDraw(device)) return false;
+        *part = {command[2], command[3], command[4]};
+        return true;
+    }
+
+    bool ReadEffectPart(const EffectPart& part, uint32_t* color, Vector3* center, float* radius)
+    {
+        const auto model = LiveObject<GW::GrModel>(IdManager(kModelType), part.model, kModelType);
+        if (!model || !model->submodels || part.submodel >= model->submodel_count) return false;
+        const auto& submodel = model->submodels[part.submodel];
+        if (submodel.geoset_id != part.geoset || !submodel.visible) return false;
+        *color = submodel.color;
+        const auto& middle = submodel.center;
+        *center = {middle.x, middle.y, middle.z};
+        *radius = submodel.radius;
+        return true;
+    }
+
+    bool ObserveDraw(IDirect3DDevice9* device)
+    {
+        return !IsMapModelDraw(device) && !IsParticleDraw() && CaptureAgentPose(device);
+    }
+
+    void CollectGlows(const Vector3& eye, const float reach, std::vector<Glow>* out)
+    {
+        const auto add = [&](const Vector3& position, const float size, IDirect3DTexture9** texture, const GlowColor* measured) {
+            const auto offset = position - eye;
+            GlowColor color;
+            if (measured) color = *measured;
+            if (Dot(offset, offset) > reach * reach || (!measured && !TextureGlow(texture, &color))) return;
+            out->push_back({position, size, color.color, color.strength});
+        };
+        for (const auto& glow : map_glows) add(glow.position, glow.size, glow.texture, nullptr);
+        for (const auto& [id, seen] : agent_glows) {
+            if (frame - seen.frame > kGlowSeenFrames) continue;
+            const auto mesh = agent_meshes.find(id);
+            LiveBones bones;
+            if (mesh == agent_meshes.end() || !mesh->second.glows || !ModelBones(seen.model_id, seen.submodel, &bones)) continue;
+            const auto& glow = mesh->second.glow;
+            const GlowColor measured = {glow.color, glow.strength};
+            if (glow.group < bones.count) add(Transform(bones.first[glow.group].rows, glow.local), glow.size, glow.texture, glow.colored ? &measured : nullptr);
+        }
+    }
+
+    uint32_t GetGeneration() { return generation; }
+
+    bool HasCasters() { return !instances.empty(); }
+
+    bool HasAnimatedCasters() { return !animated_instances.empty(); }
+
+    size_t GetInstanceCount() { return instances.size(); }
+
+    void Draw(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted, const CasterFilter& animated_elsewhere)
+    {
+        auto bound_page = SIZE_MAX;
+        for (const auto& instance : instances) {
+            if (!wanted(instance.center, instance.radius)) continue;
+            const auto skip_animated = animated_elsewhere && animated_elsewhere(instance.center, instance.radius);
+            std::array<float, 16> transform{};
+            for (auto row = 0; row < 4; ++row) {
+                for (auto column = 0; column < 4; ++column) {
+                    for (auto k = 0; k < 4; ++k) transform[row * 4 + column] += clip[row * 4 + k] * instance.placement[k * 4 + column];
+                }
+            }
+            device->SetVertexShaderConstantF(0, transform.data(), 4);
+            for (const auto& submesh : geometries[instance.geometry].submeshes) {
+                if (submesh.primitives && !(skip_animated && submesh.groups)) DrawSubmesh(device, submesh, &bound_page);
+            }
+        }
+    }
+
+    void DrawAnimated(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted)
+    {
+        if (animated_instances.empty() || !EnsureSwayProgram(device)) return;
+        const SwayProgram program(device, clip);
+        auto bound_page = SIZE_MAX;
+        for (const auto index : animated_instances) {
+            auto& instance = instances[index];
+            const auto& submeshes = geometries[instance.geometry].submeshes;
+            if (!wanted(instance.center, instance.radius)) continue;
+            for (size_t i = 0; i < submeshes.size(); ++i) {
+                const auto& submesh = submeshes[i];
+                if (!submesh.groups || !submesh.primitives) continue;
+                const auto model = i < instance.pose_models.size() ? instance.pose_models[i] : 0;
+                LiveBones bones;
+                auto posed = model && ModelBones(static_cast<uint32_t>(model >> 32), static_cast<uint32_t>(model), &bones) && bones.fresh && bones.count >= submesh.groups;
+                if (posed && !SameInstance(instance, submesh, bones.first)) {
+                    known_pose_models.erase(model);
+                    instance.pose_models[i] = 0;
+                    posed = false;
+                }
+                sway_palette.resize(submesh.groups * 12);
+                for (uint32_t g = 0; g < submesh.groups; ++g) std::copy_n(posed ? bones.first[g].rows : instance.placement.data(), 12, sway_palette.begin() + g * 12);
+                device->SetVertexShaderConstantF(kBoneRegister, sway_palette.data(), submesh.groups * 3);
+                DrawSubmesh(device, submesh, &bound_page);
+            }
+        }
+    }
+
+    void PoseAgents()
+    {
+        size_t used = 0;
+        for (auto& [id, pose] : agent_poses) {
+            const auto last = agent_posed_frame.find(pose.agent_id);
+            if (last == agent_posed_frame.end() || pose.frame != last->second) continue;
+            const auto mesh = agent_meshes.find(id);
+            const auto agent = GW::Agents::GetAgentByID(pose.agent_id);
+            if (mesh == agent_meshes.end() || mesh->second.parts.empty() || !agent) continue;
+            const Vector3 position = {agent->pos.x, agent->pos.y, agent->z};
+            LiveBones live;
+            if (!ModelBones(pose.model_id, pose.submodel, &live) || live.count != pose.bone_count) continue;
+            // Bones the game has not refreshed still hold the pose from where the agent last stood, so they follow it.
+            const auto& root = live.first->rows;
+            const auto offset = Vector3{root[3], root[7], root[11]} - (live.fresh ? position : pose.position);
+            if (Dot(offset, offset) >= kAgentReach * kAgentReach) continue;
+            if (live.fresh) pose.position = position;
+            const auto moved = position - pose.position;
+            if (used == posed_agents.size()) posed_agents.emplace_back();
+            auto& posed = posed_agents[used++];
+            posed.position = position;
+            const auto& parts = mesh->second.parts;
+            posed.parts.resize(parts.size());
+            for (size_t p = 0; p < parts.size(); ++p) {
+                auto& drawn = posed.parts[p];
+                drawn.submesh = parts[p].submesh;
+                const auto& bones = parts[p].bones;
+                drawn.palette.resize(bones.size() * 12);
+                const auto out = drawn.palette.data();
+                for (size_t b = 0; b < bones.size(); ++b) {
+                    const auto bone = out + b * 12;
+                    memcpy(bone, live.first[bones[b]].rows, sizeof(GW::GrBone::rows));
+                    bone[3] += moved.x;
+                    bone[7] += moved.y;
+                    bone[11] += moved.z;
+                }
+            }
+        }
+        posed_agents.resize(used);
+    }
+
+    bool HasAgentPoses() { return !agent_poses.empty(); }
+
+    bool AnyPosedAgent(const AgentFilter& wanted)
+    {
+        if (agent_poses.empty()) return false;
+        if (posed_agents_frame != frame) {
+            posed_agents_frame = frame;
+            PoseAgents();
+        }
+        return std::ranges::any_of(posed_agents, [&](const PosedAgent& agent) { return wanted(agent.position); });
+    }
+
+    void DrawAgents(IDirect3DDevice9* device, const std::array<float, 16>& clip, const AgentFilter& wanted)
+    {
+        if (agent_poses.empty() || !EnsureSwayProgram(device)) return;
+        if (posed_agents_frame != frame) {
+            posed_agents_frame = frame;
+            PoseAgents();
+        }
+        const SwayProgram program(device, clip);
+        auto bound_page = SIZE_MAX;
+        for (const auto& agent : posed_agents) {
+            if (!wanted(agent.position)) continue;
+            for (const auto& part : agent.parts) {
+                device->SetVertexShaderConstantF(kBoneRegister, part.palette.data(), static_cast<UINT>(part.palette.size() / 4));
+                DrawSubmesh(device, part.submesh, &bound_page);
+            }
+        }
+    }
+
+    void ReleaseDeviceResources()
+    {
+        ClearCasters();
+        ReleaseObject(sway_shader);
+        ReleaseObject(sway_declaration);
+        sway_failed = false;
+        geoset_ids.clear();
+        signature = 0;
+        check_due = true;
+    }
+
+    void Release()
+    {
+        ReleaseDeviceResources();
+        geoset_ids = {};
+        next_ids = {};
+        map_render_models = {};
+        next_map_render_models = {};
+        next_instances = {};
+        visited = {};
+        draw_context = nullptr;
+        draw_device = nullptr;
+    }
+} // namespace GwForever::MapModels

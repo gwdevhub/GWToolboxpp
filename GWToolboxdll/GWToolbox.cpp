@@ -25,6 +25,7 @@
 #include <Timer.h>
 #include <Utils/AoeEffects.h>
 #include <Utils/GameWorldCompositor.h>
+#include <Windows/GwForeverWindow.h>
 #include <Utils/PropSurfaceIndex.h>
 #include <Utils/GuiUtils.h>
 #include <Utils/SkillPlayability.h>
@@ -191,8 +192,9 @@ namespace {
         ImGui_ImplDX9_Init(device);
         ImGui_ImplWin32_Init(GW::MemoryMgr::GetGWWindowHandle());
 
-        GW::Render::SetResetCallback([](IDirect3DDevice9*) {
+        GW::Render::SetResetCallback([](IDirect3DDevice9* reset_device) {
             ImGui_ImplDX9_InvalidateDeviceObjects();
+            GwForeverWindow::Instance().OnDeviceReset(reset_device);
         });
 
         imgui_initialized = true;

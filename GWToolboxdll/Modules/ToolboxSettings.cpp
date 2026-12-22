@@ -90,6 +90,7 @@
 
 #include <Windows/GWMarketWindow.h>
 #include <Windows/InventorySorting.h>
+#include <Windows/GwForeverWindow.h>
 #include <Windows/PerformanceWindow.h>
 #include <Windows/SettingsWindow.h>
 #include <Windows/TargetInfoWindow.h>
@@ -271,6 +272,7 @@ namespace {
         FavorTracker::Instance(),
         LoginModule::Instance(),
         {AccountInventoryWindow::Instance(), false},
+        {GwForeverWindow::Instance(), false},
         {PerformanceWindow::Instance(), false},
         TexmodModule::Instance(),
         {SplashScreenModule::Instance(), false}
