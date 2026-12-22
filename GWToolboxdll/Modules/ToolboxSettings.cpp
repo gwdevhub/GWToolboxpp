@@ -37,9 +37,6 @@
 #include <Modules/GuildWarsSettingsModule.h>
 #include <Modules/ItemTooltipModule.h>
 #include <Modules/LoginModule.h>
-#ifdef _DEBUG
-#include <Modules/TestHarness.h>
-#endif
 
 #include <Modules/MouseFix.h>
 #include <Modules/PartyBroadcastModule.h>
@@ -191,9 +188,6 @@ namespace {
         ResignLogModule::Instance(),
         PathfindingWindow::Instance(),
         QuestModule::Instance(),
-#ifdef _DEBUG
-        TestHarness::Instance(),
-#endif
         VanquishMapOverlayWidget::Instance(),
         PartyBroadcast::Instance(),
         CodeOptimiserModule::Instance(),

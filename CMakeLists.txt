@@ -104,10 +104,6 @@ add_compile_definitions(
     # glaze only reads and writes settings and a few JSON files; its forced inlining made it a quarter of the dll's code.
     "GLZ_DISABLE_ALWAYS_INLINE"
 
-    # Dev test tooling (TestHarness module + extra pathfinding diagnostics) is gated on _DEBUG only, so
-    # it is compiled out of the shipped RelWithDebInfo/Release builds. Debug now also mirrors the log to
-    # log.txt (Logger.cpp) so the harness can read it. Define GWTB_HARNESS here to opt a non-Debug build
-    # into the harness, but it is OFF by default (the gates are `_DEBUG || GWTB_HARNESS`).
 
     "GWTOOLBOXEXE_VERSION=\"${GWTOOLBOXEXE_VERSION}\""
     "GWTOOLBOXEXE_MODULE_VERSION=${GWTOOLBOXEXE_MODULE_VERSION}"

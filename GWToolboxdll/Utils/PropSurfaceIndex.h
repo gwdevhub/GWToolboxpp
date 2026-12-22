@@ -37,9 +37,4 @@ namespace PropSurface {
         float snapshot_ms;       // main-thread copy time
     };
     bool GetStats(Stats* out); // false while no index is published
-
-#if defined(_DEBUG) || defined(GWTB_HARNESS)
-    // Harness diagnostic: log one prop's collision-model chain hop by hop ([propmesh] lines).
-    void DebugDumpProp(uint32_t prop_index);
-#endif
 }
