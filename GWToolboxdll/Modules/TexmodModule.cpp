@@ -479,7 +479,8 @@ namespace {
 
     bool LoadTexturePack(const std::filesystem::path& path)
     {
-        if (!std::filesystem::exists(path)) {
+        std::error_code ec;
+        if (!std::filesystem::exists(path, ec)) {
             statusMessage = "File not found: " + PathToUtf8(path);
             return false;
         }
@@ -693,8 +694,12 @@ namespace {
         if (!path) return;
         // The dialog returns UTF-8; decode to a wide string first so non-ASCII names survive (a char* path would decode as ANSI).
         const std::filesystem::path p = TextUtils::StringToWString(path);
-        if (!std::filesystem::exists(p)) return;
-        LoadTexturePack(p);
+        // The dialog calls back on its worker thread; pack state and gMod are only touched on the main thread.
+        Resources::EnqueueMainTask([p] {
+            std::error_code ec;
+            if (!std::filesystem::exists(p, ec)) return;
+            LoadTexturePack(p);
+        });
     }
 
     void DrawStatusBar()
