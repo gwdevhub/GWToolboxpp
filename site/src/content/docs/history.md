@@ -8,6 +8,7 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
+* [Fix] Lines, circles and polygons on the minimap, mission map, world map and in the game world are never drawn thinner than 1 pixel, however far you zoom out.
 * [Fix] Title Tracker: the game no longer crashes when the toolbox is reloaded or the widget is switched on or off while title progress updates.
 * [New] [Info](/docs/info/): the Camera section shows the field of view and has a **Copy camera** button that copies the map, camera position, target and field of view as one line.
 * [New] [Day and Night](/docs/day_and_night/): a window that replaces the sky and relights the world, with a day and night cycle, clouds, stars, northern lights, haze, sun rays, sun and moon shadows, livelier rivers and lakes, firelight that casts shadows, light from spells, and sharpening. Off by default.

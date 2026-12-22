@@ -616,7 +616,7 @@ namespace {
                 dl->AddText(ImVec2(center.x + 6.f, center.y - 6.f), label_color, card.name.c_str());
                 continue;
             }
-            for (const auto& triangle : PlaybookGeometry::BuildCardTriangles(card)) {
+            for (const auto& triangle : PlaybookGeometry::BuildCardTriangles(card, view.zoom > 0.f ? 1.f / view.zoom : 0.f)) {
                 dl->AddTriangleFilled(view.ToScreen(triangle.corners[0].x, triangle.corners[0].y), view.ToScreen(triangle.corners[1].x, triangle.corners[1].y),
                                       view.ToScreen(triangle.corners[2].x, triangle.corners[2].y), tint(card.color));
             }

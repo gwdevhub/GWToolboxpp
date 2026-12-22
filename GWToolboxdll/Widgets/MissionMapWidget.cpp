@@ -613,7 +613,7 @@ namespace {
             const GW::Vec2f mid_world{(line->p1.x + line->p2.x) * 0.5f, (line->p1.y + line->p2.y) * 0.5f};
             GW::GamePos mid_game;
             if (!WorldMapWidget::WorldMapToGamePos(mid_world, mid_game)) continue;
-            const auto thickness = ShapeGeometry::ToPixels(line->width, MapOverlay::PixelsPerGwinch(mid_game, MissionPointToScreen));
+            const auto thickness = std::max(1.f, ShapeGeometry::ToPixels(line->width, MapOverlay::PixelsPerGwinch(mid_game, MissionPointToScreen)));
             draw_list->AddLine({s1.x, s1.y}, {s2.x, s2.y}, line->color, thickness);
         }
         draw_list->PopClipRect();

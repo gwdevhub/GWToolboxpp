@@ -61,7 +61,7 @@ namespace PlaybookGeometry {
         return ShapeGeometry::Arrows(path, size, card.arrow_spacing);
     }
 
-    std::vector<Triangle> BuildCardTriangles(const PlaybookFile::Card& card)
+    std::vector<Triangle> BuildCardTriangles(const PlaybookFile::Card& card, const float min_thickness)
     {
         std::vector<Triangle> triangles;
         std::vector<GW::GamePos> points;
@@ -69,7 +69,7 @@ namespace PlaybookGeometry {
             triangles = ShapeGeometry::Fill(points);
         }
         if (!CardOutline(card, points)) return triangles;
-        const auto stroke = ShapeGeometry::Stroke(points, static_cast<float>(card.thickness));
+        const auto stroke = ShapeGeometry::Stroke(points, std::max(static_cast<float>(card.thickness), min_thickness));
         triangles.insert(triangles.end(), stroke.begin(), stroke.end());
         const auto arrows = CardArrows(card);
         triangles.insert(triangles.end(), arrows.begin(), arrows.end());

@@ -252,7 +252,9 @@ namespace {
             GW::GamePos seed_pos = poly.points.empty() ? GW::GamePos{} : poly.points.front();
             float prev = TerrainDrape::QueryAltAt(seed_pos.x, seed_pos.y, seed_pos.zplane);
             if (prev == 0.f) prev = TerrainDrape::ClosestZ(seed_pos.x, seed_pos.y, num_planes, -1.0e9f); // highest surface
+            const float seed = prev;
             for (size_t i = poly.vertices_processed; i < vertices.size(); i++, poly.vertices_processed++) {
+                if (i == poly.centre_count) prev = seed;
                 float z;
                 if (nav) {
                     z = nav->DrapeHeightAt(vertices[i].x, vertices[i].y, prev);
@@ -383,8 +385,12 @@ bool GameWorldRenderer::GenericPolyRenderable::Prepare(IDirect3DDevice9* device)
         }
     }
 
-    if (thick_outline)
-        vertices = D3DThickPolyline(vertices, static_cast<float>(thickness));
+    if (thick_outline) {
+        // The centre line goes first, drawn as a 1px line where the strip is narrower than a pixel.
+        const auto strip = D3DThickPolyline(vertices, static_cast<float>(thickness));
+        centre_count = vertices.size();
+        vertices.insert(vertices.end(), strip.begin(), strip.end());
+    }
 
     if (!AddPolyToDevice(*this, device))
         return false;
@@ -453,7 +459,17 @@ void GameWorldRenderer::GenericPolyRenderable::Draw(IDirect3DDevice9* device)
         if (vertices.size() >= 3) device->DrawPrimitive(D3DPT_TRIANGLELIST, 0, vertices.size() / 3);
     }
     else if (thickness > 0) {
-        if (vertices.size() >= 3) device->DrawPrimitive(D3DPT_TRIANGLELIST, 0, vertices.size() / 3);
+        const auto strip_count = vertices.size() - std::min(centre_count, vertices.size());
+        if (strip_count >= 3) device->DrawPrimitive(D3DPT_TRIANGLELIST, centre_count, strip_count / 3);
+        D3DVIEWPORT9 viewport{};
+        if (centre_count >= 2 && device->GetViewport(&viewport) == D3D_OK) {
+            const auto pixels_per_gwinch_at_unit_distance = static_cast<float>(viewport.Height) / (2.f * std::tan(GW::Render::GetFieldOfView() * .5f));
+            const float min_line[4] = {1.f, static_cast<float>(thickness), pixels_per_gwinch_at_unit_distance, 0.f};
+            device->SetPixelShaderConstantF(4, min_line, 1);
+            device->DrawPrimitive(D3DPT_LINESTRIP, 0, centre_count - 1);
+            constexpr float off[4] = {};
+            device->SetPixelShaderConstantF(4, off, 1);
+        }
     }
     else if (vertices.size() >= 2) {
         device->DrawPrimitive(D3DPT_LINESTRIP, 0, vertices.size() - 1);

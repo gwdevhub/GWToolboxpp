@@ -378,6 +378,10 @@ void GameWorldCompositor::SetDistanceFog(IDirect3DDevice9* device, const float m
     device->SetPixelShaderConstantF(1, max_dist_constant, 1);
     const float fog_starts_at_constant[4] = {max_distance - max_distance * fog_factor, 0.0f, 0.0f, 0.0f};
     device->SetPixelShaderConstantF(2, fog_starts_at_constant, 1);
+    const float eye_constant[4] = {cam ? cam->position.x : 0.f, cam ? cam->position.y : 0.f, cam ? cam->position.z : 0.f, 0.f};
+    device->SetPixelShaderConstantF(3, eye_constant, 1);
+    constexpr float min_line_off[4] = {};
+    device->SetPixelShaderConstantF(4, min_line_off, 1);
 }
 
 bool GameWorldCompositor::SetupPipeline(IDirect3DDevice9* device, const bool occlude, const float max_distance, const float fog_factor)

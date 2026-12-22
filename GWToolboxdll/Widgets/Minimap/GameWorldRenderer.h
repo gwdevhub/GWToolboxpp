@@ -32,6 +32,7 @@ public:
             , from_player_pos(other.from_player_pos)
             , use_dotted_effect(other.use_dotted_effect)
             , vertices_processed(other.vertices_processed)
+            , centre_count(other.centre_count)
             , anchor_x(other.anchor_x)
             , anchor_y(other.anchor_y)
             , anchored(other.anchored)
@@ -61,6 +62,7 @@ public:
             filled = other.filled;
             thickness = other.thickness;
             vertices_processed = other.vertices_processed;
+            centre_count = other.centre_count;
             from_player_pos = other.from_player_pos;
             use_dotted_effect = other.use_dotted_effect;
             anchor_x = other.anchor_x;
@@ -81,6 +83,7 @@ public:
         bool from_player_pos = false;
         bool use_dotted_effect = false;
         unsigned int vertices_processed = 0u;
+        size_t centre_count = 0;
         // Player position this from_player_pos line was last re-anchored to; skips the re-drape while standing still.
         float anchor_x = 0.f;
         float anchor_y = 0.f;

@@ -128,7 +128,9 @@ namespace {
 
     void DrawCard(const MapOverlay::Frame& frame, const PlaybookFile::Card& card)
     {
-        for (const auto& triangle : PlaybookGeometry::BuildCardTriangles(card)) {
+        std::vector<GW::GamePos> outline;
+        const auto pixels_per_gwinch = PlaybookGeometry::CardOutline(card, outline) ? MapOverlay::PixelsPerGameUnit(frame, [](const GW::GamePos& point, GW::Vec2f& out) { return WorldMapWidget::GamePosToWorldMap(point, out); }, outline.front()) : 0.f;
+        for (const auto& triangle : PlaybookGeometry::BuildCardTriangles(card, pixels_per_gwinch > 0.f ? 1.f / pixels_per_gwinch : 0.f)) {
             std::array<ImVec2, 3> screen;
             if (!ProjectTriangle(frame, triangle, screen)) continue;
             frame.draw_list->AddTriangleFilled(screen[0], screen[1], screen[2], card.color);
@@ -159,21 +161,21 @@ namespace {
         ImGui::Checkbox("Show playbooks", &PlaybooksWindow::Instance().draw_on_world_map);
     }
 
-    void AddCardGeometry(std::vector<D3DVertex>& vertices, const PlaybookFile::Card& card)
+    void AddCardGeometry(std::vector<D3DVertex>& vertices, const PlaybookFile::Card& card, const float min_thickness)
     {
-        for (const auto& triangle : PlaybookGeometry::BuildCardTriangles(card)) {
+        for (const auto& triangle : PlaybookGeometry::BuildCardTriangles(card, min_thickness)) {
             for (const auto& corner : triangle.corners) {
                 vertices.emplace_back(corner.x, corner.y, card.color);
             }
         }
     }
 
-    std::vector<D3DVertex> BuildMinimapTriangles()
+    std::vector<D3DVertex> BuildMinimapTriangles(const float min_thickness)
     {
         std::vector<D3DVertex> triangles;
         for (const auto* entry : ApplicablePlaybooks()) {
             for (const auto& card : entry->playbook.cards) {
-                if (card.enabled) AddCardGeometry(triangles, card);
+                if (card.enabled) AddCardGeometry(triangles, card, min_thickness);
             }
         }
         return triangles;
@@ -184,7 +186,8 @@ namespace {
         void RenderMinimap(IDirect3DDevice9* device, const MinimapRenderContext& context) override
         {
             if (!PlaybooksWindow::Instance().draw_on_minimap || context.view_override) return;
-            const auto triangles = BuildMinimapTriangles();
+            const auto pixels_per_gwinch = context.PixelsPerGwinch();
+            const auto triangles = BuildMinimapTriangles(pixels_per_gwinch > 0.f ? 1.f / pixels_per_gwinch : 0.f);
             if (triangles.size() < 3) return;
             const auto identity = DirectX::XMMatrixIdentity();
             device->SetTransform(D3DTS_WORLD, reinterpret_cast<const D3DMATRIX*>(&identity));

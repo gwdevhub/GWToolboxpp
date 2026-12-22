@@ -711,7 +711,7 @@ void CustomRenderer::DrawSettings()
         bool changed = false;
         const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
         ImGui::PushItemWidth(60.f);
-        changed |= ImGui::DragFloat("##hero_flag_thickness", &hero_flag_line_thickness_, 0.1f, 0.1f, 20.f, "%.1fpx");
+        changed |= ImGui::DragFloat("##hero_flag_thickness", &hero_flag_line_thickness_, 0.1f, 1.f, 20.f, "%.1fpx");
         ImGui::PopItemWidth();
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Line thickness (pixels)");
@@ -930,7 +930,7 @@ void CustomRenderer::DrawCustomMarkers(IDirect3DDevice9* device)
         marker.Render(device);
     }
 
-    hero_circles_.Update(color_hero_flags_, hero_flag_line_thickness_, gwinches_per_pixel_);
+    hero_circles_.Update(color_hero_flags_, std::max(1.f, hero_flag_line_thickness_), gwinches_per_pixel_);
     if (GW::HeroFlagArray& flags = GW::GetGameContext()->world->hero_flags; flags.valid()) {
         for (const auto& flag : flags) {
             if (!std::isfinite(flag.flag.x)) continue;
