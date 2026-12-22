@@ -10,6 +10,7 @@ the latest version, go to the [Home Page](./) instead.
 ## Version 8.35
 * [Fix] Title Tracker: the game no longer crashes when the toolbox is reloaded or the widget is switched on or off while title progress updates.
 * [New] [Day and Night](/docs/day_and_night/): a window that replaces the sky and relights the world, with a day and night cycle, clouds, stars, northern lights, haze, sun rays, sun and moon shadows, livelier rivers and lakes, firelight that casts shadows, light from spells, and sharpening. Off by default.
+* [New] [Info](/docs/info/): the Camera section shows the field of view and has a **Copy camera** button that copies the map, camera position, target and field of view as one line.
 * [Fix] Playbooks: instruction entries with Draw on map ticked now show on the minimap, mission map and world map.
 * [New] Line widths on the world map, mission map, quest path and navmesh overlay can be set in gwinches (scales with zoom) or pixels (fixed).
 * [New] Playbooks: direction arrows have an adjustable size and spacing.

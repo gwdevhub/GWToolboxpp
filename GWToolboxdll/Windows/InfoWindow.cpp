@@ -1144,6 +1144,14 @@ void InfoWindow::Draw(IDirect3DDevice9*)
                 InfoField("Position##cam_pos", "%.2f, %.2f, %.2f", cam->position.x, cam->position.y, cam->position.z);
                 InfoField("Target##cam_target", "%.2f, %.2f, %.2f", cam->look_at_target.x, cam->look_at_target.y, cam->look_at_target.z);
                 InfoField("Yaw/Pitch##cam_angle", "%.2f, %.2f", cam->GetCurrentYaw(), cam->pitch);
+                const auto fov_degrees = cam->GetFieldOfView() * 180.f / DirectX::XM_PI;
+                InfoField("Field of view##cam_fov", "%.1f degrees", fov_degrees);
+                if (ImGui::Button("Copy camera##cam_copy")) {
+                    const auto line = std::format("map {} eye {:.2f} {:.2f} {:.2f} target {:.2f} {:.2f} {:.2f} fov {:.1f}", static_cast<uint32_t>(GW::Map::GetMapID()), cam->position.x, cam->position.y, cam->position.z,
+                                                  cam->look_at_target.x, cam->look_at_target.y, cam->look_at_target.z, fov_degrees);
+                    ImGui::SetClipboardText(line.c_str());
+                }
+                ImGui::ShowHelp("Copies the map, camera position, target and field of view as one line of text,\nto note a camera spot or share it with someone.");
             }
         }
         if (settings.show_player && ImGui::CollapsingHeader("Player")) {
