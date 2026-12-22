@@ -849,6 +849,14 @@ namespace {
         GW::PartyMgr::Tick(!GW::PartyMgr::GetIsPlayerTicked());
     }
 
+#ifdef _DEBUG
+    void CHAT_CMD_FUNC(CmdCrash)
+    {
+        volatile int* null_pointer = nullptr;
+        *null_pointer = 0;
+    }
+#endif
+
     void CHAT_CMD_FUNC(CmdCallTarget)
     {
         const auto* target = GW::Agents::GetTarget();
@@ -2746,6 +2754,9 @@ void ChatCommands::Initialize()
         {L"addhero", CmdAddHero},
         {L"leave", CmdLeave},
         {L"custommarker", CmdCustomMarker},
+#ifdef _DEBUG
+        {L"crash", CmdCrash},
+#endif
     };
 
 
