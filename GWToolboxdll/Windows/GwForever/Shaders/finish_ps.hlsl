@@ -90,9 +90,11 @@ float3 sharpen(float3 c, float2 uv)
     return saturate(((n + s + e + w) * weight + c) / (1 + 4 * weight));
 }
 
-float lampLit(float3 c)
+// Bright warm colour only counts as lamplight where a detected light reaches, so pale cloth and stone still go dark.
+float lampLit(float3 c, float3 pointLight, float3 flame)
 {
-    return smoothstep(.62, .95, max(c.r, max(c.g, c.b))) * smoothstep(.10, .34, c.r - c.b);
+    float nearLight = saturate(luminance(pointLight) * 10 + luminance(flame) * 3);
+    return smoothstep(.62, .95, max(c.r, max(c.g, c.b))) * smoothstep(.10, .34, c.r - c.b) * nearLight;
 }
 
 float3 nightLook(float3 c, float3 ray, float3 normal, float smoothness, float dist, float lamp)
@@ -241,7 +243,7 @@ float4 main(float2 pixel : VPOS) : COLOR0
         c -= pointLit;
         float3 lit = c * Tone.rgb * Tone.w;
         lit = lerp(lit, luminance(c) * float3(.90, .958, 1), .29 * Night.y) * (1 - .18 * Night.y);
-        [branch] if (night > 0) lit = lerp(lit, nightLook(c, ray, normal, smoothness, dist, lampLit(c)), night);
+        [branch] if (night > 0) lit = lerp(lit, nightLook(c, ray, normal, smoothness, dist, lampLit(c, pointLight, flame)), night);
         lit = paintLight(lit, luminance(c), warmth, night) + pointLit * Tone.rgb * Tone.w;
         float3 hazed = applyHaze(lit, ray, position.z, dist, warmth, night);
         float emitted = saturate(luminance(flame) * 3);
