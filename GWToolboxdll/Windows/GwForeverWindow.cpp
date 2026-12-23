@@ -358,7 +358,7 @@ namespace {
         ImGui::Checkbox("Light from fires and glows", &lights.enabled);
         ImGui::BeginDisabled(!lights.enabled);
         DrawPercent("Brightness", lights.intensity, 5.f);
-        ImGui::SliderFloat("Firelight reach", &lights.radius, 150.f, 800.f, "%.0f");
+        ImGui::SliderFloat("Light reach", &lights.radius, 150.f, 800.f, "%.0f");
         ImGui::Checkbox("Firelight flicker", &lights.flicker);
         ImGui::SliderInt("Lights at once", &lights.max_lights, 1, static_cast<int>(kMaxPointLights), "%d", ImGuiSliderFlags_AlwaysClamp);
         ImGui::Checkbox("Lights cast shadows", &shadows.light_shadows);

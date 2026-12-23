@@ -5,5 +5,5 @@
 namespace GwForever::EffectLights {
     void BeginFrame(const LightSettings& settings, const EnvironmentState& environment, const CameraBasis* camera);
     void Observe(IDirect3DDevice9* device, const DrawSetup& state);
-    void Collect(std::vector<PointLight>* out);
+    void Collect(std::vector<Emitter>* out);
 } // namespace GwForever::EffectLights

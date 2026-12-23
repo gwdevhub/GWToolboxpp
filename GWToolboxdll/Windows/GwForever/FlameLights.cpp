@@ -16,9 +16,12 @@ namespace {
     constexpr uint64_t kForgetMs = 30000;
     constexpr uint64_t kVanishMs = 4000;
     constexpr size_t kMaxTracked = 48;
+    constexpr uint64_t kCarriedForgetMs = 250;
     struct TrackedFlame {
         Vector3 position;
         Rgb color;
+        float size = 0.f;
+        float strength = 0.f;
         uint64_t first_seen = 0;
         uint64_t last_seen = 0;
         uint32_t hits = 0;
@@ -31,6 +34,14 @@ namespace {
     bool active = false;
     uint64_t now = 0;
     std::vector<TrackedFlame> flames;
+    struct CarriedFlame {
+        Vector3 position;
+        Rgb color;
+        float size = 0.f;
+        float strength = 0.f;
+        uint64_t last_seen = 0;
+    };
+    std::unordered_map<uint64_t, CarriedFlame> carried;
     std::unordered_map<IDirect3DVertexShader9*, bool> clip_shaders;
     GW::Constants::MapID map_id = static_cast<GW::Constants::MapID>(0);
 
@@ -81,28 +92,33 @@ namespace {
         return result;
     }
 
-    bool WarmTextureColor(IDirect3DDevice9* device, const DrawSetup& state, Rgb* color)
+    bool WarmTexture(IDirect3DDevice9* device, const DrawSetup& state, Rgb* color, float* strength)
     {
         TextureSample sample;
         if (!TextureEmission::MeasureBound(device, state.UsesTextureAlpha(), &sample) || sample.bright_weight <= .2f || !IsWarm(sample.bright.r, sample.bright.g, sample.bright.b)) return false;
         *color = Scale(sample.bright, 1.f / Peak(sample.bright));
+        *strength = sample.lit_strength;
         return true;
     }
 
-    void Track(const Vector3& position, const Rgb& color)
+    void Track(const MapModels::FlameSource& source, const Rgb& color, const float strength)
     {
+        const auto& position = source.position;
         for (auto& flame : flames) {
             const auto d = flame.position - position;
             if (Dot(d, d) > kMergeDistance * kMergeDistance) continue;
+            // Particles spread and fade, so a flame's size and strength are smoothed like its position.
             flame.position = flame.position + (position - flame.position) * .1f;
             flame.color = Mix(flame.color, color, .1f);
+            flame.size = std::lerp(flame.size, source.size, .1f);
+            flame.strength = std::lerp(flame.strength, strength, .1f);
             flame.last_seen = now;
             ++flame.hits;
             return;
         }
         if (flames.size() >= kMaxTracked) return;
         const auto phase = std::fmod(std::abs(position.x * .0137f + position.y * .0071f), 6.2831853f);
-        flames.push_back({position, color, now, now, 1, phase});
+        flames.push_back({position, color, source.size, strength, now, now, 1, phase});
     }
 
     bool IsSettled(const TrackedFlame& flame) { return flame.hits >= kSettleHits && flame.last_seen - flame.first_seen >= kSettleMs; }
@@ -131,6 +147,7 @@ namespace GwForever::FlameLights {
         if (map_id != environment.map_id) {
             map_id = environment.map_id;
             flames.clear();
+            carried.clear();
         }
         if (!active) return;
         camera = *next_camera;
@@ -149,27 +166,37 @@ namespace GwForever::FlameLights {
     {
         if (!active || batch.primitives < 2 || !IsAdditiveParticle(state)) return;
         if (!CoversScreen(device, width, height)) return;
-        Vector3 position;
         Rgb color;
-        if (!HasClipTransform(device) || !WarmTextureColor(device, state, &color) || !MapModels::CurrentFlamePosition(&position)) return;
-        const auto to_eye = position - camera.eye;
+        auto strength = 0.f;
+        MapModels::FlameSource source;
+        if (!HasClipTransform(device) || !WarmTexture(device, state, &color, &strength) || !MapModels::CurrentFlame(&source)) return;
+        const auto to_eye = source.position - camera.eye;
         if (Dot(to_eye, to_eye) > kDrawDistance * kDrawDistance) return;
-        Track(position, color);
+        if (!source.carried) {
+            Track(source, color, strength);
+            return;
+        }
+        auto& flame = carried[source.key];
+        const auto first = flame.last_seen == 0;
+        flame.position = source.position;
+        flame.color = first ? color : Mix(flame.color, color, .1f);
+        flame.size = first ? source.size : std::lerp(flame.size, source.size, .1f);
+        flame.strength = first ? strength : std::lerp(flame.strength, strength, .1f);
+        flame.last_seen = now;
     }
 
-    void Collect(std::vector<PointLight>* out)
+    void Collect(std::vector<Emitter>* out)
     {
         if (!active) return;
-        const auto seconds = static_cast<double>(now) * .001;
-        const auto boost = Lights::SceneBoost(environment);
         for (const auto& flame : flames) {
             const auto d = flame.position - camera.eye;
             const auto distance = std::sqrt(Dot(d, d));
             if (!IsSettled(flame) || distance >= kDrawDistance) continue;
-            const auto flicker = settings.flicker ? 1.f + .045f * static_cast<float>(std::sin(9.7 * seconds + flame.phase)) + .025f * static_cast<float>(std::sin(17.3 * seconds + 1.7 * flame.phase)) : 1.f;
             const auto fade = 1.f - Saturate((distance - kDrawDistance * .8f) / (kDrawDistance * .2f));
-            out->push_back({flame.position, settings.radius, flame.color, settings.intensity * flicker * fade * boost, .4f, true});
+            out->push_back({flame.position, flame.size, flame.color, flame.strength * fade, true, false, true, flame.phase});
         }
+        std::erase_if(carried, [](const auto& entry) { return now - entry.second.last_seen > kCarriedForgetMs; });
+        for (const auto& [key, flame] : carried) out->push_back({flame.position, flame.size, flame.color, flame.strength, false, true, true, static_cast<float>(key % 628) * .01f});
     }
 
     void Release()
@@ -177,6 +204,7 @@ namespace GwForever::FlameLights {
         for (const auto& shader : clip_shaders | std::views::keys) shader->Release();
         clip_shaders.clear();
         flames.clear();
+        carried.clear();
         active = false;
     }
 

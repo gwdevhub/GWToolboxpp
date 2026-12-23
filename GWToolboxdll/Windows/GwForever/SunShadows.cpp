@@ -27,6 +27,8 @@ namespace {
     constexpr float kSwayReach = 1024.f;
     constexpr size_t kLightSlots = 4;
     constexpr float kLightNear = 10.f, kLightActorReach = 160.f, kLightOwnReach = 48.f, kLightMatch = 24.f;
+    // A fire's reach follows its smoothed flame size, which drifts a little every frame.
+    constexpr float kLightRadiusMatch = .15f;
 
     struct Matrix {
         std::array<float, 16> m = {1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f};
@@ -399,7 +401,7 @@ namespace {
         for (const auto& light : shadow_lights | std::views::filter(&PointLight::fixed) | std::views::take(kLightSlots)) {
             const auto found = std::ranges::find_if(light_slots, [&](const LightSlot& slot) {
                 const auto d = slot.position - light.position;
-                return slot.used && slot.radius == light.radius && Dot(d, d) < kLightMatch * kLightMatch;
+                return slot.used && std::abs(slot.radius - light.radius) < slot.radius * kLightRadiusMatch && Dot(d, d) < kLightMatch * kLightMatch;
             });
             if (found == light_slots.end()) unplaced.push_back(&light);
             else kept[static_cast<size_t>(found - light_slots.begin())] = true;

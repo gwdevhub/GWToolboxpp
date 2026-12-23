@@ -179,6 +179,7 @@ namespace {
     uint32_t frames_since_check = kCheckFrames;
     uint32_t frames_since_agents = kAgentCheckFrames;
     std::vector<uint32_t> agent_owners, next_agent_owners;
+    std::unordered_set<uint32_t> agent_render_models, next_agent_render_models;
     std::unordered_map<uint32_t, SkinnedMesh> agent_meshes;
     std::unordered_map<uint64_t, SkinnedMesh> skinned_by_data;
     uint32_t mesh_build_frame = 0, mesh_builds_this_frame = 0;
@@ -186,7 +187,7 @@ namespace {
     std::unordered_map<uint32_t, AgentGlow> agent_glows;
     std::vector<PlacedGlow> map_glows;
     std::unordered_map<uint64_t, IDirect3DTexture9*> blit_copies;
-    std::unordered_map<uint32_t, Vector3> flame_positions;
+    std::unordered_map<uint32_t, MapModels::FlameSource> flame_shapes;
     std::unordered_map<uint32_t, uint32_t> agent_posed_frame;
     struct PosedPart {
         Submesh submesh;
@@ -294,7 +295,7 @@ namespace {
         agent_posed_frame.clear();
         posed_agents.clear();
         posed_agents_frame = 0;
-        flame_positions.clear();
+        flame_shapes.clear();
         pending_cutouts.clear();
         full = false;
         ++generation;
@@ -897,9 +898,21 @@ namespace {
     void RefreshAgents()
     {
         next_agent_owners.assign(next_agent_owners.size(), 0);
+        next_agent_render_models.clear();
+        const auto add_render_model = [](const uintptr_t handle_record) {
+            const auto model = ModelFromHandle(reinterpret_cast<const void*>(handle_record));
+            const auto handle = model ? model->gr_model : nullptr;
+            if (!handle || handle->key != kRenderModelKey) return;
+            const auto render_model = static_cast<const GW::GrModel*>(handle->object);
+            if (render_model && render_model->type == kModelType) next_agent_render_models.insert(render_model->id);
+        };
         if (const auto agents = GW::Agents::GetAgentArray()) {
             for (const auto agent : *agents) {
                 if (!agent) continue;
+                add_render_model(agent->model_handle);
+                if (const auto living = agent->GetAsAgentLiving(); living && living->equip && *living->equip) {
+                    for (const auto link : (*living->equip)->link_model_handles) add_render_model(reinterpret_cast<uintptr_t>(link));
+                }
                 ForEachAgentGeometry(*agent, [&](const GW::Model&, const GW::ModelGeometry& geometry) {
                     for (uint32_t lod = 0; lod < kLods; ++lod) {
                         for (uint32_t i = 0; i < geometry.record_count; ++i) {
@@ -913,6 +926,7 @@ namespace {
             }
         }
         agent_owners.swap(next_agent_owners);
+        agent_render_models.swap(next_agent_render_models);
         std::erase_if(agent_poses, [](const auto& pose) { return frame - pose.second.frame > kForgetPoseFrames; });
         std::erase_if(agent_glows, [](const auto& glow) { return frame - glow.second.frame > kForgetPoseFrames; });
     }
@@ -1167,6 +1181,7 @@ namespace GwForever::MapModels {
             map_id = next_map;
             geoset_ids.clear();
             agent_owners.clear();
+            agent_render_models.clear();
             ClearCasters();
             geometries_deferred = 0;
             signature = 0;
@@ -1208,34 +1223,38 @@ namespace GwForever::MapModels {
     }
 
     // Only map objects burn: a skill's warm particles at a standing character would otherwise settle into a fire.
-    bool CurrentFlamePosition(Vector3* position)
+    bool CurrentFlame(FlameSource* out)
     {
         if (const auto command = CurrentCommand(kDrawGeosetCommand)) {
             if (!map_render_models.contains(command[2])) return false;
             Vector3 low, high;
             if (!GeosetBounds(command, &low, &high)) return false;
-            *position = {(low.x + high.x) * .5f, (low.y + high.y) * .5f, low.z + (high.z - low.z) * .25f};
-            flame_positions[command[2]] = *position;
+            const auto extent = high - low;
+            *out = {{(low.x + high.x) * .5f, (low.y + high.y) * .5f, low.z + (high.z - low.z) * .25f}, std::sqrt(Dot(extent, extent)) * .5f};
+            flame_shapes[command[2]] = *out;
             return true;
         }
         const auto command = CurrentCommand(kDrawParticlesCommand);
-        if (!command || !map_render_models.contains(command[2])) return false;
+        if (!command) return false;
+        const auto carried = agent_render_models.contains(command[2]);
+        if (!carried && !map_render_models.contains(command[2])) return false;
         const auto model = LiveObject<GW::GrModel>(IdManager(kModelType), command[2], kModelType);
         if (model && model->submodels && command[3] < model->submodel_count) {
-            const auto& middle = model->submodels[command[3]].center;
-            if (middle.x != 0.f || middle.y != 0.f) {
-                *position = {middle.x, middle.y, middle.z};
+            const auto& submodel = model->submodels[command[3]];
+            if (submodel.visible && (submodel.center.x != 0.f || submodel.center.y != 0.f)) {
+                *out = {{submodel.center.x, submodel.center.y, submodel.center.z}, submodel.radius, static_cast<uint64_t>(command[2]) << 32 | command[3], carried};
                 return true;
             }
         }
-        if (const auto known = flame_positions.find(command[2]); known != flame_positions.end()) {
-            *position = known->second;
+        if (carried) return false;
+        if (const auto known = flame_shapes.find(command[2]); known != flame_shapes.end()) {
+            *out = known->second;
             return true;
         }
         LiveBones bones;
         if (!ModelBones(command[2], 0, &bones) || !bones.fresh) return false;
         const auto& root = bones.first->rows;
-        *position = {root[3], root[7], root[11] - kFlameLift};
+        *out = {{root[3], root[7], root[11] - kFlameLift}, kFlameLift};
         return true;
     }
 

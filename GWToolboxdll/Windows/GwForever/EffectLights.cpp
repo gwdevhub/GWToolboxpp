@@ -8,11 +8,7 @@ namespace {
     using namespace GwForever;
 
     constexpr float kReach = 2400.f;
-    constexpr float kMinRadius = 220.f;
-    constexpr float kMaxRadius = 450.f;
-    constexpr float kRadiusPerBound = 1.5f;
-    constexpr float kGain = 1.6f;
-    constexpr float kMaxStrength = .8f;
+    constexpr float kMaxStrength = 1.5f;
     constexpr float kMinEmission = .01f;
     constexpr DWORD kForgetAfterMs = 3000;
     constexpr size_t kMaxParts = 256;
@@ -20,6 +16,7 @@ namespace {
     struct Part {
         MapModels::EffectPart id;
         Rgb texture;
+        float lit_strength = 0.f;
         float scale = 1.f;
         bool color_from_factor = false;
         bool alpha_from_factor = false;
@@ -31,6 +28,7 @@ namespace {
         Vector3 weighted_center;
         float weight = 0.f;
         float radius = 0.f;
+        float strength = 0.f;
         Rgb emitted;
     };
 
@@ -66,13 +64,12 @@ namespace {
         }
     }
 
-    Rgb Emitted(const Part& part, const uint32_t color)
+    Rgb Tint(const Part& part, const uint32_t color)
     {
         const auto channel = [](const uint32_t value, const int shift) { return ((value >> shift) & 0xff) / 255.f; };
         const auto alpha = part.alpha_from_factor ? channel(color, 24) : 1.f;
         const Rgb tint = part.color_from_factor ? Rgb{channel(color, 16), channel(color, 8), channel(color, 0)} : Rgb{1.f, 1.f, 1.f};
-        const auto scale = part.scale * alpha;
-        return {part.texture.r * tint.r * scale, part.texture.g * tint.g * scale, part.texture.b * tint.b * scale};
+        return Scale(tint, part.scale * alpha);
     }
 } // namespace
 
@@ -107,10 +104,11 @@ namespace GwForever::EffectLights {
         part.drawn_at = now;
         if (parts.size() >= kMaxParts || !ReadStage(device, state.source, &part) || !TextureEmission::MeasureBound(device, state.UsesTextureAlpha(), &sample)) return;
         part.texture = sample.mean;
+        part.lit_strength = sample.lit_strength;
         parts.push_back(part);
     }
 
-    void Collect(std::vector<PointLight>* out)
+    void Collect(std::vector<Emitter>* out)
     {
         if (!active || parts.empty()) return;
         std::vector<Effect> effects;
@@ -119,23 +117,25 @@ namespace GwForever::EffectLights {
             Vector3 center;
             float radius = 0.f;
             if (!MapModels::ReadEffectPart(part.id, &color, &center, &radius)) return true;
-            const auto emitted = Emitted(part, color);
+            const auto tint = Tint(part, color);
+            const Rgb emitted = {part.texture.r * tint.r, part.texture.g * tint.g, part.texture.b * tint.b};
             const auto peak = Peak(emitted);
             const auto to_eye = center - eye;
             if (peak < kMinEmission || Dot(to_eye, to_eye) > kReach * kReach) return false;
+            // The animated colour scales how strongly the texture shines; the texture's lit share sets how strong that is.
+            const auto strength = part.lit_strength * Peak(tint);
             auto effect = std::ranges::find(effects, part.id.model, &Effect::model);
             if (effect == effects.end()) effect = effects.insert(effects.end(), {part.id.model});
             effect->weighted_center = effect->weighted_center + center * peak;
             effect->weight += peak;
             effect->radius = std::max(effect->radius, radius);
+            effect->strength += strength;
             effect->emitted = {effect->emitted.r + emitted.r, effect->emitted.g + emitted.g, effect->emitted.b + emitted.b};
             return false;
         });
-        const auto boost = Lights::SceneBoost(environment);
         for (const auto& effect : effects) {
-            const auto peak = Peak(effect.emitted);
-            const auto radius = std::clamp(effect.radius * kRadiusPerBound, kMinRadius, kMaxRadius);
-            out->push_back({effect.weighted_center * (1.f / effect.weight), radius, Scale(effect.emitted, 1.f / peak), settings.intensity * kGain * std::min(peak, kMaxStrength) * boost});
+            const auto hue = Scale(effect.emitted, 1.f / Peak(effect.emitted));
+            out->push_back({effect.weighted_center * (1.f / effect.weight), effect.radius, hue, std::min(effect.strength, kMaxStrength)});
         }
     }
 } // namespace GwForever::EffectLights

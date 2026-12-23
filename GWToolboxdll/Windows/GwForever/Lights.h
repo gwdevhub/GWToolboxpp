@@ -26,11 +26,22 @@ namespace GwForever {
         bool fixed = false;
     };
 
+    // Anything that gives off light: a flame, a glowing part of a model or a spell effect, described by what it is, not where it came from.
+    struct Emitter {
+        Vector3 position;
+        float size = 0.f;
+        Rgb color;
+        float strength = 0.f;
+        bool fixed = false;
+        bool attached = false;
+        bool flickers = false;
+        float phase = 0.f;
+    };
+
     constexpr size_t kMaxPointLights = 8;
 
     namespace Lights {
         void BeginFrame(const LightSettings& settings, const EnvironmentState& environment, const CameraBasis* camera);
-        [[nodiscard]] float SceneBoost(const EnvironmentState& environment);
         void Collect(std::vector<PointLight>* out);
         void Release();
     } // namespace Lights

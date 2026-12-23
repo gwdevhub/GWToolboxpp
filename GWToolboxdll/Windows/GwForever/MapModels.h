@@ -10,7 +10,14 @@ namespace GwForever::MapModels {
     using CasterFilter = std::function<bool(const Vector3& center, float radius)>;
 
     void BeginFrame(GW::Constants::MapID map_id);
-    [[nodiscard]] bool CurrentFlamePosition(Vector3* position);
+    struct FlameSource {
+        Vector3 position;
+        float size = 0.f;
+        uint64_t key = 0;
+        // On a character's own body or equipment; spell effects are separate models and never count.
+        bool carried = false;
+    };
+    [[nodiscard]] bool CurrentFlame(FlameSource* out);
     [[nodiscard]] bool CurrentCameraClip(std::array<float, 16>* clip);
     [[nodiscard]] uint32_t GetGeneration();
     using AgentFilter = std::function<bool(const Vector3& position)>;
