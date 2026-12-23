@@ -1,0 +1,9 @@
+#pragma once
+
+namespace GwForever::Gloss {
+    void BeginFrame(bool active);
+    [[nodiscard]] bool Wants(IDirect3DDevice9* device);
+    void Capture(IDirect3DDevice9* device, UINT width, UINT height, const std::function<void()>& draw);
+    [[nodiscard]] IDirect3DTexture9* GetMask();
+    void ReleaseDeviceResources();
+} // namespace GwForever::Gloss

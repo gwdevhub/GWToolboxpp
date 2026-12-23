@@ -79,6 +79,7 @@ namespace {
         add("spell_lights", lights.effects);
         add("glow_lights", lights.glowing);
         add("light_glow", lights.glow);
+        add("shiny_highlights", lights.highlights);
         add("fire_shadows", shadows.light_shadows);
         add("sharpening", image.sharpen);
         add("sharpening_strength", image.sharpen_strength);
@@ -107,6 +108,7 @@ namespace {
         lights.radius = std::clamp(lights.radius, 150.f, 800.f);
         lights.intensity = std::clamp(lights.intensity, 0.f, 5.f);
         lights.glow = std::clamp(lights.glow, 0.f, 1.f);
+        lights.highlights = std::clamp(lights.highlights, 0.f, 2.f);
         lights.max_lights = std::clamp(lights.max_lights, 1, static_cast<int>(kMaxPointLights));
         shadows.strength = std::clamp(shadows.strength, 0.f, 1.f);
         shadows.shade_tint = std::clamp(shadows.shade_tint, 0.f, 1.f);
@@ -363,6 +365,8 @@ namespace {
         ImGui::Checkbox("Light from glowing effects", &lights.effects);
         ImGui::Checkbox("Light from glowing equipment and objects", &lights.glowing);
         DrawPercent("Glow around flames and spells", lights.glow);
+        DrawPercent("Highlights on shiny equipment", lights.highlights, 2.f);
+        ImGui::ShowHelp("Parts the game draws as reflective, such as polished weapons and armour, catch sharp highlights from fires, glows, the sun and the moon.");
         ImGui::ShowHelp("Fires, torches and glowing spell effects bloom softly into their surroundings.");
         ImGui::EndDisabled();
         if (lights.enabled && IsRendering()) {

@@ -4,6 +4,7 @@ sampler2D Radiance : register(s2);
 sampler2D PointLight : register(s3);
 sampler2D LightMask : register(s4);
 sampler2D Bloom : register(s5);
+sampler2D Gloss : register(s6);
 
 #include "view.hlsli"
 float4 Light : register(c4);
@@ -36,9 +37,9 @@ float3 readScene(float2 uv)
     return tex2Dlod(Scene, float4(uv, 0, 0)).rgb;
 }
 
-float3 pointAt(float2 uv, float2 pixel)
+float4 pointAt(float2 uv, float2 pixel)
 {
-    [branch] if (PointLights.x > .5 && all(pixel >= PointBounds.xy) && all(pixel < PointBounds.zw)) return tex2Dlod(PointLight, float4(uv, 0, 0)).rgb;
+    [branch] if (PointLights.x > .5 && all(pixel >= PointBounds.xy) && all(pixel < PointBounds.zw)) return tex2Dlod(PointLight, float4(uv, 0, 0));
     return 0;
 }
 
@@ -215,7 +216,8 @@ float4 main(float2 pixel : VPOS) : COLOR0
     float3 c = unlit;
     float4 mask = 1;
     float3 flame = 0;
-    float3 pointLight = pointAt(uv, pixel);
+    float4 pointSample = pointAt(uv, pixel);
+    float3 pointLight = pointSample.rgb;
     [branch] if (PointLights.z > .5) mask = tex2Dlod(LightMask, float4(uv, 0, 0));
     [branch] if (Detail.w > .5) flame = tex2Dlod(Radiance, float4(uv, 0, 0)).rgb;
     [branch] if (Detail.x > 0) c = lerp(sharpen(c, uv), c, sky);
@@ -244,6 +246,16 @@ float4 main(float2 pixel : VPOS) : COLOR0
         float3 hazed = applyHaze(lit, ray, position.z, dist, warmth, night);
         float emitted = saturate(luminance(flame) * 3);
         c = lerp(hazed, original, emitted);
+    }
+    [branch] if (PointLights.w > 0 && sky < .5) {
+        float gloss = tex2Dlod(Gloss, float4(uv, 0, 0)).r;
+        [branch] if (gloss > 0) {
+            float3 tint = pointLight / max(.001, max(pointLight.r, max(pointLight.g, pointLight.b)));
+            float sunlit = smoothstep(.55, .95, luminance(mask.rgb));
+            float glint = pow(saturate(dot(reflect(ray, normal), Light.xyz)), 16) * sunlit * 1.5;
+            float3 skyLight = lerp(float3(1, .95, .85) * Light.w * (1 - night), float3(.55, .72, 1) * saturate(Moon.x * 2), night);
+            c += gloss * PointLights.w * (pointSample.a * tint + glint * skyLight);
+        }
     }
     [branch] if (Shaft.z > 0) c = lightShafts(c, uv, ray, dist, sky);
     [branch] if (Detail.z > .5) c = grade(c);

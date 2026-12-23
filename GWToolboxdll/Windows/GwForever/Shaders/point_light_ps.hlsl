@@ -1,6 +1,7 @@
 sampler2D Depth : register(s0);
 sampler2D SceneryShadow : register(s1);
 sampler2D ActorShadow : register(s2);
+sampler2D Gloss : register(s3);
 
 #include "view.hlsli"
 float4 DepthRange : register(c6);
@@ -91,6 +92,13 @@ float4 main(float2 pixel : VPOS) : COLOR0
     float falloff = edge * edge / (1 + 16 * d2 / r2);
     // Wrapping the light past the terminator keeps neighbouring flat-shaded triangles from stepping.
     float visible = saturate((cosine + Shape.x) / (1 + Shape.x));
-    [branch] if (ShadowSlot.x > .5 && visible > 0) visible *= ShadowVisibility(position, normal);
-    return float4(Radiance.rgb * (Radiance.w * falloff * visible), 0);
+    float shadow = 1;
+    [branch] if (ShadowSlot.x > .5 && visible > 0) shadow = ShadowVisibility(position, normal);
+    float highlight = 0;
+    [branch] if (Shape.y > 0) {
+        float gloss = tex2Dlod(Gloss, float4(uv, 0, 0)).r;
+        float3 halfway = normalize(direction - normalize(view));
+        highlight = gloss * pow(saturate(dot(normal, halfway)), 20) * saturate(dot(normal, direction) * 4) * shadow * Shape.y * 6;
+    }
+    return float4(Radiance.rgb * (Radiance.w * falloff * visible * shadow), Radiance.w * falloff * highlight * max(Radiance.r, max(Radiance.g, Radiance.b)));
 }

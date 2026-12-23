@@ -14,6 +14,7 @@
 #include <Windows/GwForever/SceneRenderer.h>
 #include <Windows/GwForever/SkyTextures.h>
 #include <Windows/GwForever/Glow.h>
+#include <Windows/GwForever/Gloss.h>
 #include <Windows/GwForever/Lights.h>
 #include <Windows/GwForever/MapModels.h>
 #include <Windows/GwForever/EffectLights.h>
@@ -79,6 +80,7 @@ namespace {
     EnvironmentSettings environment_settings;
     ImageSettings image_settings;
     EnvironmentState environment;
+    float highlight_strength = 0.f;
 
     void ReleaseDeviceResources()
     {
@@ -88,6 +90,7 @@ namespace {
         ReleaseObject(world_depth.game_surface);
         water_depth.Release();
         Glow::ReleaseDeviceResources();
+        Gloss::ReleaseDeviceResources();
         water_depth_drawn = false;
         width = height = 0;
         depth_is_ready = world_drawn = false;
@@ -458,6 +461,8 @@ namespace {
         FillView(camera, c);
         c.depth_range = {depth_scale, depth_scale * z_near, 0.f, 0.f};
         BindTexture(device, 0, world_depth.texture, D3DTEXF_POINT);
+        const auto gloss = Gloss::GetMask();
+        BindTexture(device, 3, gloss, D3DTEXF_POINT);
         device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
         device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
         device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
@@ -480,6 +485,7 @@ namespace {
             point_light_bounds = all;
         }
         device->SetRenderState(D3DRS_SCISSORTESTENABLE, TRUE);
+        device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xf);
         device->SetPixelShader(light_shader);
         for (size_t i = 0; i < count; ++i) {
             if (!visible[i]) continue;
@@ -487,7 +493,7 @@ namespace {
             const auto center = ZUp(light.position - camera.eye);
             c.light = Pack(center, light.radius);
             c.radiance = Pack(light.color, light.gain);
-            c.shape = {light.wrap, 0.f, 0.f, 0.f};
+            c.shape = {light.wrap, gloss ? highlight_strength : 0.f, 0.f, 0.f};
             std::array<float, 12> shadow{};
             if (light.fixed) SunShadows::LightShadowFor(camera, light.position, &shadow);
             std::ranges::copy(shadow, &c.shadow_slot.x);
@@ -496,6 +502,8 @@ namespace {
             DrawFullscreen(device, 0.f);
         }
         device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+        device->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
+        device->SetTexture(3, nullptr);
         if (mask) {
             device->SetRenderTarget(0, mask);
             ReleaseObject(mask);
@@ -541,12 +549,15 @@ namespace {
         auto constants = BuildFinishConstants(camera);
         constants.point_lights.y = bloom ? 1.f : 0.f;
         constants.point_lights.z = scene_lit ? 1.f : 0.f;
+        const auto gloss = Gloss::GetMask();
+        constants.point_lights.w = gloss ? highlight_strength : 0.f;
         BindTexture(device, 0, unlit.texture, D3DTEXF_POINT);
         BindTexture(device, 1, world_depth.texture, D3DTEXF_POINT);
         BindTexture(device, 2, Glow::GetRadiance(), D3DTEXF_POINT);
         BindTexture(device, 3, point_lights_drawn ? point_light.texture : nullptr, D3DTEXF_POINT);
         BindTexture(device, 4, scene_lit ? light_mask.texture : nullptr, D3DTEXF_POINT);
         BindTexture(device, 5, bloom, D3DTEXF_LINEAR);
+        BindTexture(device, 6, gloss, D3DTEXF_POINT);
         device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
         device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
         device->SetPixelShader(finish_shader);
@@ -578,7 +589,7 @@ namespace {
         set_depth.original(device, nullptr);
         const auto scene_lit = LightScene(device, camera);
         DrawFinish(device, camera, scene_lit, Glow::Blur(device));
-        for (auto stage = 0u; stage < 6; ++stage) device->SetTexture(stage, nullptr);
+        for (auto stage = 0u; stage < 7; ++stage) device->SetTexture(stage, nullptr);
         saved_state->Apply();
         set_depth.original(device, game_depth);
         ReleaseObject(game_depth);
@@ -619,6 +630,7 @@ namespace {
         auto is_water = false;
         auto skip = false;
         auto glow = false;
+        auto gloss = false;
         auto soft_cutout = false;
         DWORD cutout_reference = 0;
         IDirect3DPixelShader9* game_pixel_shader = nullptr;
@@ -635,6 +647,7 @@ namespace {
                 const auto agent_draw = world_drawn && !is_water && depth_bound && MapModels::ObserveDraw(device, state);
                 const auto emissive = agent_draw && state.Additive();
                 glow = world_drawn && !is_water && Glow::Wants(device, state, width, height, emissive) && (emissive ? IsDrawingAtScreenSize(device) : IsDrawingToBackBuffer(device));
+                gloss = world_drawn && !is_water && depth_bound && Gloss::Wants(device) && IsDrawingToBackBuffer(device);
                 if (world_drawn && !is_water) {
                     if (!agent_draw && depth_bound) EffectLights::Observe(device, state);
                     FlameLights::Observe(device, state, batch, width, height);
@@ -673,6 +686,11 @@ namespace {
         if (glow && SUCCEEDED(result)) {
             rendering = true;
             Glow::Capture(device, width, height, [&] { call(); });
+            rendering = false;
+        }
+        if (gloss && SUCCEEDED(result)) {
+            rendering = true;
+            Gloss::Capture(device, width, height, [&] { call(); });
             rendering = false;
         }
         if (unshadowed) device->SetPixelShader(game_pixel_shader);
@@ -835,6 +853,8 @@ namespace GwForever::SceneRenderer {
         const auto has_camera = frame_camera_valid;
         Lights::BeginFrame(lights, environment, has_camera ? &camera : nullptr);
         Glow::BeginFrame(lights, environment.active && lights.enabled);
+        highlight_strength = lights.highlights;
+        Gloss::BeginFrame(environment.active && highlight_strength > 0.f);
         SunShadows::BeginFrame(shadows, environment, has_camera ? &camera : nullptr);
         composed = !in_world;
     }

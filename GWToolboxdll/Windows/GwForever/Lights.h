@@ -13,6 +13,7 @@ namespace GwForever {
         bool effects = true;
         bool glowing = true;
         float glow = .8f;
+        float highlights = 1.f;
     };
 
     struct PointLight {
