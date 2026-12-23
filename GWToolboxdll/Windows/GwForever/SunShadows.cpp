@@ -19,6 +19,8 @@ namespace {
     constexpr float kSceneCameraReach = 3000.f;
     constexpr UINT kCharacterSize = 2048;
     constexpr float kLightDepth = 4000.f;
+    constexpr float kFarHalf = 10000.f;
+    constexpr float kFarDepth = 14000.f;
     // Our terrain mesh is coarser than the game's and pokes above it in places; this keeps gentle ground from shadowing itself.
     constexpr float kTerrainLift = 16.f;
     constexpr float kCharacterReach = 900.f;
@@ -33,6 +35,7 @@ namespace {
     struct LightView {
         Vector3 center, right, up, forward, sun;
         float half = 0.f;
+        float depth = kLightDepth;
         Matrix game;
         std::array<float, 12> eye_rows = {};
     };
@@ -70,15 +73,16 @@ namespace {
 
     std::unordered_map<IDirect3DPixelShader9*, IDirect3DPixelShader9*> unshadowed_terrain;
 
-    ShadowMap world_map, character_map, sway_map;
+    ShadowMap world_map, character_map, sway_map, far_map;
     UINT requested_size = 0;
     IDirect3DPixelShader9* apply_shader = nullptr;
     bool failed = false;
 
-    LightView world_view, character_view, sway_view;
+    LightView world_view, character_view, sway_view, far_view;
     CameraBasis drawn_camera, frame_camera;
     bool drawn_camera_valid = false;
-    uint32_t map_generation = 0, fire_map_generation = 0;
+    uint32_t map_generation = 0, fire_map_generation = 0, far_generation = 0;
+    bool far_valid = false, far_pending = false;
     bool world_valid = false, world_pending = false, character_fitted = false, character_valid = false, sway_valid = false;
 
     std::vector<PointLight> fire_lights;
@@ -180,9 +184,10 @@ namespace {
         return true;
     }
 
-    LightView MakeLightView(const Vector3& center, const float half, const UINT size)
+    LightView MakeLightView(const Vector3& center, const float half, const UINT size, const float depth = kLightDepth)
     {
         LightView view;
+        view.depth = depth;
         view.sun = sun;
         view.forward = sun * -1.f;
         const Vector3 hint = std::abs(view.forward.z) > .99f ? Vector3{1.f, 0.f, 0.f} : Vector3{0.f, 0.f, 1.f};
@@ -200,7 +205,7 @@ namespace {
         };
         row(0, view.right, 1.f / half, 0.f);
         row(1, view.up, 1.f / half, 0.f);
-        row(2, view.forward, .5f / kLightDepth, .5f);
+        row(2, view.forward, .5f / depth, .5f);
         view.game.m[12] = view.game.m[13] = view.game.m[14] = 0.f;
         view.game.m[15] = 1.f;
         return view;
@@ -208,7 +213,7 @@ namespace {
 
     void FillEyeRows(LightView& view, const Vector3& eye)
     {
-        const std::array<std::pair<Vector3, float>, 3> axes = {std::pair{view.right, 1.f / view.half}, std::pair{view.up, 1.f / view.half}, std::pair{view.forward, .5f / kLightDepth}};
+        const std::array<std::pair<Vector3, float>, 3> axes = {std::pair{view.right, 1.f / view.half}, std::pair{view.up, 1.f / view.half}, std::pair{view.forward, .5f / view.depth}};
         for (auto i = 0; i < 3; ++i) {
             const auto& [axis, scale] = axes[i];
             view.eye_rows[i * 4 + 0] = axis.x * scale;
@@ -251,7 +256,8 @@ namespace {
         ReleaseMap(world_map);
         ReleaseMap(character_map);
         ReleaseMap(sway_map);
-        world_valid = false;
+        ReleaseMap(far_map);
+        world_valid = far_valid = false;
         world_pending = true;
         requested_size = wanted;
         for (auto size = wanted; size >= 2048u; size /= 2) {
@@ -260,7 +266,10 @@ namespace {
         }
         const auto created = world_map.size && CreateMap(device, world_map.size, world_map.size, &character_map) && CreateMap(device, kCharacterSize, kCharacterSize, &sway_map) &&
                              (apply_shader || SUCCEEDED(device->CreatePixelShader(reinterpret_cast<const DWORD*>(sun_shadow_ps), &apply_shader)));
-        if (created) return true;
+        if (created) {
+            if (!CreateMap(device, world_map.size, world_map.size, &far_map)) ReleaseMap(far_map);
+            return true;
+        }
         SunShadows::ReleaseDeviceResources();
         failed = true;
         return false;
@@ -464,6 +473,28 @@ namespace {
         world_valid = true;
     }
 
+    void RebuildFarMap(IDirect3DDevice9* device)
+    {
+        far_view = MakeLightView(focus, kFarHalf, far_map.size, kFarDepth);
+        const MapDraw draw(device, far_map, .00008f);
+        draw.Clear(WholeMap(far_map));
+        const auto& view = far_view;
+        CasterCache::Draw(device, view.game.m, [&](const Vector3& center, const float radius) {
+            const auto offset = ZUp(center) - view.center;
+            const auto reach = view.half + radius;
+            return std::abs(Dot(offset, view.right)) <= reach && std::abs(Dot(offset, view.up)) <= reach;
+        }, kTerrainLift * .5f / kFarDepth);
+        far_pending = false;
+        far_valid = true;
+    }
+
+    bool FarNeedsBuild()
+    {
+        if (!far_valid || Dot(sun, far_view.sun) < .99998f) return true;
+        const auto drift = focus - far_view.center;
+        return std::hypot(drift.x, drift.y) > kFarHalf * .25f;
+    }
+
     void BuildFireSlot(IDirect3DDevice9* device)
     {
         if (fire_building < 0 || fire_slots[fire_building].drawn) return;
@@ -562,7 +593,7 @@ namespace GwForever::SunShadows {
         environment = next_environment;
         if (map_id != environment.map_id) {
             map_id = environment.map_id;
-            world_valid = false;
+            world_valid = far_valid = false;
                 fire_lights.clear();
             ResetFireSlots();
         }
@@ -590,6 +621,8 @@ namespace GwForever::SunShadows {
         if (active) {
             world_pending = WorldNeedsBuild() || MapModels::GetGeneration() != map_generation;
             map_generation = MapModels::GetGeneration();
+            far_pending = far_pending || FarNeedsBuild() || MapModels::GetGeneration() != far_generation;
+            far_generation = MapModels::GetGeneration();
             FitCharacterView();
         }
         if (fire_active) {
@@ -615,7 +648,9 @@ namespace GwForever::SunShadows {
                 drawn_camera_valid = true;
             }
         }
+        // The far map waits a frame when the near one is rebuilt, so the two full caster draws never land together.
         if (active && world_pending && EnsureResources(device)) RebuildSunMap(device);
+        else if (active && far_pending && EnsureResources(device) && far_map.size) RebuildFarMap(device);
         if (fire_active && EnsureFireResources(device)) BuildFireSlot(device);
     }
 
@@ -662,7 +697,7 @@ namespace GwForever::SunShadows {
         FillEyeRows(sway_view, eye);
         const auto world_texel = 1.f / static_cast<float>(world_map.size);
         const auto character_texel = 1.f / static_cast<float>(CharacterSize());
-        std::array<float, 4 * 23> c = {
+        std::array<float, 4 * 27> c = {
             1.f / width, 1.f / height, 1.f / camera.scale_x, 1.f / camera.scale_y,
             camera.right.x, camera.right.y, camera.right.z, 0.f,
             camera.up.x, camera.up.y, camera.up.z, 0.f,
@@ -691,6 +726,12 @@ namespace GwForever::SunShadows {
         const auto sway_texel = 1.f / static_cast<float>(std::max(sway_map.size, 1u));
         const std::array<float, 4> sway_row = {sway_texel, 2.f * sway_view.half * sway_texel, sway_valid ? 1.f : 0.f, 0.f};
         std::ranges::copy(sway_row, c.begin() + 84);
+        if (far_valid) FillEyeRows(far_view, eye);
+        std::ranges::copy(far_view.eye_rows, c.begin() + 92);
+        const auto far_texel = 1.f / static_cast<float>(std::max(far_map.size, 1u));
+        const std::array<float, 4> far_row = {far_texel, 2.f * kFarHalf * far_texel, far_valid ? 1.f : 0.f, .5f / kFarDepth};
+        std::ranges::copy(far_row, c.begin() + 104);
+        BindPoint(device, 7, far_valid ? far_map.texture : world_map.texture);
         BindPoint(device, 5, sway_valid ? sway_map.texture : world_map.texture);
         BindPoint(device, 3, has_field ? field.texture : nullptr);
         c[18] = water_depth ? 1.f : 0.f;
@@ -725,8 +766,7 @@ namespace GwForever::SunShadows {
             std::ranges::copy(coarse_row, c.begin() + 88);
         }
         draw(1);
-        device->SetTexture(6, nullptr);
-        for (auto stage = 1u; stage < 6; ++stage) device->SetTexture(stage, nullptr);
+        for (auto stage = 1u; stage < 8; ++stage) device->SetTexture(stage, nullptr);
         return true;
     }
 
@@ -764,6 +804,7 @@ namespace GwForever::SunShadows {
         ReleaseMap(world_map);
         ReleaseMap(character_map);
         ReleaseMap(sway_map);
+        ReleaseMap(far_map);
         ReleaseMap(fire_map);
         ReleaseMap(fire_actor_map);
         fire_face = 0;
@@ -772,7 +813,7 @@ namespace GwForever::SunShadows {
         MapModels::ReleaseDeviceResources();
         ReleaseObject(apply_shader);
         requested_size = 0;
-        world_valid = character_valid = false;
+        world_valid = character_valid = far_valid = false;
     }
 
     void Release()

@@ -5,6 +5,7 @@ sampler2D TerrainField : register(s3);
 sampler2D WaterDepth : register(s4);
 sampler2D SwayShadow : register(s5);
 sampler2D Coarse : register(s6);
+sampler2D FarShadow : register(s7);
 
 float4 Screen : register(c0);
 float4 Right : register(c1);
@@ -23,6 +24,8 @@ float4 ShadeTint : register(c17);
 float4 Sway[3] : register(c18);
 float4 SwayTexel : register(c21);
 float4 CoarseTexel : register(c22);
+float4 Far[3] : register(c23);
+float4 FarTexel : register(c26);
 
 static const float2 Disk[12] = {
     float2(-.326, -.406), float2(-.840, -.074), float2(-.696, .457), float2(-.203, .621),
@@ -36,7 +39,7 @@ float3 ToLight(float4 rows[3], float3 position)
     return float3(dot(rows[0], p), dot(rows[1], p), dot(rows[2], p));
 }
 
-float2 Occlusion(sampler2D map, float3 light, float texel, float uv_per_unit, float2x2 spin, float bias)
+float2 Occlusion(sampler2D map, float3 light, float texel, float uv_per_unit, float2x2 spin, float bias, float depth_per_unit)
 {
     float edge = max(abs(light.x), abs(light.y));
     [branch] if (edge >= .98) return 0;
@@ -50,7 +53,7 @@ float2 Occlusion(sampler2D map, float3 light, float texel, float uv_per_unit, fl
         nearest += blocks ? blocker : 0;
     }
     [branch] if (blockers == 0) return 0;
-    float height = (light.z - nearest / blockers) / Shade.z;
+    float height = (light.z - nearest / blockers) / depth_per_unit;
     float spread = clamp(height * Shade.w * uv_per_unit, radius, radius * 16);
     float occluded = 0;
     [unroll] for (int i = 0; i < 12; ++i) {
@@ -93,15 +96,22 @@ float2 ShadowAt(float3 position, float3 normal, float2x2 spin, bool flat_water)
     float facing = dot(normal, Sun.xyz);
     float grazing = 1 + 2 * (1 - saturate(abs(facing)));
     float3 world = ToLight(World, position + normal * (Texel.z * 1.5 * grazing));
-    float2 shadow = Occlusion(WorldShadow, world, Texel.x, Texel.x / Texel.z, spin, Shade.z * Texel.z * grazing);
+    float2 shadow = Occlusion(WorldShadow, world, Texel.x, Texel.x / Texel.z, spin, Shade.z * Texel.z * grazing, Shade.z);
+    // Past the near map's edge, the far map of props and terrain takes over.
+    float handoff = smoothstep(.82, .98, max(abs(world.x), abs(world.y)));
+    [branch] if (FarTexel.z > 0 && handoff > 0) {
+        float3 distant = ToLight(Far, position + normal * (FarTexel.y * 1.5 * grazing));
+        float2 far_shadow = Occlusion(FarShadow, distant, FarTexel.x, FarTexel.x / FarTexel.y, spin, FarTexel.w * FarTexel.y * grazing, FarTexel.w);
+        shadow = float2(shadow.x + far_shadow.x * handoff, max(shadow.y, far_shadow.y));
+    }
 
     [branch] if (Shade.y > 0 && shadow.x < 1) {
         float3 actor = ToLight(Character, position + normal * (Texel.w * 1.5 * grazing));
-        shadow = max(shadow, Occlusion(CharacterShadow, actor, Texel.y, Texel.y / Texel.w, spin, Shade.z * Texel.w * grazing));
+        shadow = max(shadow, Occlusion(CharacterShadow, actor, Texel.y, Texel.y / Texel.w, spin, Shade.z * Texel.w * grazing, Shade.z));
     }
     [branch] if (SwayTexel.z > 0 && shadow.x < 1) {
         float3 swaying = ToLight(Sway, position + normal * (SwayTexel.y * 1.5 * grazing));
-        shadow = max(shadow, Occlusion(SwayShadow, swaying, SwayTexel.x, SwayTexel.x / SwayTexel.y, spin, Shade.z * SwayTexel.y * grazing));
+        shadow = max(shadow, Occlusion(SwayShadow, swaying, SwayTexel.x, SwayTexel.x / SwayTexel.y, spin, Shade.z * SwayTexel.y * grazing, Shade.z));
     }
     return float2(max(shadow.x, terminator), shadow.y);
 }
