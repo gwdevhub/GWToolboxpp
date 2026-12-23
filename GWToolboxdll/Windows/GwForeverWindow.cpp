@@ -447,6 +447,18 @@ void GwForeverWindow::Draw(IDirect3DDevice9*)
         ImGui::Checkbox("Mod effects", &effects_enabled);
         ImGui::SameLine();
         ImGui::Checkbox("Advanced", &advanced);
+        constexpr auto reset_label = "Reset";
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(reset_label).x - ImGui::GetStyle().FramePadding.x * 2.f);
+        ImGui::SmallConfirmButton(reset_label, "Reset every Day and Night setting to its default?", [](const bool confirmed, void*) {
+            if (!confirmed) return;
+            environment = {};
+            image = {};
+            water = {};
+            lights = {};
+            shadows = {};
+        });
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Reset every Day and Night setting to its default. Mod effects and Advanced stay as they are.");
         if (const auto text = GetStatusText()) ImGui::TextColored(kMuted, "%s", text);
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * .55f);
         advanced ? DrawAdvancedPages() : DrawNormalPage();
