@@ -63,6 +63,8 @@ namespace {
     constexpr float kMinGlowStrength = .04f;
     constexpr uint32_t kGlowSeenFrames = 2;
     constexpr uint32_t kTextureRetryFrames = 30;
+    constexpr uint32_t kMeshBuildsPerFrame = 2;
+    constexpr uint32_t kBuildingRedrawFrames = 30;
     constexpr uint32_t kTextureKey = 0x67727478;
     constexpr uint32_t kRenderModelKey = 0x67726d64;
     constexpr uint32_t kGrDxt1 = 0xf, kGrDxt3 = 0x11, kGrDxt5 = 0x13;
@@ -171,6 +173,8 @@ namespace {
     uint32_t frames_since_agents = kAgentCheckFrames;
     std::vector<uint32_t> agent_owners, next_agent_owners;
     std::unordered_map<uint32_t, SkinnedMesh> agent_meshes;
+    std::unordered_map<uint64_t, SkinnedMesh> skinned_by_data;
+    uint32_t mesh_build_frame = 0, mesh_builds_this_frame = 0;
     std::unordered_map<uint32_t, AgentPose> agent_poses;
     std::unordered_map<uint32_t, AgentGlow> agent_glows;
     std::vector<PlacedGlow> map_glows;
@@ -192,6 +196,14 @@ namespace {
     uint32_t frames_since_refresh = 0;
     uint64_t signature = 0;
     uint32_t models_without_geosets = 0;
+    uint32_t geometries_deferred = 0;
+    uint32_t generation_frame = 0;
+    struct BuiltSubmesh {
+        Submesh submesh;
+        Vector3 low, high;
+        bool built = false;
+    };
+    std::unordered_map<uint64_t, BuiltSubmesh> submesh_by_data;
     uint32_t generation = 0;
     bool check_due = true;
     bool scanned = false;
@@ -228,6 +240,22 @@ namespace {
 
     uint64_t Mix(const uint64_t hash, const uint64_t value) { return (hash ^ value) * 1099511628211ull; }
 
+    uint64_t MeshDataKey(const GW::GrGeosetData& mesh)
+    {
+        return Mix(Mix(Mix(reinterpret_cast<uintptr_t>(mesh.vertices), mesh.vertex_count), reinterpret_cast<uintptr_t>(mesh.indices)), mesh.index_count);
+    }
+
+    bool TakeMeshBuild()
+    {
+        if (mesh_build_frame != frame) {
+            mesh_build_frame = frame;
+            mesh_builds_this_frame = 0;
+        }
+        if (mesh_builds_this_frame >= kMeshBuildsPerFrame) return false;
+        ++mesh_builds_this_frame;
+        return true;
+    }
+
     template <typename T>
     const T* LiveObject(const GW::GrIdManager* manager, const uint32_t id, const uint32_t type)
     {
@@ -258,6 +286,8 @@ namespace {
         known_pose_models.clear();
         owners.clear();
         agent_meshes.clear();
+        skinned_by_data.clear();
+        submesh_by_data.clear();
         agent_poses.clear();
         agent_glows.clear();
         map_glows.clear();
@@ -284,8 +314,9 @@ namespace {
             return nullptr;
         }
         Page page;
-        if (FAILED(device->CreateVertexBuffer(kPageVertices * sizeof(CasterVertex), D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &page.vertices, nullptr)) ||
-            FAILED(device->CreateIndexBuffer(kPageIndices * sizeof(uint16_t), D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &page.indices, nullptr))) {
+        constexpr DWORD usage = D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC;
+        if (FAILED(device->CreateVertexBuffer(kPageVertices * sizeof(CasterVertex), usage, 0, D3DPOOL_DEFAULT, &page.vertices, nullptr)) ||
+            FAILED(device->CreateIndexBuffer(kPageIndices * sizeof(uint16_t), usage, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &page.indices, nullptr))) {
             ReleaseObject(page.vertices);
             ReleaseObject(page.indices);
             full = true;
@@ -373,10 +404,11 @@ namespace {
         const auto page = PageWithRoom(device, vertex_count, index_count);
         if (!page) return false;
         void* mapped = nullptr;
-        if (FAILED(page->vertices->Lock(page->used_vertices * sizeof(CasterVertex), vertex_count * sizeof(CasterVertex), &mapped, 0))) return false;
+        // Pages only ever grow, so a new mesh never touches bytes an earlier draw may still be reading.
+        if (FAILED(page->vertices->Lock(page->used_vertices * sizeof(CasterVertex), vertex_count * sizeof(CasterVertex), &mapped, D3DLOCK_NOOVERWRITE))) return false;
         memcpy(mapped, vertices.data(), vertex_count * sizeof(CasterVertex));
         page->vertices->Unlock();
-        if (FAILED(page->indices->Lock(page->used_indices * sizeof(uint16_t), index_count * sizeof(uint16_t), &mapped, 0))) return false;
+        if (FAILED(page->indices->Lock(page->used_indices * sizeof(uint16_t), index_count * sizeof(uint16_t), &mapped, D3DLOCK_NOOVERWRITE))) return false;
         memcpy(mapped, indices.data(), index_count * sizeof(uint16_t));
         page->indices->Unlock();
         out->page = static_cast<size_t>(page - pages.data());
@@ -657,6 +689,17 @@ namespace {
             ++models_without_geosets;
             return SIZE_MAX;
         }
+        const auto needs_build = [&] {
+            for (uint32_t i = 0; i < source->record_count; ++i) {
+                const auto geoset = GeosetAt(*source, 0, i);
+                if (geoset && geoset->data && !submesh_by_data.contains(MeshDataKey(*geoset->data))) return true;
+            }
+            return false;
+        };
+        if (needs_build() && !TakeMeshBuild()) {
+            ++geometries_deferred;
+            return SIZE_MAX;
+        }
         Geometry geometry;
         geometry.identity = identity;
         Vector3 low = {FLT_MAX, FLT_MAX, FLT_MAX}, high = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
@@ -673,10 +716,24 @@ namespace {
                 submesh = {};
                 continue;
             }
-            if (!mesh || !BuildSubmesh(device, *mesh, &submesh, &low, &high)) {
+            if (!mesh) {
                 submesh = {};
                 continue;
             }
+            auto [shared, first_build] = submesh_by_data.try_emplace(MeshDataKey(*mesh));
+            if (first_build) {
+                auto& built = shared->second;
+                built.low = {FLT_MAX, FLT_MAX, FLT_MAX};
+                built.high = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+                built.built = BuildSubmesh(device, *mesh, &built.submesh, &built.low, &built.high);
+            }
+            if (!shared->second.built) {
+                submesh = {};
+                continue;
+            }
+            submesh = shared->second.submesh;
+            low = {std::min(low.x, shared->second.low.x), std::min(low.y, shared->second.low.y), std::min(low.z, shared->second.low.z)};
+            high = {std::max(high.x, shared->second.high.x), std::max(high.y, shared->second.high.y), std::max(high.z, shared->second.high.z)};
             submesh.cutout = (mesh->fvf >> 8) & 0xf ? FindCutout(*source, source->render_records[i]->material) : nullptr;
             if (submesh.cutout && !*submesh.cutout) pending_cutouts.push_back(submesh.cutout);
         }
@@ -802,6 +859,8 @@ namespace {
 
     void Refresh(IDirect3DDevice9* device)
     {
+        const auto continuing = geometries_deferred != 0;
+        geometries_deferred = 0;
         visited.clear();
         models_without_geosets = 0;
         next_ids.assign(geoset_ids.size(), false);
@@ -840,7 +899,11 @@ namespace {
             for (const auto& glow : geometries[instance.geometry].glows) map_glows.push_back({Transform(p.data(), glow.local), glow.size * scale, glow.texture});
         }
         known_pose_models.clear();
-        ++generation;
+        // While props are still being built, shadows are redrawn every half second rather than every frame.
+        if (!continuing || !geometries_deferred || frame - generation_frame >= kBuildingRedrawFrames) {
+            ++generation;
+            generation_frame = frame;
+        }
     }
     template <typename Visit>
     void ForEachAgentGeometry(const GW::Agent& agent, const Visit& visit)
@@ -1026,11 +1089,26 @@ namespace {
             return &built->second;
         }
         if (full || !source) return nullptr;
+        const auto data_key = MeshDataKey(*source);
+        const auto shared = skinned_by_data.find(data_key);
+        if (shared == skinned_by_data.end() && !TakeMeshBuild()) return nullptr;
         auto& mesh = agent_meshes[id];
         mesh = {};
         mesh.source = source;
         ResolveAgentTextures(device, agent, id, &mesh);
-        if (mesh.glows || !BuildSkinnedMesh(device, *source, &mesh)) mesh.parts.clear();
+        if (mesh.glows) {
+            mesh.parts.clear();
+        }
+        else if (shared != skinned_by_data.end()) {
+            mesh.parts = shared->second.parts;
+            mesh.bones = shared->second.bones;
+        }
+        else {
+            auto& built = skinned_by_data[data_key];
+            if (!BuildSkinnedMesh(device, *source, &built)) built.parts.clear();
+            mesh.parts = built.parts;
+            mesh.bones = built.bones;
+        }
         for (auto& part : mesh.parts) {
             part.submesh.cutout = mesh.cutout;
             part.submesh.cutout_reference = mesh.cutout_reference;
@@ -1053,7 +1131,7 @@ namespace {
         if (check_due || device != draw_device) {
             check_due = false;
             const auto current = MapSignature();
-            if (current != signature || device != draw_device || (models_without_geosets && frames_since_refresh >= kPendingRefreshFrames)) {
+            if (current != signature || device != draw_device || geometries_deferred || (models_without_geosets && frames_since_refresh >= kPendingRefreshFrames)) {
                 signature = current;
                 frames_since_refresh = 0;
                 Refresh(device);
@@ -1116,6 +1194,7 @@ namespace GwForever::MapModels {
             geoset_ids.clear();
             agent_owners.clear();
             ClearCasters();
+            geometries_deferred = 0;
             signature = 0;
             frames_since_check = kCheckFrames;
             frames_since_agents = kAgentCheckFrames;
@@ -1127,6 +1206,7 @@ namespace GwForever::MapModels {
         }
         if (std::erase_if(pending_cutouts, [](IDirect3DTexture9** texture) { return *texture != nullptr; })) ++generation;
         ++frames_since_refresh;
+        if (geometries_deferred) check_due = true;
         if (++frames_since_check < kCheckFrames) return;
         frames_since_check = 0;
         check_due = true;
