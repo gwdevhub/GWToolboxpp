@@ -39,7 +39,7 @@ namespace {
     constexpr float kFlameLift = 60.f;
     constexpr float kSkyCameraDistance = 5000.f;
     constexpr uint32_t kForgetPoseFrames = 600;
-    constexpr uint32_t kCutoutOps[] = {GW::ModelStageOp::AlphaTest, GW::ModelStageOp::Blended};
+    constexpr uint32_t kCutoutOps[] = {GW::ModelStageOp::AlphaTest, GW::ModelStageOp::Blended, GW::ModelStageOp::BlendedLayer};
     constexpr UINT kPageVertices = 1u << 18;
     constexpr UINT kPageIndices = 1u << 20;
     constexpr size_t kMaxPages = 8;

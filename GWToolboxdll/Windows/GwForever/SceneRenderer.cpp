@@ -63,13 +63,14 @@ namespace {
     bool frame_camera_valid = false;
     bool composed = false;
     bool sky_drawn = false;
-    bool sky_covers_game_sky = false;
-    const void* scene_target = nullptr;
+    bool game_sky_drawn = false;
     bool depth_is_ready = false;
     auto status = RendererStatus::Off;
 
     UINT width = 0, height = 0;
     DepthBuffer world_depth;
+    RenderTexture game_readable_depth;
+    const RenderTexture* scene_depth = &world_depth;
     DepthBuffer water_depth;
     bool water_depth_drawn = false;
     RenderTexture unlit;
@@ -94,6 +95,8 @@ namespace {
         for (auto* target : {&unlit, &light_mask, &shadow_half, &point_light}) target->Release();
         world_depth.Release();
         ReleaseObject(world_depth.game_surface);
+        game_readable_depth.Release();
+        scene_depth = &world_depth;
         water_depth.Release();
         Glow::ReleaseDeviceResources();
         Gloss::ReleaseDeviceResources();
@@ -136,12 +139,26 @@ namespace {
 
     IDirect3DSurface9* ToReadableDepth(IDirect3DDevice9* device, IDirect3DSurface9* surface)
     {
-        if (!surface || surface == world_depth.surface) return surface;
+        if (!surface || surface == world_depth.surface || surface == game_readable_depth.surface) return surface;
         if (surface == world_depth.game_surface) return world_depth.surface;
-        if (world_depth.surface || !ReadBackBufferSize(device)) return surface;
+        if (!ReadBackBufferSize(device)) return surface;
 
         D3DSURFACE_DESC desc{};
         if (FAILED(surface->GetDesc(&desc)) || desc.Width != width || desc.Height != height || desc.MultiSampleType != D3DMULTISAMPLE_NONE) return surface;
+        // With SSAO on, the game draws the world into a readable depth of its own and samples it, so it is shared rather than replaced.
+        if (desc.Format == kReadableDepthFormat) {
+            IDirect3DTexture9* texture = nullptr;
+            if (FAILED(surface->GetContainer(__uuidof(IDirect3DTexture9), reinterpret_cast<void**>(&texture))) || !texture) return surface;
+            if (scene_depth == &game_readable_depth) scene_depth = &world_depth;
+            game_readable_depth.Release();
+            surface->AddRef();
+            game_readable_depth.surface = surface;
+            game_readable_depth.texture = texture;
+            game_readable_depth.width = desc.Width;
+            game_readable_depth.height = desc.Height;
+            return surface;
+        }
+        if (world_depth.surface) return surface;
         DepthBuffer created;
         if (!created.Create(device, width, height, D3DUSAGE_DEPTHSTENCIL, kReadableDepthFormat)) {
             if (!CreationDeferred()) Fail(RendererStatus::DepthUnavailable, "this graphics device has no readable depth buffer");
@@ -166,7 +183,7 @@ namespace {
     {
         IDirect3DSurface9* current = nullptr;
         if (FAILED(get_depth.original(device, &current)) || !current) return false;
-        const auto result = current == world_depth.surface;
+        const auto result = current == world_depth.surface || current == game_readable_depth.surface;
         ReleaseObject(current);
         return result;
     }
@@ -188,15 +205,6 @@ namespace {
         const auto result = target && target == back_buffer;
         ReleaseObject(target);
         ReleaseObject(back_buffer);
-        return result;
-    }
-
-    bool IsDrawingTo(IDirect3DDevice9* device, const void* surface)
-    {
-        IDirect3DSurface9* target = nullptr;
-        device->GetRenderTarget(0, &target);
-        const auto result = target && target == surface;
-        ReleaseObject(target);
         return result;
     }
 
@@ -476,7 +484,7 @@ namespace {
         LightConstants c;
         FillView(camera, c);
         c.depth_range = {depth_scale, depth_scale * z_near, 0.f, 0.f};
-        BindTexture(device, 0, world_depth.texture, D3DTEXF_POINT);
+        BindTexture(device, 0, scene_depth->texture, D3DTEXF_POINT);
         const auto gloss = Gloss::GetMask();
         BindTexture(device, 3, gloss, D3DTEXF_POINT);
         device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
@@ -541,7 +549,7 @@ namespace {
         shadow_half.Create(device, (width + 1) / 2, (height + 1) / 2, D3DUSAGE_RENDERTARGET, D3DFMT_A16B16G16R16F);
         device->SetRenderTarget(0, light_mask.surface);
         device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xf);
-        auto lit = SunShadows::Apply(device, camera, world_depth.texture, water_depth_drawn ? water_depth.texture : nullptr, width, height, shadow_half.texture, shadow_half.surface, kDepthScale, kDepthScale * GameWorldCompositor::kZNear);
+        auto lit = SunShadows::Apply(device, camera, scene_depth->texture, water_depth_drawn ? water_depth.texture : nullptr, width, height, shadow_half.texture, shadow_half.surface, kDepthScale, kDepthScale * GameWorldCompositor::kZNear);
         // The shadow pass writes every pixel, so the mask only needs clearing when it did not run.
         if (!lit) device->Clear(0, nullptr, D3DCLEAR_TARGET, D3DCOLOR_ARGB(0, 255, 255, 255), 1.f, 0);
         device->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
@@ -568,7 +576,7 @@ namespace {
         const auto gloss = Gloss::GetMask();
         constants.point_lights.w = gloss ? highlight_strength : 0.f;
         BindTexture(device, 0, unlit.texture, D3DTEXF_POINT);
-        BindTexture(device, 1, world_depth.texture, D3DTEXF_POINT);
+        BindTexture(device, 1, scene_depth->texture, D3DTEXF_POINT);
         BindTexture(device, 2, Glow::GetRadiance(), D3DTEXF_POINT);
         BindTexture(device, 3, point_lights_drawn ? point_light.texture : nullptr, D3DTEXF_POINT);
         BindTexture(device, 4, scene_lit ? light_mask.texture : nullptr, D3DTEXF_POINT);
@@ -589,18 +597,17 @@ namespace {
         return true;
     }
 
-    // Drawn where the game draws its own sky, so smoke and glows that write no depth layer over it as they do in the game.
-    void DrawSkyInPlaceOfGameSky(IDirect3DDevice9* device)
+    // Drawn right after the game's own sky, so smoke and glows that write no depth layer over it as they do in the game.
+    void DrawSkyAfterGameSky(IDirect3DDevice9* device)
     {
         sky_drawn = true;
         if (!environment.active || !environment.cycle || !environment_settings.sky || !UseDrawnCamera()) return;
         if (!EnsureResources(device) || FAILED(saved_state->Capture())) return;
-        sky_covers_game_sky = true;
         rendering = true;
         IDirect3DSurface9* game_depth = nullptr;
         get_depth.original(device, &game_depth);
         SetPassStates(device);
-        set_depth.original(device, world_depth.surface);
+        set_depth.original(device, scene_depth->surface);
         DrawSky(device, frame_camera);
         for (auto stage = 0u; stage < 4; ++stage) device->SetTexture(stage, nullptr);
         saved_state->Apply();
@@ -625,7 +632,7 @@ namespace {
         get_depth.original(device, &game_depth);
         SetPassStates(device);
         if (!sky_drawn && environment_settings.sky && environment.cycle) {
-            set_depth.original(device, world_depth.surface);
+            set_depth.original(device, scene_depth->surface);
             DrawSky(device, camera);
         }
         set_depth.original(device, nullptr);
@@ -683,13 +690,7 @@ namespace {
             if (depth_test) {
                 const auto state = DrawSetup::Read(device);
                 const auto depth_bound = IsWorldDepthBound(device);
-                if (!world_drawn && depth_is_ready && depth_bound) {
-                    world_drawn = true;
-                    IDirect3DSurface9* target = nullptr;
-                    device->GetRenderTarget(0, &target);
-                    scene_target = target;
-                    ReleaseObject(target);
-                }
+                if (!world_drawn && depth_is_ready && depth_bound) world_drawn = true;
                 hide_depth = world_drawn && environment.cycle && environment_settings.sky && state.Additive() && state.writes_depth;
                 is_water = world_drawn && WaterMaterial::Bind(device);
                 const auto agent_draw = world_drawn && !is_water && depth_bound && MapModels::ObserveDraw(device, state);
@@ -704,9 +705,12 @@ namespace {
                     SunShadows::Observe(device, depth_bound);
                     if (Vector3 cloth; depth_bound && MapModels::CurrentCloth(device, state, batch, &cloth, &worn_cloth)) SunShadows::DrawCloth(device, batch, cloth, worn_cloth);
                     rendering = false;
-                    const auto game_sky = depth_bound && !state.writes_depth && IsDrawingTo(device, scene_target) && MapModels::CurrentDrawIsSky(frame_camera.eye);
-                    if (game_sky && !sky_drawn) DrawSkyInPlaceOfGameSky(device);
-                    skip = SunShadows::HidesNativeShadow(state) || (game_sky && sky_covers_game_sky);
+                    if (depth_bound && !sky_drawn && IsDrawingAtScreenSize(device)) {
+                        const auto game_sky = !state.writes_depth && MapModels::CurrentDrawIsSky(frame_camera.eye);
+                        if (game_sky) game_sky_drawn = true;
+                        else if (game_sky_drawn) DrawSkyAfterGameSky(device);
+                    }
+                    skip = SunShadows::HidesNativeShadow(state);
                     cutout_reference = state.alpha_reference;
                     soft_cutout = !skip && !agent_draw && state.blends && state.writes_depth && state.alpha_test && state.source == D3DBLEND_SRCALPHA && (cutout_reference & 0xff) < 128;
                     device->GetPixelShader(&game_pixel_shader);
@@ -784,6 +788,10 @@ namespace {
         }
         const auto result = clear.original(device, count, rects, flags, color, z, stencil);
         if (clears_depth && SUCCEEDED(result) && world_depth.surface && IsWorldDepthBound(device)) {
+            IDirect3DSurface9* bound = nullptr;
+            get_depth.original(device, &bound);
+            scene_depth = bound == game_readable_depth.surface ? &game_readable_depth : &world_depth;
+            ReleaseObject(bound);
             depth_is_ready = z == 1.f;
             world_drawn = water_depth_drawn = false;
         }
@@ -917,7 +925,7 @@ namespace GwForever::SceneRenderer {
                               Gloss::Prepare(device, width, height) && SunShadows::Prepare(device) && SkyTextures::UploadReady(device);
         }
         composed = !in_world;
-        sky_drawn = sky_covers_game_sky = false;
+        sky_drawn = game_sky_drawn = false;
     }
 
     void OnDeviceReset(IDirect3DDevice9* device)
