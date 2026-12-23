@@ -1,14 +1,14 @@
 #include "stdafx.h"
 
+#include <Windows/GwForever/D3DResources.h>
 #include <Windows/GwForever/MapModels.h>
 
 #include <Windows/GwForever/FlameLights.h>
+#include <Windows/GwForever/TextureEmission.h>
 
 namespace {
     using namespace GwForever;
 
-    constexpr GUID kWarmthKey = {0x3c1f5a72, 0x9d4e, 0x4b61, {0x8a, 0x27, 0x51, 0xe3, 0x0c, 0x94, 0x6d, 0xb8}};
-    constexpr UINT kTexturesPerFrame = 2;
     constexpr float kMergeDistance = 80.f;
     constexpr float kDrawDistance = 2400.f;
     constexpr uint32_t kSettleHits = 10;
@@ -16,12 +16,9 @@ namespace {
     constexpr uint64_t kForgetMs = 30000;
     constexpr uint64_t kVanishMs = 4000;
     constexpr size_t kMaxTracked = 48;
-    constexpr Rgb kFlameColor = {1.f, .49f, .14f};
-
-    enum class Warmth : uint8_t { Unknown, Warm, Cold };
-
     struct TrackedFlame {
         Vector3 position;
+        Rgb color;
         uint64_t first_seen = 0;
         uint64_t last_seen = 0;
         uint32_t hits = 0;
@@ -33,12 +30,10 @@ namespace {
     CameraBasis camera;
     bool active = false;
     uint64_t now = 0;
-    UINT textures_read = 0;
     std::vector<TrackedFlame> flames;
     std::unordered_map<IDirect3DVertexShader9*, bool> clip_shaders;
     GW::Constants::MapID map_id = static_cast<GW::Constants::MapID>(0);
 
-    float Saturate(const float value) { return std::clamp(value, 0.f, 1.f); }
 
     bool IsWarm(const float r, const float g, const float b) { return r > .12f && g > r * .16f && r > g * 1.08f && g > b * 1.25f; }
 
@@ -86,44 +81,28 @@ namespace {
         return result;
     }
 
-    Warmth MeasureWarmth(IDirect3DTexture9* texture)
+    bool WarmTextureColor(IDirect3DDevice9* device, Rgb* color)
     {
         TextureSample sample;
-        if (!FlameLights::SampleTexture(texture, &sample)) return Warmth::Cold;
-        return sample.bright_weight > .2f && IsWarm(sample.bright.r, sample.bright.g, sample.bright.b) ? Warmth::Warm : Warmth::Cold;
+        if (!TextureEmission::MeasureBound(device, &sample) || sample.bright_weight <= .2f || !IsWarm(sample.bright.r, sample.bright.g, sample.bright.b)) return false;
+        *color = Scale(sample.bright, 1.f / Peak(sample.bright));
+        return true;
     }
 
-    bool HasWarmTexture(IDirect3DDevice9* device)
-    {
-        IDirect3DBaseTexture9* base = nullptr;
-        device->GetTexture(0, &base);
-        if (!base) return false;
-        auto warmth = Warmth::Unknown;
-        if (base->GetType() == D3DRTYPE_TEXTURE) {
-            DWORD size = sizeof(warmth);
-            if (FAILED(base->GetPrivateData(kWarmthKey, &warmth, &size)) && textures_read < kTexturesPerFrame) {
-                ++textures_read;
-                warmth = MeasureWarmth(static_cast<IDirect3DTexture9*>(base));
-                base->SetPrivateData(kWarmthKey, &warmth, sizeof(warmth), 0);
-            }
-        }
-        base->Release();
-        return warmth == Warmth::Warm;
-    }
-
-    void Track(const Vector3& position)
+    void Track(const Vector3& position, const Rgb& color)
     {
         for (auto& flame : flames) {
             const auto d = flame.position - position;
             if (Dot(d, d) > kMergeDistance * kMergeDistance) continue;
             flame.position = flame.position + (position - flame.position) * .1f;
+            flame.color = Mix(flame.color, color, .1f);
             flame.last_seen = now;
             ++flame.hits;
             return;
         }
         if (flames.size() >= kMaxTracked) return;
         const auto phase = std::fmod(std::abs(position.x * .0137f + position.y * .0071f), 6.2831853f);
-        flames.push_back({position, now, now, 1, phase});
+        flames.push_back({position, color, now, now, 1, phase});
     }
 
     bool IsSettled(const TrackedFlame& flame) { return flame.hits >= kSettleHits && flame.last_seen - flame.first_seen >= kSettleMs; }
@@ -144,64 +123,6 @@ namespace {
 } // namespace
 
 namespace GwForever::FlameLights {
-    bool SampleTexture(IDirect3DTexture9* texture, TextureSample* out)
-    {
-        D3DSURFACE_DESC desc{};
-        if (FAILED(texture->GetLevelDesc(0, &desc)) || desc.Pool == D3DPOOL_DEFAULT || desc.Width < 4 || desc.Height < 4 || desc.Width > 1024 || desc.Height > 1024) return false;
-        const auto is_dxt1 = desc.Format == D3DFMT_DXT1;
-        const auto is_block = is_dxt1 || desc.Format == D3DFMT_DXT3 || desc.Format == D3DFMT_DXT5;
-        const auto is_argb = desc.Format == D3DFMT_A8R8G8B8 || desc.Format == D3DFMT_X8R8G8B8;
-        if (!is_block && !is_argb) return false;
-        D3DLOCKED_RECT lock{};
-        if (FAILED(texture->LockRect(0, &lock, nullptr, D3DLOCK_READONLY | D3DLOCK_NOSYSLOCK))) return false;
-        const auto columns = is_block ? desc.Width / 4 : desc.Width;
-        const auto rows = is_block ? desc.Height / 4 : desc.Height;
-        const auto bytes = static_cast<const uint8_t*>(lock.pBits);
-        float sum[3] = {}, total[3] = {}, weight = 0.f;
-        for (UINT y = 0; y < 8; ++y) {
-            for (UINT x = 0; x < 8; ++x) {
-                const auto column = (2 * x + 1) * columns / 16, row = (2 * y + 1) * rows / 16;
-                float rgb[3], alpha = 1.f;
-                if (is_block) {
-                    const auto block = bytes + row * lock.Pitch + column * (is_dxt1 ? 8 : 16);
-                    const auto colors = block + (is_dxt1 ? 0 : 8);
-                    uint16_t ends[2];
-                    memcpy(ends, colors, sizeof(ends));
-                    for (auto c = 0; c < 3; ++c) rgb[c] = 0.f;
-                    for (const auto e : ends) {
-                        rgb[0] += ((e >> 11) & 31) / 62.f;
-                        rgb[1] += ((e >> 5) & 63) / 126.f;
-                        rgb[2] += (e & 31) / 62.f;
-                    }
-                    if (desc.Format == D3DFMT_DXT5) alpha = (block[0] + block[1]) / 510.f;
-                    if (desc.Format == D3DFMT_DXT3) {
-                        auto total = 0;
-                        for (auto i = 0; i < 8; ++i) total += (block[i] & 15) + (block[i] >> 4);
-                        alpha = total / 240.f;
-                    }
-                }
-                else {
-                    const auto texel = bytes + row * lock.Pitch + column * 4;
-                    rgb[0] = texel[2] / 255.f;
-                    rgb[1] = texel[1] / 255.f;
-                    rgb[2] = texel[0] / 255.f;
-                    if (desc.Format == D3DFMT_A8R8G8B8) alpha = texel[3] / 255.f;
-                }
-                for (auto c = 0; c < 3; ++c) total[c] += rgb[c] * alpha;
-                const auto w = alpha * std::max({rgb[0], rgb[1], rgb[2]});
-                if (w <= .03f) continue;
-                for (auto c = 0; c < 3; ++c) sum[c] += rgb[c] * w;
-                weight += w;
-            }
-        }
-        texture->UnlockRect(0);
-        constexpr auto kSamples = 64.f;
-        out->mean = {total[0] / kSamples, total[1] / kSamples, total[2] / kSamples};
-        out->bright_weight = weight;
-        out->bright = weight > 0.f ? Rgb{sum[0] / weight, sum[1] / weight, sum[2] / weight} : Rgb{};
-        return true;
-    }
-
     void BeginFrame(const LightSettings& next, const EnvironmentState& next_environment, const CameraBasis* next_camera)
     {
         settings = next;
@@ -214,60 +135,41 @@ namespace GwForever::FlameLights {
         if (!active) return;
         camera = *next_camera;
         now = GetTickCount64();
-        textures_read = 0;
         std::erase_if(flames, IsGone);
     }
 
-    bool IsAdditiveParticle(IDirect3DDevice9* device)
+    bool IsAdditiveParticle(const DrawSetup& state)
     {
-        DWORD writes_depth = TRUE, blends = FALSE, op = 0, source = 0, destination = 0, bias = 0;
-        device->GetRenderState(D3DRS_ZWRITEENABLE, &writes_depth);
-        device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blends);
-        if (writes_depth || !blends) return false;
-        device->GetRenderState(D3DRS_BLENDOP, &op);
-        device->GetRenderState(D3DRS_SRCBLEND, &source);
-        device->GetRenderState(D3DRS_DESTBLEND, &destination);
-        device->GetRenderState(D3DRS_DEPTHBIAS, &bias);
-        return op == D3DBLENDOP_ADD && bias == 0 && (source == D3DBLEND_ONE || source == D3DBLEND_SRCALPHA) && (destination == D3DBLEND_ONE || destination == D3DBLEND_INVSRCCOLOR);
+        const auto& s = state;
+        return !s.writes_depth && s.blends && s.operation == D3DBLENDOP_ADD && s.depth_bias == 0 && (s.source == D3DBLEND_ONE || s.source == D3DBLEND_SRCALPHA) &&
+               (s.destination == D3DBLEND_ONE || s.destination == D3DBLEND_INVSRCCOLOR);
     }
 
-    void Observe(IDirect3DDevice9* device, const DrawBatch& batch, const UINT width, const UINT height)
+    void Observe(IDirect3DDevice9* device, const DrawSetup& state, const DrawBatch& batch, const UINT width, const UINT height)
     {
-        if (!active || batch.primitives < 2 || !IsAdditiveParticle(device)) return;
-        D3DVIEWPORT9 viewport{};
-        device->GetViewport(&viewport);
-        if (viewport.X || viewport.Y || viewport.Width != width || viewport.Height != height) return;
+        if (!active || batch.primitives < 2 || !IsAdditiveParticle(state)) return;
+        if (!CoversScreen(device, width, height)) return;
         Vector3 position;
-        if (!HasClipTransform(device) || !HasWarmTexture(device) || !MapModels::CurrentFlamePosition(&position)) return;
+        Rgb color;
+        if (!HasClipTransform(device) || !WarmTextureColor(device, &color) || !MapModels::CurrentFlamePosition(&position)) return;
         const auto to_eye = position - camera.eye;
         if (Dot(to_eye, to_eye) > kDrawDistance * kDrawDistance) return;
-        Track(position);
+        Track(position, color);
     }
 
-    size_t Collect(std::array<PointLight, kMaxPointLights>& out)
+    void Collect(std::vector<PointLight>* out)
     {
-        if (!active) return 0;
-        std::array<std::pair<float, const TrackedFlame*>, kMaxTracked> nearest;
-        size_t count = 0;
+        if (!active) return;
+        const auto seconds = static_cast<double>(now) * .001;
+        const auto boost = Lights::SceneBoost(environment);
         for (const auto& flame : flames) {
-            if (!IsSettled(flame)) continue;
             const auto d = flame.position - camera.eye;
             const auto distance = std::sqrt(Dot(d, d));
-            if (distance < kDrawDistance) nearest[count++] = {distance, &flame};
-        }
-        const auto used = std::min({count, out.size(), static_cast<size_t>(std::max(settings.max_lights, 0))});
-        std::partial_sort(nearest.begin(), nearest.begin() + used, nearest.begin() + count);
-
-        const auto seconds = static_cast<double>(now) * .001;
-        const auto warmth = Saturate(environment.dawn + environment.dusk);
-        const auto scene_scale = 1.f + .7f * environment.night + .22f * warmth + .08f * environment.cloud_cover;
-        for (size_t i = 0; i < used; ++i) {
-            const auto [distance, flame] = nearest[i];
-            const auto flicker = settings.flicker ? 1.f + .045f * static_cast<float>(std::sin(9.7 * seconds + flame->phase)) + .025f * static_cast<float>(std::sin(17.3 * seconds + 1.7 * flame->phase)) : 1.f;
+            if (!IsSettled(flame) || distance >= kDrawDistance) continue;
+            const auto flicker = settings.flicker ? 1.f + .045f * static_cast<float>(std::sin(9.7 * seconds + flame.phase)) + .025f * static_cast<float>(std::sin(17.3 * seconds + 1.7 * flame.phase)) : 1.f;
             const auto fade = 1.f - Saturate((distance - kDrawDistance * .8f) / (kDrawDistance * .2f));
-            out[i] = {flame->position, settings.radius, kFlameColor, settings.intensity * flicker * fade * scene_scale};
+            out->push_back({flame.position, settings.radius, flame.color, settings.intensity * flicker * fade * boost, .4f, true});
         }
-        return used;
     }
 
     void Release()

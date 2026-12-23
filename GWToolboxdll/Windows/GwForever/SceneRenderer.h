@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Windows/GwForever/Environment.h>
-#include <Windows/GwForever/FlameLights.h>
+#include <Windows/GwForever/Lights.h>
 #include <Windows/GwForever/SunShadows.h>
 #include <Windows/GwForever/WaterMaterial.h>
 

@@ -3,6 +3,7 @@
 #include <GWCA/GameEntities/Camera.h>
 #include <GWCA/Managers/CameraMgr.h>
 #include <GWCA/Managers/RenderMgr.h>
+#include <Windows/GwForever/Maths.h>
 
 namespace GwForever {
 
@@ -21,6 +22,7 @@ namespace GwForever {
         return length > 0.f ? v * (1.f / length) : Vector3{};
     }
     inline Vector3 ZUp(const Vector3& game) { return {game.x, game.y, -game.z}; }
+    inline Float4 Pack(const Vector3& v, const float w = 0.f) { return {v.x, v.y, v.z, w}; }
 
     struct DrawBatch {
         D3DPRIMITIVETYPE type = D3DPT_TRIANGLELIST;
@@ -32,6 +34,26 @@ namespace GwForever {
         UINT user_stride = 0;
         UINT start_index = 0;
         bool indexed = false;
+    };
+
+    struct DrawSetup {
+        DWORD blends = FALSE, source = 0, destination = 0, operation = 0, writes_depth = FALSE, alpha_test = FALSE, alpha_reference = 0, depth_bias = 0;
+
+        static DrawSetup Read(IDirect3DDevice9* device)
+        {
+            DrawSetup state;
+            device->GetRenderState(D3DRS_ALPHABLENDENABLE, &state.blends);
+            device->GetRenderState(D3DRS_SRCBLEND, &state.source);
+            device->GetRenderState(D3DRS_DESTBLEND, &state.destination);
+            device->GetRenderState(D3DRS_BLENDOP, &state.operation);
+            device->GetRenderState(D3DRS_ZWRITEENABLE, &state.writes_depth);
+            device->GetRenderState(D3DRS_ALPHATESTENABLE, &state.alpha_test);
+            device->GetRenderState(D3DRS_ALPHAREF, &state.alpha_reference);
+            device->GetRenderState(D3DRS_DEPTHBIAS, &state.depth_bias);
+            return state;
+        }
+
+        [[nodiscard]] bool Additive() const { return blends && destination == D3DBLEND_ONE; }
     };
 
     // The basis is Z-up; the eye stays in the game's Z-down coordinates.

@@ -5,10 +5,7 @@ sampler2D PointLight : register(s3);
 sampler2D LightMask : register(s4);
 sampler2D Bloom : register(s5);
 
-float4 Screen : register(c0);
-float4 Right : register(c1);
-float4 Up : register(c2);
-float4 Ahead : register(c3);
+#include "view.hlsli"
 float4 Light : register(c4);
 float4 Phase : register(c5);
 float4 DepthRange : register(c6);
@@ -23,8 +20,6 @@ float4 Detail : register(c14);
 float4 Moon : register(c15);
 float4 PointLights : register(c16);
 float4 PointBounds : register(c17);
-
-static const float SkyDepth = 0.9999999;
 
 float luminance(float3 c)
 {
@@ -68,7 +63,9 @@ float3 lightAt(float2 uv, float4 centre, float3 pointLight, float3 flame)
         }
         light /= total;
     }
-    light += pointLight;
+    // Strong point light fills in sun and moon shadow, more so at night when the sky light is weak.
+    float pointShare = luminance(pointLight) / (luminance(pointLight) + lerp(2, .25, Phase.w) + .0001);
+    light = lerp(light, max(light, 1), pointShare) + pointLight;
     [branch] if (Detail.w > .5) {
         light = lerp(light, max(light, 1), saturate(dot(flame, float3(.3, .59, .11)) * 3));
     }
@@ -197,14 +194,13 @@ float3 grade(float3 c)
 float4 main(float2 pixel : VPOS) : COLOR0
 {
     float2 uv = (pixel + .5) * Screen.xy;
-    float2 plane = (uv * float2(2, -2) + float2(-1, 1)) * Screen.zw;
-    float3 view = Ahead.xyz + plane.x * Right.xyz + plane.y * Up.xyz;
+    float3 view = ViewRay(uv);
     float3 ray = normalize(view);
 
     float depth = tex2Dlod(Depth, float4(uv, 0, 0)).r;
-    float z = min(60000, DepthRange.y / max(.000001, DepthRange.x - depth));
+    float z = min(60000, ViewDistance(depth, DepthRange));
     float3 position = view * z;
-    float3 normal = cross(ddx(position), ddy(position));
+    float3 normal = FaceNormal(position);
     normal *= rsqrt(max(1e-10, dot(normal, normal)));
     normal *= dot(normal, ray) > 0 ? -1 : 1;
     float discontinuity = max(abs(ddx(z)), abs(ddy(z))) / max(1, z);

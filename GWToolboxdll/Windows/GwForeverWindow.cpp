@@ -4,6 +4,7 @@
 
 #include <ImGuiAddons.h>
 #include <Utils/SettingsRegistry.h>
+#include <Windows/GwForever/FlameLights.h>
 #include <Windows/GwForever/MapModels.h>
 #include <Windows/GwForever/SceneRenderer.h>
 #include <Windows/GwForever/SkyTextures.h>
@@ -69,17 +70,16 @@ namespace {
         add("fire_light_count", lights.max_lights);
         add("shadows", shadows.enabled);
         add("shadow_strength", shadows.strength);
-        add("shadow_softness", shadows.softness);
         add("shadow_tint", shadows.shade_tint);
         add("shadow_contact_hardening", shadows.contact_hardening);
         add("shadow_distance", shadows.distance);
         add("character_shadows", shadows.characters);
         add("replace_game_shadows", shadows.replace_native);
         add("high_resolution_shadows", shadows.high_resolution);
-        add("spell_lights", lights.spells);
+        add("spell_lights", lights.effects);
         add("glow_lights", lights.glowing);
         add("light_glow", lights.glow);
-        add("fire_shadows", shadows.fire_shadows);
+        add("fire_shadows", shadows.light_shadows);
         add("sharpening", image.sharpen);
         add("sharpening_strength", image.sharpen_strength);
         add("grade", image.grade);
@@ -109,7 +109,6 @@ namespace {
         lights.glow = std::clamp(lights.glow, 0.f, 1.f);
         lights.max_lights = std::clamp(lights.max_lights, 1, static_cast<int>(kMaxPointLights));
         shadows.strength = std::clamp(shadows.strength, 0.f, 1.f);
-        shadows.softness = std::clamp(shadows.softness, 0.f, 2.f);
         shadows.shade_tint = std::clamp(shadows.shade_tint, 0.f, 1.f);
         shadows.contact_hardening = std::clamp(shadows.contact_hardening, 0.f, 2.f);
         shadows.distance = std::clamp(shadows.distance, 1200.f, 4800.f);
@@ -212,21 +211,21 @@ namespace {
         bool high_resolution_shadows;
         float shadow_distance;
         bool character_shadows;
-        int fire_lights;
-        bool fire_shadows;
+        int lights_at_once;
+        bool light_shadows;
     };
 
     constexpr PerformanceProfile kProfiles[] = {
-        {"Quality", "4096 shadows, 2400 shadow distance, 8 fires lit with shadows.", true, 2400.f, true, 8, true},
-        {"Balanced", "2048 shadows, 2400 shadow distance, 6 fires lit with shadows.", false, 2400.f, true, 6, true},
-        {"Smooth", "2048 shadows, 1800 shadow distance, 4 fires lit with shadows.", false, 1800.f, true, 4, true},
-        {"Speed", "2048 shadows, 1400 shadow distance, game character shadows, 2 fires lit without shadows.", false, 1400.f, false, 2, false},
+        {"Quality", "4096 shadows, 2400 shadow distance, 8 lights with shadows.", true, 2400.f, true, 8, true},
+        {"Balanced", "2048 shadows, 2400 shadow distance, 6 lights with shadows.", false, 2400.f, true, 6, true},
+        {"Smooth", "2048 shadows, 1800 shadow distance, 4 lights with shadows.", false, 1800.f, true, 4, true},
+        {"Speed", "2048 shadows, 1400 shadow distance, game character shadows, 2 lights without shadows.", false, 1400.f, false, 2, false},
     };
 
     bool UsesProfile(const PerformanceProfile& profile)
     {
         return shadows.high_resolution == profile.high_resolution_shadows && shadows.distance == profile.shadow_distance && shadows.characters == profile.character_shadows &&
-               lights.max_lights == profile.fire_lights && shadows.fire_shadows == profile.fire_shadows;
+               lights.max_lights == profile.lights_at_once && shadows.light_shadows == profile.light_shadows;
     }
 
     void DrawPerformance()
@@ -238,8 +237,8 @@ namespace {
                 shadows.high_resolution = profile.high_resolution_shadows;
                 shadows.distance = profile.shadow_distance;
                 shadows.characters = profile.character_shadows;
-                lights.max_lights = profile.fire_lights;
-                shadows.fire_shadows = profile.fire_shadows;
+                lights.max_lights = profile.lights_at_once;
+                shadows.light_shadows = profile.light_shadows;
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", profile.summary);
         }
@@ -265,11 +264,11 @@ namespace {
         DrawPercent("Regional ambience", environment.ambience);
         DrawPercent("Night brightness", environment.night_light);
         ImGui::Checkbox("Improved rivers and lakes", &water.enabled);
-        ImGui::Checkbox("Firelight on nearby surfaces", &lights.enabled);
+        ImGui::Checkbox("Light from fires and glows", &lights.enabled);
         ImGui::Checkbox("Sun and moon shadows", &shadows.enabled);
         DrawHeading("IMAGE QUALITY");
         DrawPerformance();
-        ImGui::ShowHelp("Sets shadow resolution and distance, and how many fires light their surroundings. Changing any of these on the advanced pages shows Custom.");
+        ImGui::ShowHelp("Sets shadow resolution and distance, and how many lights light their surroundings. Changing any of these on the advanced pages shows Custom.");
         DrawSharpening();
     }
 
@@ -278,6 +277,8 @@ namespace {
         constexpr const char* modes[] = {"System time", "Accelerated cycle", "Fixed time"};
         auto hour = SceneRenderer::GetEnvironment().hour;
         auto mode = environment.clock_mode;
+        const auto own_sky = SceneRenderer::GetStatus() == RendererStatus::OwnSky;
+        ImGui::BeginDisabled(own_sky);
         if (ImGui::Combo("Clock", &mode, modes, std::size(modes))) SetClock(environment, static_cast<ClockMode>(mode), hour);
         if (mode == static_cast<int>(ClockMode::Cycle)) {
             auto minutes = environment.cycle_minutes;
@@ -287,6 +288,8 @@ namespace {
             }
         }
         if (mode != static_cast<int>(ClockMode::System) && ImGui::SliderFloat("Time of day", &hour, 0.f, 23.99f, "%.2f h", ImGuiSliderFlags_AlwaysClamp)) SetClock(environment, static_cast<ClockMode>(mode), hour);
+        ImGui::EndDisabled();
+        if (own_sky) ImGui::TextColored(kMuted, "This map keeps its own time of day.");
         DrawHeading("SUN");
         ImGui::Checkbox("Place the sun yourself", &environment.place_sun);
         ImGui::ShowHelp("Fixes the sun (or the moon at night) at a direction and height of your choosing instead of following the time of day.");
@@ -350,20 +353,20 @@ namespace {
 
     void DrawLightsPage()
     {
-        ImGui::Checkbox("Firelight on nearby surfaces", &lights.enabled);
+        ImGui::Checkbox("Light from fires and glows", &lights.enabled);
         ImGui::BeginDisabled(!lights.enabled);
         DrawPercent("Brightness", lights.intensity, 5.f);
-        ImGui::SliderFloat("Reach", &lights.radius, 150.f, 800.f, "%.0f");
-        ImGui::Checkbox("Flicker", &lights.flicker);
-        ImGui::SliderInt("Fires lit at once", &lights.max_lights, 1, static_cast<int>(kMaxPointLights), "%d", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::Checkbox("Fires cast shadows", &shadows.fire_shadows);
-        ImGui::Checkbox("Light from glowing effects", &lights.spells);
+        ImGui::SliderFloat("Firelight reach", &lights.radius, 150.f, 800.f, "%.0f");
+        ImGui::Checkbox("Firelight flicker", &lights.flicker);
+        ImGui::SliderInt("Lights at once", &lights.max_lights, 1, static_cast<int>(kMaxPointLights), "%d", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::Checkbox("Lights cast shadows", &shadows.light_shadows);
+        ImGui::Checkbox("Light from glowing effects", &lights.effects);
         ImGui::Checkbox("Light from glowing equipment and objects", &lights.glowing);
         DrawPercent("Glow around flames and spells", lights.glow);
         ImGui::ShowHelp("Fires, torches and glowing spell effects bloom softly into their surroundings.");
         ImGui::EndDisabled();
         if (lights.enabled && IsRendering()) {
-            ImGui::TextColored(kMuted, "Fires found nearby: %zu, with shadows: %zu", FlameLights::GetTrackedCount(), SunShadows::GetFireShadowCount());
+            ImGui::TextColored(kMuted, "Fires found nearby: %zu, lights with shadows: %zu", FlameLights::GetTrackedCount(), SunShadows::GetLightShadowCount());
         }
     }
 
@@ -372,7 +375,6 @@ namespace {
         ImGui::Checkbox("Sun and moon shadows", &shadows.enabled);
         ImGui::BeginDisabled(!shadows.enabled);
         DrawPercent("Darkness", shadows.strength);
-        DrawPercent("Softness", shadows.softness, 2.f);
         DrawPercent("Softer with height", shadows.contact_hardening, 2.f);
         ImGui::ShowHelp("Shadows stay sharp where an object meets the ground and soften the higher the part that casts them,\nso a tree crown casts a softer shadow than a fence post.");
         DrawPercent("Sky colour in shade", shadows.shade_tint);

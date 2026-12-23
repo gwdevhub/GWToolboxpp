@@ -3,6 +3,7 @@
 #include <GWCA/GameEntities/Agent.h>
 #include <GWCA/Managers/AgentMgr.h>
 
+#include <Windows/GwForever/D3DResources.h>
 #include <Windows/GwForever/SkyTextures.h>
 #include <Windows/GwForever/WaterMaterial.h>
 
@@ -36,10 +37,6 @@ namespace {
     constexpr DWORD kCloudStage = 4;
     constexpr uint64_t kStepLifetimeMs = 620;
     constexpr uint64_t kStepIntervalMs = 317;
-
-    struct Float4 {
-        float x = 0.f, y = 0.f, z = 0.f, w = 0.f;
-    };
 
     struct WaterConstants {
         Float4 reflection_bump, shore_bump, drift, control, light, glint, incident, sky, cloud_color, cloud_drift, cloud_frame, cloud_shape, bank, glow;
@@ -79,14 +76,6 @@ namespace {
     uint64_t previous_tick = 0;
     uint32_t draws = 0, last_draws = 0;
 
-    template <typename T>
-    void ReleaseObject(T*& object)
-    {
-        if (!object) return;
-        object->Release();
-        object = nullptr;
-    }
-
     template <typename Shader, size_t N>
     bool HasCode(Shader* shader, const DWORD (&expected)[N])
     {
@@ -123,8 +112,7 @@ namespace {
     bool EnsureShaders(IDirect3DDevice9* device)
     {
         if (shaders_failed) return false;
-        if (!pixel_shader) shaders_failed |= FAILED(device->CreatePixelShader(reinterpret_cast<const DWORD*>(&water_ps), &pixel_shader));
-        if (!vertex_shader) shaders_failed |= FAILED(device->CreateVertexShader(reinterpret_cast<const DWORD*>(&water_vs), &vertex_shader));
+        shaders_failed = !EnsurePixelShader(device, water_ps, &pixel_shader) || !EnsureVertexShader(device, water_vs, &vertex_shader);
         return !shaders_failed;
     }
 
@@ -179,9 +167,6 @@ namespace {
         });
     }
 
-    float Saturate(const float value) { return std::clamp(value, 0.f, 1.f); }
-    Rgb Mix(const Rgb& a, const Rgb& b, const float t) { return {std::lerp(a.r, b.r, t), std::lerp(a.g, b.g, t), std::lerp(a.b, b.b, t)}; }
-    Float4 Pack(const Rgb& color, const float scale, const float w) { return {color.r * scale, color.g * scale, color.b * scale, w}; }
 
     void TrackSteps(const uint64_t now)
     {
@@ -199,8 +184,8 @@ namespace {
         const auto height = Saturate(s.light_direction.b);
         const auto color = is_moon ? Rgb{.73f, .88f, 1.f} : Mix({1.f, .98f, .90f}, {1.f, .64f, .25f}, warmth);
         frame.light = {s.light_direction.r, s.light_direction.g, s.light_direction.b, .34f};
-        frame.glint = Pack(color, power * (is_moon ? 6.6f : 4.15f), 0.f);
-        frame.incident = Pack(color, power * (is_moon ? .66f : 1.04f) * (.82f + .18f * height), .11f + .18f * height);
+        frame.glint = Pack(Scale(color, power * (is_moon ? 6.6f : 4.15f)), 0.f);
+        frame.incident = Pack(Scale(color, power * (is_moon ? .66f : 1.04f) * (.82f + .18f * height)), .11f + .18f * height);
     }
 
     void FillSky(const EnvironmentState& s)
@@ -209,8 +194,8 @@ namespace {
         const auto twilight = Saturate(s.dawn + s.dusk);
         const auto daylight = Mix(FromHex(palette.daylight), FromHex(palette.sunset), twilight);
         const auto cloud = Mix(Mix({.92f, .94f, .96f}, FromHex(palette.cloud_base), .35f + .4f * twilight), {.10f, .15f, .26f}, s.night);
-        frame.sky = Pack(Mix(daylight, FromHex(palette.night_rim), s.night), 1.f, .34f);
-        frame.cloud_color = Pack(cloud, 1.f, 0.f);
+        frame.sky = Pack(Mix(daylight, FromHex(palette.night_rim), s.night), .34f);
+        frame.cloud_color = Pack(cloud, 0.f);
         frame.cloud_drift = {s.cloud_x, s.cloud_y, s.cloud_scale, kCloudProjection};
         frame.cloud_frame = {s.cloud_frame[0], s.cloud_frame[1], s.cloud_frame[2], s.cloud_frame[3]};
         frame.cloud_shape = {s.cloud_cutoff, s.cloud_inverse_width, s.cloud_opacity, 0.f};

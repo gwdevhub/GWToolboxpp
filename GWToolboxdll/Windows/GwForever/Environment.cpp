@@ -28,13 +28,7 @@ namespace {
     };
     static_assert(std::size(kCloudLayers) == kCloudFamilyCount);
 
-    float Saturate(const float value) { return std::clamp(value, 0.f, 1.f); }
 
-    float Smoothstep(const float low, const float high, const float value)
-    {
-        const auto t = Saturate((value - low) / (high - low));
-        return t * t * (3.f - 2.f * t);
-    }
 
     uint32_t MixBits(uint32_t value)
     {

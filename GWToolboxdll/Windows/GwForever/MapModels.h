@@ -20,9 +20,10 @@ namespace GwForever::MapModels {
         float size = 0.f;
         Rgb color;
         float strength = 0.f;
+        bool fixed = false;
     };
 
-    bool ObserveDraw(IDirect3DDevice9* device);
+    bool ObserveDraw(IDirect3DDevice9* device, const DrawSetup& state);
     struct EffectPart {
         uint32_t model = 0;
         uint32_t submodel = 0;

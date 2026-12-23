@@ -9,8 +9,10 @@
 
 #include <Modules/GwDatModule.h>
 #include <Utils/ArenaNetFileParser.h>
+#include <Windows/GwForever/D3DResources.h>
 #include <Windows/GwForever/ExtendedMapContext.h>
 #include <Windows/GwForever/MapModels.h>
+#include <Windows/GwForever/TextureEmission.h>
 
 #include "Shaders/map_sway_vs.h"
 
@@ -64,6 +66,8 @@ namespace {
     constexpr uint32_t kGlowSeenFrames = 2;
     constexpr uint32_t kTextureRetryFrames = 30;
     constexpr uint32_t kMeshBuildsPerFrame = 2;
+    constexpr float kMinBillboardSize = 8.f;
+    constexpr float kBillboardGlowShare = .5f;
     constexpr uint32_t kBuildingRedrawFrames = 30;
     constexpr uint32_t kTextureKey = 0x67727478;
     constexpr uint32_t kRenderModelKey = 0x67726d64;
@@ -95,6 +99,7 @@ namespace {
         float cutout_reference = kCutoutReference;
         uint32_t groups = 0, anchor_group = 0;
         Vector3 anchor;
+        bool glows = false;
     };
 
     struct GlowPart {
@@ -120,6 +125,7 @@ namespace {
 
     struct Geometry {
         uint64_t identity = 0;
+        const GW::ModelGeometry* source = nullptr;
         std::vector<Submesh> submeshes;
         std::vector<GlowPart> glows;
         Vector3 center;
@@ -178,7 +184,6 @@ namespace {
     std::unordered_map<uint32_t, AgentPose> agent_poses;
     std::unordered_map<uint32_t, AgentGlow> agent_glows;
     std::vector<PlacedGlow> map_glows;
-    std::unordered_map<IDirect3DTexture9**, GlowColor> glow_colors;
     std::unordered_map<uint64_t, IDirect3DTexture9*> blit_copies;
     std::unordered_map<uint32_t, Vector3> flame_positions;
     std::unordered_map<uint32_t, uint32_t> agent_posed_frame;
@@ -230,19 +235,11 @@ namespace {
     IDirect3DVertexDeclaration9* sway_declaration = nullptr;
     bool sway_failed = false;
 
-    template <typename T>
-    void ReleaseObject(T*& object)
-    {
-        if (!object) return;
-        object->Release();
-        object = nullptr;
-    }
-
-    uint64_t Mix(const uint64_t hash, const uint64_t value) { return (hash ^ value) * 1099511628211ull; }
+    uint64_t HashMix(const uint64_t hash, const uint64_t value) { return (hash ^ value) * 1099511628211ull; }
 
     uint64_t MeshDataKey(const GW::GrGeosetData& mesh)
     {
-        return Mix(Mix(Mix(reinterpret_cast<uintptr_t>(mesh.vertices), mesh.vertex_count), reinterpret_cast<uintptr_t>(mesh.indices)), mesh.index_count);
+        return HashMix(HashMix(HashMix(reinterpret_cast<uintptr_t>(mesh.vertices), mesh.vertex_count), reinterpret_cast<uintptr_t>(mesh.indices)), mesh.index_count);
     }
 
     bool TakeMeshBuild()
@@ -291,7 +288,6 @@ namespace {
         agent_poses.clear();
         agent_glows.clear();
         map_glows.clear();
-        glow_colors.clear();
         for (auto& [key, copy] : blit_copies) ReleaseObject(copy);
         blit_copies.clear();
         agent_posed_frame.clear();
@@ -327,12 +323,12 @@ namespace {
 
     uint64_t Identity(const GW::ModelGeometry& geometry)
     {
-        auto hash = Mix(14695981039346656037ull, geometry.record_count);
+        auto hash = HashMix(14695981039346656037ull, geometry.record_count);
         if (!geometry.render_records) return 0;
         for (uint32_t i = 0; i < geometry.record_count; ++i) {
             const auto record = geometry.render_records[i];
             if (!record) return 0;
-            for (const auto value : {record->material, record->index_counts[0], record->vertex_count, record->fvf}) hash = Mix(hash, value);
+            for (const auto value : {record->material, record->index_counts[0], record->vertex_count, record->fvf}) hash = HashMix(hash, value);
         }
         return hash;
     }
@@ -508,7 +504,7 @@ namespace {
 
     IDirect3DTexture9** CopyBlitTexture(IDirect3DDevice9* device, const GW::GrTextureData& data)
     {
-        const auto key = Mix(Mix(Mix(reinterpret_cast<uintptr_t>(&data), data.width), data.height), reinterpret_cast<uintptr_t>(data.level_bits[0]));
+        const auto key = HashMix(HashMix(HashMix(reinterpret_cast<uintptr_t>(&data), data.width), data.height), reinterpret_cast<uintptr_t>(data.level_bits[0]));
         if (const auto copied = blit_copies.find(key); copied != blit_copies.end()) return copied->second ? &copied->second : nullptr;
         auto& copy = blit_copies[key];
         uint32_t levels = 0;
@@ -571,7 +567,7 @@ namespace {
             total_area += area;
         }
         if (!(total_area > 0.f) || !(lit_area > 0.f)) return false;
-        const auto peak = std::max({emitted.r, emitted.g, emitted.b});
+        const auto peak = Peak(emitted);
         // Dark gaps between the glowing shapes set the hue's mix but should not dim the light, so brightness is weighted by itself.
         glow->strength = lit_brightness / lit_area;
         if (glow->strength < kMinGlowStrength || !(peak > 0.f)) return false;
@@ -582,35 +578,11 @@ namespace {
 
     bool TextureGlow(IDirect3DTexture9** texture, GlowColor* out)
     {
-        if (const auto known = glow_colors.find(texture); known != glow_colors.end()) {
-            *out = known->second;
-            return out->strength > 0.f;
-        }
-        if (!texture || !*texture) return false;
-        auto& color = glow_colors[texture];
-        D3DSURFACE_DESC desc{};
-        D3DLOCKED_RECT locked{};
-        if (FAILED((*texture)->GetLevelDesc(0, &desc)) || desc.Format != D3DFMT_A8R8G8B8 || desc.Pool != D3DPOOL_MANAGED || !desc.Width || !desc.Height) return false;
-        if (FAILED((*texture)->LockRect(0, &locked, nullptr, D3DLOCK_READONLY))) return false;
-        const auto step = std::max<UINT>(1, std::max(desc.Width, desc.Height) / 64);
-        double red = 0., green = 0., blue = 0.;
-        size_t samples = 0;
-        for (UINT y = 0; y < desc.Height; y += step) {
-            const auto row = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(locked.pBits) + static_cast<size_t>(y) * locked.Pitch);
-            for (UINT x = 0; x < desc.Width; x += step, ++samples) {
-                const auto texel = row[x];
-                const auto alpha = static_cast<double>(texel >> 24) / 255.;
-                red += alpha * ((texel >> 16) & 0xff) / 255.;
-                green += alpha * ((texel >> 8) & 0xff) / 255.;
-                blue += alpha * (texel & 0xff) / 255.;
-            }
-        }
-        (*texture)->UnlockRect(0);
-        const Rgb emitted = {static_cast<float>(red / samples), static_cast<float>(green / samples), static_cast<float>(blue / samples)};
-        const auto strength = std::max({emitted.r, emitted.g, emitted.b});
-        if (strength < kMinGlowStrength) return false;
-        color = {{emitted.r / strength, emitted.g / strength, emitted.b / strength}, strength};
-        *out = color;
+        TextureSample sample;
+        if (!texture || !TextureEmission::Measure(*texture, &sample)) return false;
+        const auto peak = Peak(sample.mean);
+        if (sample.lit_strength < kMinGlowStrength || !(peak > 0.f)) return false;
+        *out = {Scale(sample.mean, 1.f / peak), sample.lit_strength};
         return true;
     }
 
@@ -702,6 +674,7 @@ namespace {
         }
         Geometry geometry;
         geometry.identity = identity;
+        geometry.source = source;
         Vector3 low = {FLT_MAX, FLT_MAX, FLT_MAX}, high = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
         geometry.submeshes.resize(source->record_count);
         for (uint32_t i = 0; i < source->record_count; ++i) {
@@ -844,16 +817,16 @@ namespace {
     {
         auto hash = 14695981039346656037ull;
         const auto map = GW::GetMapContext();
-        hash = Mix(hash, reinterpret_cast<uintptr_t>(map));
+        hash = HashMix(hash, reinterpret_cast<uintptr_t>(map));
         if (!map) return hash;
         const auto props = map->props;
-        hash = Mix(hash, reinterpret_cast<uintptr_t>(props));
-        if (props) hash = Mix(Mix(hash, reinterpret_cast<uintptr_t>(props->propArray.begin())), props->propArray.size());
+        hash = HashMix(hash, reinterpret_cast<uintptr_t>(props));
+        if (props) hash = HashMix(HashMix(hash, reinterpret_cast<uintptr_t>(props->propArray.begin())), props->propArray.size());
         const auto zones = reinterpret_cast<const GW::ExtendedMapContext*>(map)->zones;
-        hash = Mix(hash, reinterpret_cast<uintptr_t>(zones));
+        hash = HashMix(hash, reinterpret_cast<uintptr_t>(zones));
         if (!zones) return hash;
-        for (const auto& pool : zones->pools) hash = Mix(Mix(hash, reinterpret_cast<uintptr_t>(pool.instances)), pool.count);
-        for (const auto& level : zones->levels) hash = Mix(Mix(hash, reinterpret_cast<uintptr_t>(level.slots)), level.count);
+        for (const auto& pool : zones->pools) hash = HashMix(HashMix(hash, reinterpret_cast<uintptr_t>(pool.instances)), pool.count);
+        for (const auto& level : zones->levels) hash = HashMix(HashMix(hash, reinterpret_cast<uintptr_t>(level.slots)), level.count);
         return hash;
     }
 
@@ -994,7 +967,7 @@ namespace {
             {0, 20, D3DDECLTYPE_FLOAT1, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 1},
             D3DDECL_END(),
         };
-        if (SUCCEEDED(device->CreateVertexShader(reinterpret_cast<const DWORD*>(map_sway_vs), &sway_shader)) && SUCCEEDED(device->CreateVertexDeclaration(elements, &sway_declaration))) return true;
+        if (EnsureVertexShader(device, map_sway_vs, &sway_shader) && SUCCEEDED(device->CreateVertexDeclaration(elements, &sway_declaration))) return true;
         ReleaseObject(sway_shader);
         ReleaseObject(sway_declaration);
         sway_failed = true;
@@ -1004,7 +977,7 @@ namespace {
     void DrawSubmesh(IDirect3DDevice9* device, const Submesh& submesh, size_t* bound_page)
     {
         const auto texture = submesh.cutout ? *submesh.cutout : nullptr;
-        if (submesh.cutout && !texture) return;
+        if (submesh.glows || (submesh.cutout && !texture)) return;
         if (submesh.page != *bound_page) {
             *bound_page = submesh.page;
             device->SetStreamSource(0, pages[submesh.page].vertices, 0, sizeof(CasterVertex));
@@ -1246,6 +1219,14 @@ namespace GwForever::MapModels {
         }
         const auto command = CurrentCommand(kDrawParticlesCommand);
         if (!command || !map_render_models.contains(command[2])) return false;
+        const auto model = LiveObject<GW::GrModel>(IdManager(kModelType), command[2], kModelType);
+        if (model && model->submodels && command[3] < model->submodel_count) {
+            const auto& middle = model->submodels[command[3]].center;
+            if (middle.x != 0.f || middle.y != 0.f) {
+                *position = {middle.x, middle.y, middle.z};
+                return true;
+            }
+        }
         if (const auto known = flame_positions.find(command[2]); known != flame_positions.end()) {
             *position = known->second;
             return true;
@@ -1278,21 +1259,51 @@ namespace GwForever::MapModels {
         return true;
     }
 
-    bool ObserveDraw(IDirect3DDevice9* device)
+    bool ObserveDraw(IDirect3DDevice9* device, const DrawSetup& state)
     {
-        return !IsMapModelDraw(device) && !IsParticleDraw() && CaptureAgentPose(device);
+        if (!IsMapModelDraw(device)) return !IsParticleDraw() && CaptureAgentPose(device);
+        // Some map parts, such as the star over resurrection shrines, have a blended material but are drawn additively.
+        if (!state.Additive()) return false;
+        const auto command = CurrentCommand(kDrawGeosetCommand);
+        const auto owner = owners.find(command[4]);
+        if (owner == owners.end()) return false;
+        auto& geometry = geometries[owner->second.geometry];
+        auto& submesh = geometry.submeshes[owner->second.submesh];
+        if (submesh.glows || !geometry.source) return false;
+        submesh.glows = true;
+        ++generation;
+        const auto& source = *geometry.source;
+        const auto record = owner->second.submesh;
+        const auto geoset = GeosetAt(source, 0, record);
+        uint32_t stage = 0;
+        GlowPart glow;
+        if (!geoset || !geoset->data || !source.render_records || !FirstStage(source, source.render_records[record]->material, &stage)) return false;
+        glow.texture = StageTexture(source, stage);
+        if (!glow.texture || !MeasureGlow(*geoset->data, &glow, nullptr)) return false;
+        // A billboard's corners share one point until the game's vertex shader spreads them, so its drawn bound gives the size.
+        uint32_t color = 0;
+        Vector3 center;
+        float drawn_radius = 0.f;
+        if (glow.size < kMinBillboardSize && ReadEffectPart({command[2], command[3], command[4]}, &color, &center, &drawn_radius)) glow.size = std::max(glow.size, drawn_radius * kBillboardGlowShare);
+        geometry.glows.push_back(glow);
+        for (const auto i : instances_of_geometry[owner->second.geometry]) {
+            const auto& p = instances[i].placement;
+            const auto scale = std::sqrt(p[0] * p[0] + p[4] * p[4] + p[8] * p[8]);
+            map_glows.push_back({Transform(p.data(), glow.local), glow.size * scale, glow.texture});
+        }
+        return false;
     }
 
     void CollectGlows(const Vector3& eye, const float reach, std::vector<Glow>* out)
     {
-        const auto add = [&](const Vector3& position, const float size, IDirect3DTexture9** texture, const GlowColor* measured) {
+        const auto add = [&](const Vector3& position, const float size, IDirect3DTexture9** texture, const GlowColor* measured, const bool fixed) {
             const auto offset = position - eye;
             GlowColor color;
             if (measured) color = *measured;
             if (Dot(offset, offset) > reach * reach || (!measured && !TextureGlow(texture, &color))) return;
-            out->push_back({position, size, color.color, color.strength});
+            out->push_back({position, size, color.color, color.strength, fixed});
         };
-        for (const auto& glow : map_glows) add(glow.position, glow.size, glow.texture, nullptr);
+        for (const auto& glow : map_glows) add(glow.position, glow.size, glow.texture, nullptr, true);
         for (const auto& [id, seen] : agent_glows) {
             if (frame - seen.frame > kGlowSeenFrames) continue;
             const auto mesh = agent_meshes.find(id);
@@ -1300,7 +1311,7 @@ namespace GwForever::MapModels {
             if (mesh == agent_meshes.end() || !mesh->second.glows || !ModelBones(seen.model_id, seen.submodel, &bones)) continue;
             const auto& glow = mesh->second.glow;
             const GlowColor measured = {glow.color, glow.strength};
-            if (glow.group < bones.count) add(Transform(bones.first[glow.group].rows, glow.local), glow.size, glow.texture, glow.colored ? &measured : nullptr);
+            if (glow.group < bones.count) add(Transform(bones.first[glow.group].rows, glow.local), glow.size, glow.texture, glow.colored ? &measured : nullptr, false);
         }
     }
 

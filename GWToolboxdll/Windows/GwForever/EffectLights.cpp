@@ -1,13 +1,12 @@
 #include "stdafx.h"
 
 #include <Windows/GwForever/MapModels.h>
-#include <Windows/GwForever/SpellLights.h>
+#include <Windows/GwForever/EffectLights.h>
+#include <Windows/GwForever/TextureEmission.h>
 
 namespace {
     using namespace GwForever;
 
-    constexpr GUID kEmissionKey = {0x7b2d94e1, 0x5c38, 0x4f0a, {0x9e, 0x61, 0x2a, 0xd4, 0x83, 0x17, 0xc5, 0x4f}};
-    constexpr UINT kTexturesPerFrame = 2;
     constexpr float kReach = 2400.f;
     constexpr float kMinRadius = 220.f;
     constexpr float kMaxRadius = 450.f;
@@ -16,13 +15,7 @@ namespace {
     constexpr float kMaxStrength = .8f;
     constexpr float kMinEmission = .01f;
     constexpr DWORD kForgetAfterMs = 3000;
-    constexpr size_t kMaxEffectLights = 3;
     constexpr size_t kMaxParts = 256;
-
-    struct Emission {
-        bool measured = false;
-        Rgb mean;
-    };
 
     struct Part {
         MapModels::EffectPart id;
@@ -45,43 +38,19 @@ namespace {
     EnvironmentState environment;
     Vector3 eye;
     bool active = false;
-    UINT textures_read = 0;
     std::vector<Part> parts;
-
-    float Peak(const Rgb& c) { return std::max({c.r, c.g, c.b}); }
-
-    bool TextureEmission(IDirect3DDevice9* device, Rgb* out)
-    {
-        IDirect3DBaseTexture9* base = nullptr;
-        device->GetTexture(0, &base);
-        if (!base) return false;
-        Emission emission;
-        if (base->GetType() == D3DRTYPE_TEXTURE) {
-            DWORD size = sizeof(emission);
-            if (FAILED(base->GetPrivateData(kEmissionKey, &emission, &size)) && textures_read < kTexturesPerFrame) {
-                ++textures_read;
-                TextureSample sample;
-                emission = {FlameLights::SampleTexture(static_cast<IDirect3DTexture9*>(base), &sample), sample.mean};
-                base->SetPrivateData(kEmissionKey, &emission, sizeof(emission), 0);
-            }
-        }
-        base->Release();
-        *out = emission.mean;
-        return emission.measured;
-    }
 
     bool UsesFactor(const DWORD first, const DWORD second) { return (first & D3DTA_SELECTMASK) == D3DTA_TFACTOR || (second & D3DTA_SELECTMASK) == D3DTA_TFACTOR; }
 
     // The part's colour, keyframed by the game in its GrModel, reaches the screen as the first stage's texture factor.
-    bool ReadStage(IDirect3DDevice9* device, Part* part)
+    bool ReadStage(IDirect3DDevice9* device, const DWORD source, Part* part)
     {
-        DWORD op = D3DTOP_DISABLE, first = 0, second = 0, alpha_first = 0, alpha_second = 0, source = 0;
+        DWORD op = D3DTOP_DISABLE, first = 0, second = 0, alpha_first = 0, alpha_second = 0;
         device->GetTextureStageState(0, D3DTSS_COLOROP, &op);
         device->GetTextureStageState(0, D3DTSS_COLORARG1, &first);
         device->GetTextureStageState(0, D3DTSS_COLORARG2, &second);
         device->GetTextureStageState(0, D3DTSS_ALPHAARG1, &alpha_first);
         device->GetTextureStageState(0, D3DTSS_ALPHAARG2, &alpha_second);
-        device->GetRenderState(D3DRS_SRCBLEND, &source);
         part->color_from_factor = UsesFactor(first, second);
         part->alpha_from_factor = source == D3DBLEND_SRCALPHA && UsesFactor(alpha_first, alpha_second);
         switch (op) {
@@ -107,13 +76,12 @@ namespace {
     }
 } // namespace
 
-namespace GwForever::SpellLights {
+namespace GwForever::EffectLights {
     void BeginFrame(const LightSettings& next, const EnvironmentState& next_environment, const CameraBasis* camera)
     {
         settings = next;
         environment = next_environment;
-        active = settings.enabled && settings.spells && environment.active && camera;
-        textures_read = 0;
+        active = settings.enabled && settings.effects && environment.active && camera;
         if (!active) {
             parts.clear();
             return;
@@ -123,13 +91,9 @@ namespace GwForever::SpellLights {
         std::erase_if(parts, [now](const Part& part) { return now - part.drawn_at > kForgetAfterMs; });
     }
 
-    void Observe(IDirect3DDevice9* device)
+    void Observe(IDirect3DDevice9* device, const DrawSetup& state)
     {
-        if (!active) return;
-        DWORD blends = FALSE, destination = 0;
-        device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blends);
-        device->GetRenderState(D3DRS_DESTBLEND, &destination);
-        if (!blends || destination != D3DBLEND_ONE) return;
+        if (!active || !state.Additive()) return;
         MapModels::EffectPart id;
         if (!MapModels::CurrentEffectPart(device, &id)) return;
         const auto now = GetTickCount();
@@ -139,14 +103,16 @@ namespace GwForever::SpellLights {
             return;
         }
         Part part = {id};
+        TextureSample sample;
         part.drawn_at = now;
-        if (parts.size() >= kMaxParts || !ReadStage(device, &part) || !TextureEmission(device, &part.texture)) return;
+        if (parts.size() >= kMaxParts || !ReadStage(device, state.source, &part) || !TextureEmission::MeasureBound(device, &sample)) return;
+        part.texture = sample.mean;
         parts.push_back(part);
     }
 
-    size_t Collect(const std::span<PointLight> out)
+    void Collect(std::vector<PointLight>* out)
     {
-        if (!active || parts.empty()) return 0;
+        if (!active || parts.empty()) return;
         std::vector<Effect> effects;
         std::erase_if(parts, [&](const Part& part) {
             uint32_t color = 0;
@@ -165,20 +131,11 @@ namespace GwForever::SpellLights {
             effect->emitted = {effect->emitted.r + emitted.r, effect->emitted.g + emitted.g, effect->emitted.b + emitted.b};
             return false;
         });
-        const auto score = [](const Effect& effect) {
-            const auto d = effect.weighted_center * (1.f / effect.weight) - eye;
-            return Peak(effect.emitted) / (1.f + std::sqrt(Dot(d, d)) * .001f);
-        };
-        std::ranges::sort(effects, std::greater{}, score);
-        const auto count = std::min({effects.size(), out.size(), kMaxEffectLights});
-        const auto night_boost = 1.f + .7f * environment.night;
-        for (size_t i = 0; i < count; ++i) {
-            const auto& effect = effects[i];
+        const auto boost = Lights::SceneBoost(environment);
+        for (const auto& effect : effects) {
             const auto peak = Peak(effect.emitted);
-            const Rgb color = {effect.emitted.r / peak, effect.emitted.g / peak, effect.emitted.b / peak};
             const auto radius = std::clamp(effect.radius * kRadiusPerBound, kMinRadius, kMaxRadius);
-            out[i] = {effect.weighted_center * (1.f / effect.weight), radius, color, settings.intensity * kGain * std::min(peak, kMaxStrength) * night_boost};
+            out->push_back({effect.weighted_center * (1.f / effect.weight), radius, Scale(effect.emitted, 1.f / peak), settings.intensity * kGain * std::min(peak, kMaxStrength) * boost});
         }
-        return count;
     }
-} // namespace GwForever::SpellLights
+} // namespace GwForever::EffectLights

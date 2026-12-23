@@ -6,6 +6,7 @@
 #include <GWCA/Managers/CameraMgr.h>
 
 #include <Windows/GwForever/CasterCache.h>
+#include <Windows/GwForever/D3DResources.h>
 #include <Windows/GwForever/MapModels.h>
 #include <Windows/GwForever/SunShadows.h>
 
@@ -14,7 +15,6 @@
 namespace {
     using namespace GwForever;
 
-    constexpr auto kReadableDepth = static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z'));
     constexpr auto kNullColor = static_cast<D3DFORMAT>(MAKEFOURCC('N', 'U', 'L', 'L'));
     constexpr float kSceneCameraReach = 3000.f;
     constexpr UINT kCharacterSize = 2048;
@@ -25,8 +25,8 @@ namespace {
     constexpr float kTerrainLift = 16.f;
     constexpr float kCharacterReach = 900.f;
     constexpr float kSwayReach = 1024.f;
-    constexpr size_t kFireSlots = 4;
-    constexpr float kFireNear = 10.f, kFireActorReach = 160.f, kFireOwnReach = 48.f, kFireMatch = 24.f;
+    constexpr size_t kLightSlots = 4;
+    constexpr float kLightNear = 10.f, kLightActorReach = 160.f, kLightOwnReach = 48.f, kLightMatch = 24.f;
 
     struct Matrix {
         std::array<float, 16> m = {1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f};
@@ -40,12 +40,8 @@ namespace {
         std::array<float, 12> eye_rows = {};
     };
 
-    struct ShadowMap {
-        IDirect3DTexture9* texture = nullptr;
-        IDirect3DSurface9* depth = nullptr;
+    struct ShadowMap : RenderTexture {
         IDirect3DSurface9* color = nullptr;
-        UINT size = 0;
-        UINT height = 0;
     };
 
     struct CubeFace {
@@ -57,7 +53,7 @@ namespace {
         {{0.f, -1.f, 0.f}, {1.f, 0.f, 0.f}, {0.f, 0.f, 1.f}}, {{0.f, 0.f, 1.f}, {1.f, 0.f, 0.f}, {0.f, -1.f, 0.f}},  {{0.f, 0.f, -1.f}, {1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}},
     };
 
-    struct FireSlot {
+    struct LightSlot {
         Vector3 position;
         float radius = 0.f;
         bool used = false, valid = false, drawn = false;
@@ -81,31 +77,21 @@ namespace {
     LightView world_view, character_view, sway_view, far_view;
     CameraBasis drawn_camera, frame_camera;
     bool drawn_camera_valid = false;
-    uint32_t map_generation = 0, fire_map_generation = 0, far_generation = 0;
+    uint32_t map_generation = 0, light_map_generation = 0, far_generation = 0;
     bool far_valid = false, far_pending = false;
     bool world_valid = false, world_pending = false, character_fitted = false, character_valid = false, sway_valid = false;
 
-    std::vector<PointLight> fire_lights;
-    std::array<FireSlot, kFireSlots> fire_slots;
-    ShadowMap fire_map, fire_actor_map;
-    UINT fire_face = 0;
-    int fire_building = -1;
-    bool fire_active = false, fire_failed = false, fire_actors_drawn = false;
-
-    template <typename T>
-    void ReleaseObject(T*& object)
-    {
-        if (!object) return;
-        object->Release();
-        object = nullptr;
-    }
+    std::vector<PointLight> shadow_lights;
+    std::array<LightSlot, kLightSlots> light_slots;
+    ShadowMap light_map, light_actor_map;
+    UINT light_face = 0;
+    int light_building = -1;
+    bool light_active = false, light_failed = false, light_actors_drawn = false;
 
     void ReleaseMap(ShadowMap& map)
     {
         ReleaseObject(map.color);
-        ReleaseObject(map.depth);
-        ReleaseObject(map.texture);
-        map.size = map.height = 0;
+        map.Release();
     }
 
     int RegisterType(const DWORD token) { return static_cast<int>(((token >> 28) & 7) | ((token >> 8) & 0x18)); }
@@ -239,14 +225,12 @@ namespace {
 
     bool CreateMap(IDirect3DDevice9* device, const UINT width, const UINT height, ShadowMap* map)
     {
-        map->size = width;
-        map->height = height;
-        if (FAILED(device->CreateTexture(width, height, 1, D3DUSAGE_DEPTHSTENCIL, kReadableDepth, D3DPOOL_DEFAULT, &map->texture, nullptr)) || FAILED(map->texture->GetSurfaceLevel(0, &map->depth))) return false;
+        if (!map->Create(device, width, height, D3DUSAGE_DEPTHSTENCIL, kReadableDepthFormat)) return false;
         map->color = CreateColorTarget(device, width, height);
         return map->color != nullptr;
     }
 
-    UINT CharacterSize() { return character_map.size ? character_map.size : kCharacterSize; }
+    UINT CharacterSize() { return character_map.width ? character_map.width : kCharacterSize; }
 
     bool EnsureResources(IDirect3DDevice9* device)
     {
@@ -264,10 +248,10 @@ namespace {
             if (CreateMap(device, size, size, &world_map)) break;
             ReleaseMap(world_map);
         }
-        const auto created = world_map.size && CreateMap(device, world_map.size, world_map.size, &character_map) && CreateMap(device, kCharacterSize, kCharacterSize, &sway_map) &&
-                             (apply_shader || SUCCEEDED(device->CreatePixelShader(reinterpret_cast<const DWORD*>(sun_shadow_ps), &apply_shader)));
+        const auto created = world_map.width && CreateMap(device, world_map.width, world_map.width, &character_map) && CreateMap(device, kCharacterSize, kCharacterSize, &sway_map) &&
+                             EnsurePixelShader(device, sun_shadow_ps, &apply_shader);
         if (created) {
-            if (!CreateMap(device, world_map.size, world_map.size, &far_map)) ReleaseMap(far_map);
+            if (!CreateMap(device, world_map.width, world_map.width, &far_map)) ReleaseMap(far_map);
             return true;
         }
         SunShadows::ReleaseDeviceResources();
@@ -288,7 +272,7 @@ namespace {
             device->GetScissorRect(&scissor);
             device->GetVertexShaderConstantF(0, game_clip.data(), 4);
             device->SetRenderTarget(0, map.color);
-            device->SetDepthStencilSurface(map.depth);
+            device->SetDepthStencilSurface(map.surface);
             const DWORD values[] = {D3DZB_TRUE, TRUE, D3DCMP_LESSEQUAL, 0, D3DCULL_NONE, FALSE, FALSE, 0, std::bit_cast<DWORD>(1.5f), std::bit_cast<DWORD>(bias)};
             for (size_t i = 0; i < saved.size(); ++i) device->SetRenderState(kStates[i], values[i]);
             // Grass blends with a near-zero alpha reference; as a shadow that makes the whole card solid.
@@ -332,19 +316,19 @@ namespace {
         std::array<float, 16> game_clip{};
     };
 
-    D3DVIEWPORT9 WholeMap(const ShadowMap& map) { return {0, 0, map.size, map.height, 0.f, 1.f}; }
+    D3DVIEWPORT9 WholeMap(const ShadowMap& map) { return {0, 0, map.width, map.height, 0.f, 1.f}; }
 
-    D3DVIEWPORT9 FireFace(const size_t slot, const size_t face)
+    D3DVIEWPORT9 LightFace(const size_t slot, const size_t face)
     {
-        return {static_cast<DWORD>(face % 3) * fire_face, static_cast<DWORD>(2 * slot + face / 3) * fire_face, fire_face, fire_face, 0.f, 1.f};
+        return {static_cast<DWORD>(face % 3) * light_face, static_cast<DWORD>(2 * slot + face / 3) * light_face, light_face, light_face, 0.f, 1.f};
     }
 
-    D3DVIEWPORT9 FireSlotArea(const size_t slot) { return {0, static_cast<DWORD>(2 * slot) * fire_face, 3 * fire_face, 2 * fire_face, 0.f, 1.f}; }
+    D3DVIEWPORT9 LightSlotArea(const size_t slot) { return {0, static_cast<DWORD>(2 * slot) * light_face, 3 * light_face, 2 * light_face, 0.f, 1.f}; }
 
-    void BuildFireFaces(FireSlot& slot)
+    void BuildLightFaces(LightSlot& slot)
     {
-        const auto scale = slot.radius / (slot.radius - kFireNear);
-        const auto offset = -kFireNear * scale;
+        const auto scale = slot.radius / (slot.radius - kLightNear);
+        const auto offset = -kLightNear * scale;
         for (size_t f = 0; f < std::size(kCubeFaces); ++f) {
             const auto& [forward, right, up] = kCubeFaces[f];
             auto& m = slot.faces[f].m;
@@ -369,56 +353,56 @@ namespace {
         return std::abs(Dot(offset, face.right)) <= spread && std::abs(Dot(offset, face.up)) <= spread;
     }
 
-    void ResetFireSlots()
+    void ResetLightSlots()
     {
-        for (auto& slot : fire_slots) {
+        for (auto& slot : light_slots) {
             slot.used = slot.valid = slot.drawn = false;
         }
-        fire_building = -1;
+        light_building = -1;
     }
 
-    bool EnsureFireResources(IDirect3DDevice9* device)
+    bool EnsureLightResources(IDirect3DDevice9* device)
     {
-        if (fire_failed) return false;
+        if (light_failed) return false;
         const auto face = settings.high_resolution ? 512u : 256u;
-        if (fire_face == face) return true;
-        ReleaseMap(fire_map);
-        ReleaseMap(fire_actor_map);
-        for (auto& slot : fire_slots) {
+        if (light_face == face) return true;
+        ReleaseMap(light_map);
+        ReleaseMap(light_actor_map);
+        for (auto& slot : light_slots) {
             slot.valid = slot.drawn = false;
         }
-        fire_face = face;
-        if (CreateMap(device, 3 * face, 2 * face * kFireSlots, &fire_map) && CreateMap(device, 3 * face, 2 * face * kFireSlots, &fire_actor_map)) return true;
-        ReleaseMap(fire_map);
-        ReleaseMap(fire_actor_map);
-        fire_face = 0;
-        fire_failed = true;
+        light_face = face;
+        if (CreateMap(device, 3 * face, 2 * face * kLightSlots, &light_map) && CreateMap(device, 3 * face, 2 * face * kLightSlots, &light_actor_map)) return true;
+        ReleaseMap(light_map);
+        ReleaseMap(light_actor_map);
+        light_face = 0;
+        light_failed = true;
         return false;
     }
 
-    void AssignFireSlots()
+    void AssignLightSlots()
     {
-        std::array<bool, kFireSlots> kept{};
+        std::array<bool, kLightSlots> kept{};
         std::vector<const PointLight*> unplaced;
-        for (const auto& light : fire_lights | std::views::take(kFireSlots)) {
-            const auto found = std::ranges::find_if(fire_slots, [&](const FireSlot& slot) {
+        for (const auto& light : shadow_lights | std::views::filter(&PointLight::fixed) | std::views::take(kLightSlots)) {
+            const auto found = std::ranges::find_if(light_slots, [&](const LightSlot& slot) {
                 const auto d = slot.position - light.position;
-                return slot.used && slot.radius == light.radius && Dot(d, d) < kFireMatch * kFireMatch;
+                return slot.used && slot.radius == light.radius && Dot(d, d) < kLightMatch * kLightMatch;
             });
-            if (found == fire_slots.end()) unplaced.push_back(&light);
-            else kept[static_cast<size_t>(found - fire_slots.begin())] = true;
+            if (found == light_slots.end()) unplaced.push_back(&light);
+            else kept[static_cast<size_t>(found - light_slots.begin())] = true;
         }
-        for (size_t i = 0; i < kFireSlots; ++i) {
-            if (!kept[i]) fire_slots[i].used = false;
+        for (size_t i = 0; i < kLightSlots; ++i) {
+            if (!kept[i]) light_slots[i].used = false;
         }
         for (const auto light : unplaced) {
-            const auto free = std::ranges::find_if(fire_slots, [](const FireSlot& slot) { return !slot.used; });
-            if (free == fire_slots.end()) break;
+            const auto free = std::ranges::find_if(light_slots, [](const LightSlot& slot) { return !slot.used; });
+            if (free == light_slots.end()) break;
             free->position = light->position;
             free->radius = light->radius;
             free->used = true;
             free->valid = free->drawn = false;
-            BuildFireFaces(*free);
+            BuildLightFaces(*free);
         }
     }
 
@@ -441,7 +425,7 @@ namespace {
 
     bool InsideSway(const Vector3& center, const float radius)
     {
-        if (!sway_map.size) return false;
+        if (!sway_map.width) return false;
         const auto offset = ZUp(center) - sway_view.center;
         const auto reach = sway_view.half - radius;
         return std::abs(Dot(offset, sway_view.right)) <= reach && std::abs(Dot(offset, sway_view.up)) <= reach;
@@ -450,7 +434,7 @@ namespace {
     void DrawSwayMap(IDirect3DDevice9* device)
     {
         sway_valid = false;
-        if (!sway_map.size) return;
+        if (!sway_map.width) return;
         const MapDraw draw(device, sway_map, .00008f);
         draw.Clear(WholeMap(sway_map));
         CasterCache::DrawAnimated(device, sway_view.game.m, InsideSway);
@@ -459,10 +443,10 @@ namespace {
 
     void RebuildSunMap(IDirect3DDevice9* device)
     {
-        world_view = MakeLightView(focus, settings.distance, world_map.size);
+        world_view = MakeLightView(focus, settings.distance, world_map.width);
         const MapDraw draw(device, world_map, .00008f);
         draw.Clear(WholeMap(world_map));
-        sway_view = MakeLightView(focus, kSwayReach, sway_map.size);
+        sway_view = MakeLightView(focus, kSwayReach, sway_map.width);
         const auto& view = world_view;
         CasterCache::Draw(device, view.game.m, [&](const Vector3& center, const float radius) {
             const auto offset = ZUp(center) - view.center;
@@ -475,7 +459,7 @@ namespace {
 
     void RebuildFarMap(IDirect3DDevice9* device)
     {
-        far_view = MakeLightView(focus, kFarHalf, far_map.size, kFarDepth);
+        far_view = MakeLightView(focus, kFarHalf, far_map.width, kFarDepth);
         const MapDraw draw(device, far_map, .00008f);
         draw.Clear(WholeMap(far_map));
         const auto& view = far_view;
@@ -495,58 +479,47 @@ namespace {
         return std::hypot(drift.x, drift.y) > kFarHalf * .25f;
     }
 
-    void BuildFireSlot(IDirect3DDevice9* device)
+    void BuildLightSlot(IDirect3DDevice9* device)
     {
-        if (fire_building < 0 || fire_slots[fire_building].drawn) return;
-        const auto s = static_cast<size_t>(fire_building);
-        auto& slot = fire_slots[s];
-        const MapDraw draw(device, fire_map, .0002f);
-        draw.Clear(FireSlotArea(s));
+        if (light_building < 0 || light_slots[light_building].drawn) return;
+        const auto s = static_cast<size_t>(light_building);
+        auto& slot = light_slots[s];
+        const MapDraw draw(device, light_map, .0002f);
+        draw.Clear(LightSlotArea(s));
         for (size_t f = 0; f < std::size(kCubeFaces); ++f) {
-            draw.Use(FireFace(s, f));
+            draw.Use(LightFace(s, f));
             CasterCache::Draw(device, slot.faces[f].m, [&](const Vector3& center, const float radius) {
                 const auto offset = center - slot.position;
                 const auto distance = std::sqrt(Dot(offset, offset));
-                return distance > kFireOwnReach && distance - radius < slot.radius && TouchesFace(offset, radius, kCubeFaces[f]);
+                return distance > kLightOwnReach && distance - radius < slot.radius && TouchesFace(offset, radius, kCubeFaces[f]);
             });
         }
         slot.drawn = true;
     }
 
-    void DrawPosedFireActors(IDirect3DDevice9* device)
+    void DrawPosedLightActors(IDirect3DDevice9* device)
     {
         if (!MapModels::HasAgentPoses()) return;
-        for (size_t s = 0; s < kFireSlots; ++s) {
-            const auto& slot = fire_slots[s];
-            if (!slot.used || !(slot.valid || static_cast<int>(s) == fire_building)) continue;
-            // A fire shadow falls away from the fire, and past 80% of the radius the light is under 1% of its peak.
-            const auto reach = slot.radius * .8f + kFireActorReach;
-            const auto near_fire = [&](const Vector3& position) {
+        for (size_t s = 0; s < kLightSlots; ++s) {
+            const auto& slot = light_slots[s];
+            if (!slot.used || !(slot.valid || static_cast<int>(s) == light_building)) continue;
+            // A shadow falls away from its light, and past 80% of the radius the light is under 1% of its peak.
+            const auto reach = slot.radius * .8f + kLightActorReach;
+            const auto near_light = [&](const Vector3& position) {
                 const auto offset = position - slot.position;
                 return Dot(offset, offset) <= reach * reach;
             };
-            if (!MapModels::AnyPosedAgent(near_fire)) continue;
-            const MapDraw draw(device, fire_actor_map, .0002f);
-            if (!fire_actors_drawn) draw.Clear(WholeMap(fire_actor_map));
-            fire_actors_drawn = true;
+            if (!MapModels::AnyPosedAgent(near_light)) continue;
+            const MapDraw draw(device, light_actor_map, .0002f);
+            if (!light_actors_drawn) draw.Clear(WholeMap(light_actor_map));
+            light_actors_drawn = true;
             for (size_t f = 0; f < std::size(kCubeFaces); ++f) {
-                draw.Use(FireFace(s, f));
+                draw.Use(LightFace(s, f));
                 CasterCache::DrawAgents(device, slot.faces[f].m, [&](const Vector3& position) {
-                    return near_fire(position) && TouchesFace(position - slot.position, kFireActorReach, kCubeFaces[f]);
+                    return near_light(position) && TouchesFace(position - slot.position, kLightActorReach, kCubeFaces[f]);
                 });
             }
         }
-    }
-
-    void BindPoint(IDirect3DDevice9* device, const DWORD stage, IDirect3DTexture9* texture)
-    {
-        device->SetTexture(stage, texture);
-        device->SetSamplerState(stage, D3DSAMP_MINFILTER, D3DTEXF_POINT);
-        device->SetSamplerState(stage, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
-        device->SetSamplerState(stage, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-        device->SetSamplerState(stage, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-        device->SetSamplerState(stage, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-        device->SetSamplerState(stage, D3DSAMP_SRGBTEXTURE, FALSE);
     }
 
     bool WorldNeedsBuild()
@@ -594,16 +567,16 @@ namespace GwForever::SunShadows {
         if (map_id != environment.map_id) {
             map_id = environment.map_id;
             world_valid = far_valid = false;
-                fire_lights.clear();
-            ResetFireSlots();
+                shadow_lights.clear();
+            ResetLightSlots();
         }
         CasterCache::BeginFrame(environment.map_id);
         MapModels::BeginFrame(environment.map_id);
         sun = {environment.light_direction.r, environment.light_direction.g, environment.light_direction.b};
-        character_valid = character_fitted = fire_actors_drawn = false;
+        character_valid = character_fitted = light_actors_drawn = false;
         active = settings.enabled && environment.active && camera && ShadowStrength() > .01f && sun.z > .03f;
-        fire_active = settings.fire_shadows && environment.active && camera && !fire_lights.empty();
-        if (!active && !fire_active) return;
+        light_active = settings.light_shadows && environment.active && camera && !shadow_lights.empty();
+        if (!active && !light_active) return;
         frame_camera = *camera;
         drawn_camera_valid = false;
         const auto game_camera = GW::CameraMgr::GetCamera();
@@ -625,21 +598,21 @@ namespace GwForever::SunShadows {
             far_generation = MapModels::GetGeneration();
             FitCharacterView();
         }
-        if (fire_active) {
-            if (fire_map_generation != MapModels::GetGeneration()) {
-                fire_map_generation = MapModels::GetGeneration();
-                for (auto& slot : fire_slots) slot.valid = slot.drawn = false;
+        if (light_active) {
+            if (light_map_generation != MapModels::GetGeneration()) {
+                light_map_generation = MapModels::GetGeneration();
+                for (auto& slot : light_slots) slot.valid = slot.drawn = false;
             }
-            if (fire_building >= 0 && fire_slots[fire_building].drawn) fire_slots[fire_building].valid = true;
-            AssignFireSlots();
-            const auto pending = std::ranges::find_if(fire_slots, [](const FireSlot& slot) { return slot.used && !slot.valid; });
-            fire_building = pending == fire_slots.end() ? -1 : static_cast<int>(pending - fire_slots.begin());
+            if (light_building >= 0 && light_slots[light_building].drawn) light_slots[light_building].valid = true;
+            AssignLightSlots();
+            const auto pending = std::ranges::find_if(light_slots, [](const LightSlot& slot) { return slot.used && !slot.valid; });
+            light_building = pending == light_slots.end() ? -1 : static_cast<int>(pending - light_slots.begin());
         }
     }
 
     void Observe(IDirect3DDevice9* device, const bool scene_depth)
     {
-        if ((!active && !fire_active) || !scene_depth) return;
+        if ((!active && !light_active) || !scene_depth) return;
         // The camera struct runs a frame ahead of the draw while turning, so it only rules out the sky cameras far away
         // and the water reflection, which looks up where the scene looks down.
         if (Matrix drawn_clip; !drawn_camera_valid && MapModels::CurrentCameraClip(&drawn_clip.m) && CameraFromClip(drawn_clip, &drawn_camera)) {
@@ -650,23 +623,16 @@ namespace GwForever::SunShadows {
         }
         // The far map waits a frame when the near one is rebuilt, so the two full caster draws never land together.
         if (active && world_pending && EnsureResources(device)) RebuildSunMap(device);
-        else if (active && far_pending && EnsureResources(device) && far_map.size) RebuildFarMap(device);
-        if (fire_active && EnsureFireResources(device)) BuildFireSlot(device);
+        else if (active && far_pending && EnsureResources(device) && far_map.width) RebuildFarMap(device);
+        if (light_active && EnsureLightResources(device)) BuildLightSlot(device);
     }
 
-    bool HidesNativeShadow(IDirect3DDevice9* device)
+    bool HidesNativeShadow(const DrawSetup& state)
     {
         if (!active || !settings.replace_native || !settings.characters) return false;
-        DWORD blends = FALSE, writes_depth = TRUE, source = 0, destination = 0, operation = 0;
-        device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blends);
-        device->GetRenderState(D3DRS_ZWRITEENABLE, &writes_depth);
-        if (!blends || writes_depth) return false;
-        device->GetRenderState(D3DRS_SRCBLEND, &source);
-        device->GetRenderState(D3DRS_DESTBLEND, &destination);
-        device->GetRenderState(D3DRS_BLENDOP, &operation);
-        if (operation != D3DBLENDOP_ADD) return false;
-        if (source == D3DBLEND_ZERO) return destination == D3DBLEND_SRCCOLOR || destination == D3DBLEND_INVSRCCOLOR;
-        return source == D3DBLEND_DESTCOLOR && destination == D3DBLEND_ZERO;
+        if (!state.blends || state.writes_depth || state.operation != D3DBLENDOP_ADD) return false;
+        if (state.source == D3DBLEND_ZERO) return state.destination == D3DBLEND_SRCCOLOR || state.destination == D3DBLEND_INVSRCCOLOR;
+        return state.source == D3DBLEND_DESTCOLOR && state.destination == D3DBLEND_ZERO;
     }
 
     IDirect3DPixelShader9* TerrainWithoutBakedShadow(IDirect3DDevice9* device, IDirect3DPixelShader9* shader)
@@ -695,7 +661,7 @@ namespace GwForever::SunShadows {
         FillEyeRows(world_view, eye);
         if (character_valid) FillEyeRows(character_view, eye);
         FillEyeRows(sway_view, eye);
-        const auto world_texel = 1.f / static_cast<float>(world_map.size);
+        const auto world_texel = 1.f / static_cast<float>(world_map.width);
         const auto character_texel = 1.f / static_cast<float>(CharacterSize());
         std::array<float, 4 * 27> c = {
             1.f / width, 1.f / height, 1.f / camera.scale_x, 1.f / camera.scale_y,
@@ -708,8 +674,8 @@ namespace GwForever::SunShadows {
         std::ranges::copy(character_view.eye_rows, c.begin() + 32);
         const std::array<float, 12> tail = {
             world_texel, character_texel, 2.f * settings.distance * world_texel, 2.f * character_view.half * character_texel,
-            sun.x, sun.y, sun.z, .3f + .4f * settings.softness,
-            ShadowStrength(), character_valid ? 1.f : 0.f, .5f / kLightDepth, .02f * settings.contact_hardening * (.5f + .5f * settings.softness),
+            sun.x, sun.y, sun.z, .3f,
+            ShadowStrength(), character_valid ? 1.f : 0.f, .5f / kLightDepth, .01f * settings.contact_hardening,
         };
         std::ranges::copy(tail, c.begin() + 44);
         CasterCache::TerrainField field;
@@ -723,22 +689,22 @@ namespace GwForever::SunShadows {
         const std::array<float, 4> tint = {tint_at(.86f, .76f, .92f), tint_at(.93f, .86f, .95f), 1.f, 0.f};
         std::ranges::copy(tint, c.begin() + 68);
         std::ranges::copy(sway_view.eye_rows, c.begin() + 72);
-        const auto sway_texel = 1.f / static_cast<float>(std::max(sway_map.size, 1u));
+        const auto sway_texel = 1.f / static_cast<float>(std::max(sway_map.width, 1u));
         const std::array<float, 4> sway_row = {sway_texel, 2.f * sway_view.half * sway_texel, sway_valid ? 1.f : 0.f, 0.f};
         std::ranges::copy(sway_row, c.begin() + 84);
         if (far_valid) FillEyeRows(far_view, eye);
         std::ranges::copy(far_view.eye_rows, c.begin() + 92);
-        const auto far_texel = 1.f / static_cast<float>(std::max(far_map.size, 1u));
+        const auto far_texel = 1.f / static_cast<float>(std::max(far_map.width, 1u));
         const std::array<float, 4> far_row = {far_texel, 2.f * kFarHalf * far_texel, far_valid ? 1.f : 0.f, .5f / kFarDepth};
         std::ranges::copy(far_row, c.begin() + 104);
-        BindPoint(device, 7, far_valid ? far_map.texture : world_map.texture);
-        BindPoint(device, 5, sway_valid ? sway_map.texture : world_map.texture);
-        BindPoint(device, 3, has_field ? field.texture : nullptr);
+        BindTexture(device, 7, far_valid ? far_map.texture : world_map.texture, D3DTEXF_POINT);
+        BindTexture(device, 5, sway_valid ? sway_map.texture : world_map.texture, D3DTEXF_POINT);
+        BindTexture(device, 3, has_field ? field.texture : nullptr, D3DTEXF_POINT);
         c[18] = water_depth ? 1.f : 0.f;
-        BindPoint(device, 4, water_depth);
-        BindPoint(device, 0, depth);
-        BindPoint(device, 1, world_map.texture);
-        BindPoint(device, 2, character_valid ? character_map.texture : world_map.texture);
+        BindTexture(device, 4, water_depth, D3DTEXF_POINT);
+        BindTexture(device, 0, depth, D3DTEXF_POINT);
+        BindTexture(device, 1, world_map.texture, D3DTEXF_POINT);
+        BindTexture(device, 2, character_valid ? character_map.texture : world_map.texture, D3DTEXF_POINT);
         device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
         device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
         device->SetPixelShader(apply_shader);
@@ -761,7 +727,7 @@ namespace GwForever::SunShadows {
             target->Release();
             D3DSURFACE_DESC desc{};
             coarse_surface->GetDesc(&desc);
-            BindPoint(device, 6, coarse);
+            BindTexture(device, 6, coarse, D3DTEXF_POINT);
             const std::array<float, 3> coarse_row = {1.f / static_cast<float>(desc.Width), 1.f / static_cast<float>(desc.Height), 1.f};
             std::ranges::copy(coarse_row, c.begin() + 88);
         }
@@ -770,28 +736,28 @@ namespace GwForever::SunShadows {
         return true;
     }
 
-    void PrepareFireShadows(IDirect3DDevice9* device, const PointLight* lights, const size_t count)
+    void PrepareLightShadows(IDirect3DDevice9* device, const PointLight* lights, const size_t count)
     {
-        fire_lights.assign(lights, lights + count);
-        if (!fire_active || !fire_face) return;
-        DrawPosedFireActors(device);
-        BindPoint(device, 1, fire_map.texture);
-        BindPoint(device, 2, fire_actors_drawn ? fire_actor_map.texture : fire_map.texture);
+        shadow_lights.assign(lights, lights + count);
+        if (!light_active || !light_face) return;
+        DrawPosedLightActors(device);
+        BindTexture(device, 1, light_map.texture, D3DTEXF_POINT);
+        BindTexture(device, 2, light_actors_drawn ? light_actor_map.texture : light_map.texture, D3DTEXF_POINT);
     }
 
-    bool FireShadowFor(const CameraBasis& camera, const Vector3& position, std::array<float, 12>* constants)
+    bool LightShadowFor(const CameraBasis& camera, const Vector3& position, std::array<float, 12>* constants)
     {
-        if (!fire_active || !fire_face) return false;
-        for (size_t s = 0; s < kFireSlots; ++s) {
-            const auto& slot = fire_slots[s];
+        if (!light_active || !light_face) return false;
+        for (size_t s = 0; s < kLightSlots; ++s) {
+            const auto& slot = light_slots[s];
             const auto d = slot.position - position;
-            if (!slot.valid || Dot(d, d) >= kFireMatch * kFireMatch) continue;
-            const auto face = static_cast<float>(fire_face);
-            const auto scale = slot.radius / (slot.radius - kFireNear);
+            if (!slot.valid || Dot(d, d) >= kLightMatch * kLightMatch) continue;
+            const auto face = static_cast<float>(light_face);
+            const auto scale = slot.radius / (slot.radius - kLightNear);
             const auto center = ZUp(slot.position - camera.eye);
             *constants = {
-                1.f, 2.f * static_cast<float>(s), face, fire_actors_drawn ? 1.f : 0.f,
-                scale, -kFireNear * scale, 1.f / (3.f * face), 1.f / (2.f * kFireSlots * face),
+                1.f, 2.f * static_cast<float>(s), face, light_actors_drawn ? 1.f : 0.f,
+                scale, -kLightNear * scale, 1.f / (3.f * face), 1.f / (2.f * kLightSlots * face),
                 center.x, center.y, center.z, 0.f,
             };
             return true;
@@ -805,10 +771,10 @@ namespace GwForever::SunShadows {
         ReleaseMap(character_map);
         ReleaseMap(sway_map);
         ReleaseMap(far_map);
-        ReleaseMap(fire_map);
-        ReleaseMap(fire_actor_map);
-        fire_face = 0;
-        ResetFireSlots();
+        ReleaseMap(light_map);
+        ReleaseMap(light_actor_map);
+        light_face = 0;
+        ResetLightSlots();
         CasterCache::ReleaseDeviceResources();
         MapModels::ReleaseDeviceResources();
         ReleaseObject(apply_shader);
@@ -826,9 +792,9 @@ namespace GwForever::SunShadows {
         unshadowed_terrain.clear();
         CasterCache::Release();
         MapModels::Release();
-        failed = fire_failed = false;
-        active = fire_active = false;
-        fire_lights.clear();
+        failed = light_failed = false;
+        active = light_active = false;
+        shadow_lights.clear();
     }
 
     bool IsActive() { return active && !failed; }
@@ -839,5 +805,5 @@ namespace GwForever::SunShadows {
         return true;
     }
 
-    size_t GetFireShadowCount() { return static_cast<size_t>(std::ranges::count_if(fire_slots, &FireSlot::valid)); }
+    size_t GetLightShadowCount() { return static_cast<size_t>(std::ranges::count_if(light_slots, &LightSlot::valid)); }
 } // namespace GwForever::SunShadows

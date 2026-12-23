@@ -1,14 +1,11 @@
 #pragma once
 
 #include <GWCA/Constants/Maps.h>
+#include <Windows/GwForever/Maths.h>
 
 namespace GwForever {
     enum class Region : uint8_t { Automatic, Ascalon, Kryta, Shiverpeaks, CrystalDesert, Cantha, RuinedAscalon, Elona, Maguuma, RingOfFire, Indoors, Count };
     enum class Biome : uint8_t { Native, Meadow, Coast, Snow, Desert, Forest, Jungle, Ash, Volcanic, Steppe, Urban, Indoor, Count };
-
-    struct Rgb {
-        float r = 0.f, g = 0.f, b = 0.f;
-    };
 
     constexpr Rgb FromHex(const uint32_t color)
     {

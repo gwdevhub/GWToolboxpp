@@ -1,41 +1,21 @@
 #include "stdafx.h"
 
+#include <Windows/GwForever/D3DResources.h>
+#include <Windows/GwForever/FlameLights.h>
 #include <Windows/GwForever/Glow.h>
 
 #include "Shaders/glow_ps.h"
 
 namespace GwForever::Glow {
     namespace {
-        struct Target {
-            IDirect3DTexture9* texture = nullptr;
-            IDirect3DSurface9* surface = nullptr;
-            UINT width = 0, height = 0;
-        };
-
         LightSettings settings;
         bool active = false, blooms = false, captured = false, failed = false;
-        Target radiance, half, blur_a, blur_b;
+        RenderTexture radiance, half, blur_a, blur_b;
         IDirect3DPixelShader9* shader = nullptr;
 
-        void ReleaseTarget(Target& target)
+        bool CreateTarget(IDirect3DDevice9* device, const UINT width, const UINT height, RenderTexture* target)
         {
-            if (target.surface) target.surface->Release();
-            if (target.texture) target.texture->Release();
-            target = {};
-        }
-
-        bool CreateTarget(IDirect3DDevice9* device, const UINT width, const UINT height, Target* target)
-        {
-            if (target->surface && target->width == width && target->height == height) return true;
-            ReleaseTarget(*target);
-            if (FAILED(device->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &target->texture, nullptr)) ||
-                FAILED(target->texture->GetSurfaceLevel(0, &target->surface))) {
-                ReleaseTarget(*target);
-                return false;
-            }
-            target->width = width;
-            target->height = height;
-            return true;
+            return target->Create(device, width, height, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8);
         }
 
         bool EnsureResources(IDirect3DDevice9* device, const UINT width, const UINT height)
@@ -44,7 +24,7 @@ namespace GwForever::Glow {
             const auto quarter_width = std::max(width / 4, 1u), quarter_height = std::max(height / 4, 1u);
             const auto ready = CreateTarget(device, width, height, &radiance) && CreateTarget(device, std::max(width / 2, 1u), std::max(height / 2, 1u), &half) &&
                                CreateTarget(device, quarter_width, quarter_height, &blur_a) && CreateTarget(device, quarter_width, quarter_height, &blur_b) &&
-                               (shader || SUCCEEDED(device->CreatePixelShader(reinterpret_cast<const DWORD*>(glow_ps), &shader)));
+                               EnsurePixelShader(device, glow_ps, &shader);
             if (!ready) {
                 ReleaseDeviceResources();
                 failed = true;
@@ -52,24 +32,15 @@ namespace GwForever::Glow {
             return ready;
         }
 
-        void DrawQuad(IDirect3DDevice9* device, const UINT width, const UINT height)
-        {
-            struct Vertex {
-                float x, y, z, rhw, u, v;
-            };
-            const auto right = static_cast<float>(width) - .5f, bottom = static_cast<float>(height) - .5f;
-            const Vertex quad[] = {{-.5f, -.5f, 0.f, 1.f, 0.f, 0.f}, {right, -.5f, 0.f, 1.f, 1.f, 0.f}, {-.5f, bottom, 0.f, 1.f, 0.f, 1.f}, {right, bottom, 0.f, 1.f, 1.f, 1.f}};
-            device->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
-            device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(Vertex));
-        }
-
-        void BlurPass(IDirect3DDevice9* device, const Target& from, const Target& to, const float step_x, const float step_y, const float gain)
+        void BlurPass(IDirect3DDevice9* device, const RenderTexture& from, const RenderTexture& to, const float step_x, const float step_y, const float gain)
         {
             device->SetRenderTarget(0, to.surface);
             device->SetTexture(0, from.texture);
             const std::array constants = {step_x / static_cast<float>(from.width), step_y / static_cast<float>(from.height), gain, 0.f};
             device->SetPixelShaderConstantF(0, constants.data(), 1);
-            DrawQuad(device, to.width, to.height);
+            const auto quad = ScreenQuad(to.width, to.height);
+            device->SetFVF(kScreenVertexFormat);
+            device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad.data(), sizeof(ScreenVertex));
         }
     } // namespace
 
@@ -81,12 +52,9 @@ namespace GwForever::Glow {
         captured = false;
     }
 
-    bool Wants(IDirect3DDevice9* device, const UINT width, const UINT height, const bool emissive)
+    bool Wants(IDirect3DDevice9* device, const DrawSetup& state, const UINT width, const UINT height, const bool emissive)
     {
-        if (!active || failed || !(emissive || (blooms && FlameLights::IsAdditiveParticle(device)))) return false;
-        D3DVIEWPORT9 viewport{};
-        device->GetViewport(&viewport);
-        return !viewport.X && !viewport.Y && viewport.Width == width && viewport.Height == height;
+        return active && !failed && (emissive || (blooms && FlameLights::IsAdditiveParticle(state))) && CoversScreen(device, width, height);
     }
 
     void Capture(IDirect3DDevice9* device, const UINT width, const UINT height, const std::function<void()>& draw)
@@ -139,9 +107,8 @@ namespace GwForever::Glow {
 
     void ReleaseDeviceResources()
     {
-        for (auto* target : {&radiance, &half, &blur_a, &blur_b}) ReleaseTarget(*target);
-        if (shader) shader->Release();
-        shader = nullptr;
+        for (auto* target : {&radiance, &half, &blur_a, &blur_b}) target->Release();
+        ReleaseObject(shader);
         captured = false;
         failed = false;
     }

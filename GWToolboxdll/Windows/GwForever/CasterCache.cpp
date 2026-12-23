@@ -3,6 +3,7 @@
 #include <GWCA/Context/MapContext.h>
 
 #include <Windows/GwForever/CasterCache.h>
+#include <Windows/GwForever/D3DResources.h>
 #include <Windows/GwForever/MapModels.h>
 
 #include "Shaders/caster_cache_ps.h"
@@ -35,14 +36,6 @@ namespace {
     IDirect3DVertexDeclaration9* declaration = nullptr;
     bool failed = false;
 
-    template <typename T>
-    void ReleaseObject(T*& object)
-    {
-        if (!object) return;
-        object->Release();
-        object = nullptr;
-    }
-
     void ClearTerrain()
     {
         ReleaseObject(terrain_vertices);
@@ -73,8 +66,7 @@ namespace {
             {0, 12, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0},
             D3DDECL_END(),
         };
-        if (SUCCEEDED(device->CreateVertexShader(reinterpret_cast<const DWORD*>(caster_cache_vs), &vertex_shader)) &&
-            SUCCEEDED(device->CreatePixelShader(reinterpret_cast<const DWORD*>(caster_cache_ps), &pixel_shader)) && SUCCEEDED(device->CreateVertexDeclaration(elements, &declaration))) {
+        if (EnsureVertexShader(device, caster_cache_vs, &vertex_shader) && EnsurePixelShader(device, caster_cache_ps, &pixel_shader) && SUCCEEDED(device->CreateVertexDeclaration(elements, &declaration))) {
             return true;
         }
         ReleaseObject(vertex_shader);

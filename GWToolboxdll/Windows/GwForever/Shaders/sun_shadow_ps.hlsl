@@ -7,10 +7,7 @@ sampler2D SwayShadow : register(s5);
 sampler2D Coarse : register(s6);
 sampler2D FarShadow : register(s7);
 
-float4 Screen : register(c0);
-float4 Right : register(c1);
-float4 Up : register(c2);
-float4 Ahead : register(c3);
+#include "view.hlsli"
 float4 DepthRange : register(c4);
 float4 World[3] : register(c5);
 float4 Character[3] : register(c8);
@@ -120,12 +117,11 @@ float4 main(float2 pixel : VPOS) : COLOR0
 {
     float2 uv = (pixel * DepthRange.w + .5) * Screen.xy;
     float depth = tex2Dlod(Depth, float4(uv, 0, 0)).r;
-    [branch] if (depth >= .9999999) return float4(1, 1, 1, 0);
+    [branch] if (depth >= SkyDepth) return float4(1, 1, 1, 0);
 
-    float2 plane = (uv * float2(2, -2) + float2(-1, 1)) * Screen.zw;
-    float3 view = Ahead.xyz + plane.x * Right.xyz + plane.y * Up.xyz;
-    float3 position = view * (DepthRange.y / max(.000001, DepthRange.x - depth));
-    float3 normal = cross(ddx(position), ddy(position));
+    float3 view = ViewRay(uv);
+    float3 position = view * ViewDistance(depth, DepthRange);
+    float3 normal = FaceNormal(position);
     normal = dot(normal, normal) > 1e-12 ? normalize(normal) : float3(0, 0, 1);
     normal *= dot(normal, view) > 0 ? -1 : 1;
 
@@ -152,7 +148,7 @@ float4 main(float2 pixel : VPOS) : COLOR0
     [branch] if (DepthRange.z > .5) {
         float water = tex2Dlod(WaterDepth, float4(uv, 0, 0)).r;
         [branch] if (water < depth) {
-            float3 surface = view * (DepthRange.y / max(.000001, DepthRange.x - water));
+            float3 surface = view * ViewDistance(water, DepthRange);
             float thickness = length(position - surface);
             float2 on_water = ShadowAt(surface, float3(0, 0, 1), spin, true);
             float blend = saturate(thickness / 40);

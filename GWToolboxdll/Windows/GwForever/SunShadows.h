@@ -1,19 +1,18 @@
 #pragma once
 
 #include <Windows/GwForever/Environment.h>
-#include <Windows/GwForever/FlameLights.h>
+#include <Windows/GwForever/Lights.h>
 #include <Windows/GwForever/View.h>
 
 namespace GwForever {
     struct ShadowSettings {
         bool enabled = true;
         float strength = .6f;
-        float softness = 1.f;
         float distance = 2400.f;
         bool characters = true;
         bool replace_native = true;
         bool high_resolution = true;
-        bool fire_shadows = true;
+        bool light_shadows = true;
         float shade_tint = 1.f;
         float contact_hardening = 1.f;
     };
@@ -22,15 +21,15 @@ namespace GwForever {
         void BeginFrame(const ShadowSettings& settings, const EnvironmentState& environment, const CameraBasis* camera);
         void Observe(IDirect3DDevice9* device, bool scene_depth);
         [[nodiscard]] bool GetDrawnCamera(CameraBasis* camera);
-        [[nodiscard]] bool HidesNativeShadow(IDirect3DDevice9* device);
+        [[nodiscard]] bool HidesNativeShadow(const DrawSetup& state);
         [[nodiscard]] IDirect3DPixelShader9* TerrainWithoutBakedShadow(IDirect3DDevice9* device, IDirect3DPixelShader9* shader);
         bool Apply(IDirect3DDevice9* device, const CameraBasis& camera, IDirect3DTexture9* depth, IDirect3DTexture9* water_depth, UINT width, UINT height, IDirect3DTexture9* coarse, IDirect3DSurface9* coarse_surface, float depth_scale, float depth_offset);
-        void PrepareFireShadows(IDirect3DDevice9* device, const PointLight* lights, size_t count);
-        bool FireShadowFor(const CameraBasis& camera, const Vector3& position, std::array<float, 12>* constants);
+        void PrepareLightShadows(IDirect3DDevice9* device, const PointLight* lights, size_t count);
+        bool LightShadowFor(const CameraBasis& camera, const Vector3& position, std::array<float, 12>* constants);
         void ReleaseDeviceResources();
         void Release();
 
         [[nodiscard]] bool IsActive();
-        [[nodiscard]] size_t GetFireShadowCount();
+        [[nodiscard]] size_t GetLightShadowCount();
     } // namespace SunShadows
 } // namespace GwForever
