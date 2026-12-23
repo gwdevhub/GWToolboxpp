@@ -64,6 +64,7 @@ namespace {
     bool composed = false;
     bool sky_drawn = false;
     bool sky_covers_game_sky = false;
+    const void* scene_target = nullptr;
     bool depth_is_ready = false;
     auto status = RendererStatus::Off;
 
@@ -187,6 +188,15 @@ namespace {
         const auto result = target && target == back_buffer;
         ReleaseObject(target);
         ReleaseObject(back_buffer);
+        return result;
+    }
+
+    bool IsDrawingTo(IDirect3DDevice9* device, const void* surface)
+    {
+        IDirect3DSurface9* target = nullptr;
+        device->GetRenderTarget(0, &target);
+        const auto result = target && target == surface;
+        ReleaseObject(target);
         return result;
     }
 
@@ -579,8 +589,8 @@ namespace {
         return true;
     }
 
-    // Glows and sparkles that write no depth would be painted over if the sky waited for the composite.
-    void DrawSkyBeforeEffects(IDirect3DDevice9* device)
+    // Drawn where the game draws its own sky, so smoke and glows that write no depth layer over it as they do in the game.
+    void DrawSkyInPlaceOfGameSky(IDirect3DDevice9* device)
     {
         sky_drawn = true;
         if (!environment.active || !environment.cycle || !environment_settings.sky || !UseDrawnCamera()) return;
@@ -673,7 +683,13 @@ namespace {
             if (depth_test) {
                 const auto state = DrawSetup::Read(device);
                 const auto depth_bound = IsWorldDepthBound(device);
-                if (!world_drawn) world_drawn = depth_is_ready && depth_bound;
+                if (!world_drawn && depth_is_ready && depth_bound) {
+                    world_drawn = true;
+                    IDirect3DSurface9* target = nullptr;
+                    device->GetRenderTarget(0, &target);
+                    scene_target = target;
+                    ReleaseObject(target);
+                }
                 hide_depth = world_drawn && environment.cycle && environment_settings.sky && state.Additive() && state.writes_depth;
                 is_water = world_drawn && WaterMaterial::Bind(device);
                 const auto agent_draw = world_drawn && !is_water && depth_bound && MapModels::ObserveDraw(device, state);
@@ -688,9 +704,9 @@ namespace {
                     SunShadows::Observe(device, depth_bound);
                     if (Vector3 cloth; depth_bound && MapModels::CurrentCloth(device, state, batch, &cloth, &worn_cloth)) SunShadows::DrawCloth(device, batch, cloth, worn_cloth);
                     rendering = false;
-                    const auto game_sky_layer = depth_bound && !state.writes_depth && MapModels::CurrentDrawIsUnowned();
-                    if (!sky_drawn && !game_sky_layer && depth_bound && state.blends && !state.writes_depth && IsDrawingToBackBuffer(device)) DrawSkyBeforeEffects(device);
-                    skip = SunShadows::HidesNativeShadow(state) || (game_sky_layer && sky_covers_game_sky);
+                    const auto game_sky = depth_bound && !state.writes_depth && IsDrawingTo(device, scene_target) && MapModels::CurrentDrawIsSky(frame_camera.eye);
+                    if (game_sky && !sky_drawn) DrawSkyInPlaceOfGameSky(device);
+                    skip = SunShadows::HidesNativeShadow(state) || (game_sky && sky_covers_game_sky);
                     cutout_reference = state.alpha_reference;
                     soft_cutout = !skip && !agent_draw && state.blends && state.writes_depth && state.alpha_test && state.source == D3DBLEND_SRCALPHA && (cutout_reference & 0xff) < 128;
                     device->GetPixelShader(&game_pixel_shader);

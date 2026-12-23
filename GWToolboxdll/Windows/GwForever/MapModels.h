@@ -40,8 +40,8 @@ namespace GwForever::MapModels {
     };
     bool CurrentEffectPart(IDirect3DDevice9* device, EffectPart* part);
     // Cloth such as capes and banners is simulated every frame and drawn through the particle command.
-    // The sky dome and its cloud layers are models that belong to neither the map nor a character.
-    [[nodiscard]] bool CurrentDrawIsUnowned();
+    // The game draws its sky dome and cloud layers through cameras thousands of units from the scene's.
+    [[nodiscard]] bool CurrentDrawIsSky(const Vector3& scene_eye);
     [[nodiscard]] bool CurrentCloth(IDirect3DDevice9* device, const DrawSetup& state, const DrawBatch& batch, Vector3* center, bool* worn);
     bool ReadEffectPart(const EffectPart& part, uint32_t* color, Vector3* center, float* radius);
     void CollectGlows(const Vector3& eye, float reach, std::vector<Glow>* out);

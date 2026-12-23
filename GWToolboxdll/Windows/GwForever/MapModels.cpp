@@ -37,6 +37,7 @@ namespace {
     constexpr float kSameInstance = 50.f;
     constexpr float kAgentReach = 400.f;
     constexpr float kFlameLift = 60.f;
+    constexpr float kSkyCameraDistance = 5000.f;
     constexpr uint32_t kForgetPoseFrames = 600;
     constexpr uint32_t kCutoutOps[] = {GW::ModelStageOp::AlphaTest, GW::ModelStageOp::Blended};
     constexpr UINT kPageVertices = 1u << 18;
@@ -1231,10 +1232,16 @@ namespace GwForever::MapModels {
         return true;
     }
 
-    bool CurrentDrawIsUnowned()
+    bool CurrentDrawIsSky(const Vector3& scene_eye)
     {
         const auto command = CurrentCommand(GW::GrDrawCommandType::Geoset);
-        return command && !map_render_models.contains(command->model_id) && !agent_render_models.contains(command->model_id);
+        if (!command || map_render_models.contains(command->model_id) || agent_render_models.contains(command->model_id)) return false;
+        const auto camera = LiveObject<GW::GrCamera>(IdManager(GW::GrObjectType::Camera), command->camera_id, GW::GrObjectType::Camera);
+        if (!camera) return false;
+        const auto& v = camera->view;
+        const Vector3 eye = {-(v[0] * v[3] + v[4] * v[7] + v[8] * v[11]), -(v[1] * v[3] + v[5] * v[7] + v[9] * v[11]), -(v[2] * v[3] + v[6] * v[7] + v[10] * v[11])};
+        const auto offset = eye - scene_eye;
+        return Dot(offset, offset) > kSkyCameraDistance * kSkyCameraDistance;
     }
 
     bool CurrentEffectPart(IDirect3DDevice9* device, EffectPart* part)
