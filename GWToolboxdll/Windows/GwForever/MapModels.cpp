@@ -132,11 +132,11 @@ namespace {
     };
 
     struct AgentGlow {
-        uint32_t agent_id = 0, frame = 0, model_id = 0, submodel = 0;
+        uint32_t agent_id = 0, frame = 0, model_id = 0, submodel = 0, geoset_id = 0;
     };
 
     struct AgentPose {
-        uint32_t agent_id = 0, frame = 0, model_id = 0, submodel = 0, bone_count = 0;
+        uint32_t agent_id = 0, frame = 0, model_id = 0, submodel = 0, geoset_id = 0, bone_count = 0;
         Vector3 position;
     };
 
@@ -153,13 +153,12 @@ namespace {
     GW::Constants::MapID map_id = GW::Constants::MapID::None;
     uint32_t frames_since_check = kCheckFrames;
     uint32_t frames_since_agents = kAgentCheckFrames;
-    std::vector<uint32_t> agent_owners, next_agent_owners;
-    std::unordered_set<uint32_t> agent_render_models, next_agent_render_models;
+    std::unordered_map<uint32_t, uint32_t> agent_render_models, next_agent_render_models;
     std::unordered_map<uint32_t, SkinnedMesh> agent_meshes;
     std::unordered_map<uint64_t, SkinnedMesh> skinned_by_data;
     uint32_t mesh_build_frame = 0, mesh_builds_this_frame = 0;
-    std::unordered_map<uint32_t, AgentPose> agent_poses;
-    std::unordered_map<uint32_t, AgentGlow> agent_glows;
+    std::unordered_map<uint64_t, AgentPose> agent_poses;
+    std::unordered_map<uint64_t, AgentGlow> agent_glows;
     std::vector<PlacedGlow> map_glows;
     std::unordered_map<uint64_t, IDirect3DTexture9*> blit_copies;
     std::unordered_map<uint32_t, MapModels::FlameSource> flame_shapes;
@@ -889,35 +888,23 @@ namespace {
 
     void RefreshAgents()
     {
-        next_agent_owners.assign(next_agent_owners.size(), 0);
         next_agent_render_models.clear();
-        const auto add_render_model = [](const uintptr_t handle_record) {
+        const auto add_render_model = [](const uintptr_t handle_record, const uint32_t agent_id) {
             const auto model = ModelFromHandle(reinterpret_cast<const void*>(handle_record));
             const auto handle = model ? model->gr_model : nullptr;
             if (!handle || handle->key != GW::ObjectHandleKey::GrModel) return;
             const auto render_model = static_cast<const GW::GrModel*>(handle->object);
-            if (render_model && render_model->type == GW::GrObjectType::Model) next_agent_render_models.insert(render_model->id);
+            if (render_model && render_model->type == GW::GrObjectType::Model) next_agent_render_models[render_model->id] = agent_id;
         };
         if (const auto agents = GW::Agents::GetAgentArray()) {
             for (const auto agent : *agents) {
                 if (!agent) continue;
-                add_render_model(agent->model_handle);
+                add_render_model(agent->model_handle, agent->agent_id);
                 if (const auto living = agent->GetAsAgentLiving(); living && living->equip && *living->equip) {
-                    for (const auto link : (*living->equip)->link_model_handles) add_render_model(reinterpret_cast<uintptr_t>(link));
+                    for (const auto link : (*living->equip)->link_model_handles) add_render_model(reinterpret_cast<uintptr_t>(link), agent->agent_id);
                 }
-                ForEachAgentGeometry(*agent, [&](const GW::Model&, const GW::ModelGeometry& geometry) {
-                    for (uint32_t lod = 0; lod < kLods; ++lod) {
-                        for (uint32_t i = 0; i < geometry.record_count; ++i) {
-                            const auto geoset = GeosetAt(geometry, lod, i);
-                            if (!geoset) continue;
-                            if (geoset->id >= next_agent_owners.size()) next_agent_owners.resize(geoset->id + 1);
-                            next_agent_owners[geoset->id] = agent->agent_id;
-                        }
-                    }
-                });
             }
         }
-        agent_owners.swap(next_agent_owners);
         agent_render_models.swap(next_agent_render_models);
         std::erase_if(agent_poses, [](const auto& pose) { return frame - pose.second.frame > kForgetPoseFrames; });
         std::erase_if(agent_glows, [](const auto& glow) { return frame - glow.second.frame > kForgetPoseFrames; });
@@ -1128,18 +1115,20 @@ namespace {
     bool CaptureAgentPose(IDirect3DDevice9* device)
     {
         const auto command = CurrentCommand(GW::GrDrawCommandType::Geoset);
-        if (!command || command->geoset_id >= agent_owners.size() || !agent_owners[command->geoset_id]) return false;
+        const auto owner = command ? agent_render_models.find(command->model_id) : agent_render_models.end();
+        if (owner == agent_render_models.end()) return false;
         const auto id = command->geoset_id;
-        const auto agent_id = agent_owners[id];
+        const auto agent_id = owner->second;
+        const auto drawn_part = static_cast<uint64_t>(command->model_id) << 32 | command->submodel;
         const auto agent = GW::Agents::GetAgentByID(agent_id);
         const auto mesh = agent ? AgentMesh(device, *agent, id) : nullptr;
         if (mesh && mesh->glows) {
-            agent_glows[id] = {agent_id, frame, command->model_id, command->submodel};
+            agent_glows[drawn_part] = {agent_id, frame, command->model_id, command->submodel, id};
             return true;
         }
         LiveBones bones;
         if (!mesh || mesh->parts.empty() || !FreshBones(command, &bones) || bones.count < mesh->bones) return true;
-        agent_poses[id] = {agent_id, frame, command->model_id, command->submodel, bones.count, {agent->pos.x, agent->pos.y, agent->z}};
+        agent_poses[drawn_part] = {agent_id, frame, command->model_id, command->submodel, id, bones.count, {agent->pos.x, agent->pos.y, agent->z}};
         agent_posed_frame[agent_id] = frame;
         return true;
     }
@@ -1172,7 +1161,6 @@ namespace GwForever::MapModels {
         if (next_map != map_id) {
             map_id = next_map;
             geoset_ids.clear();
-            agent_owners.clear();
             agent_render_models.clear();
             ClearCasters();
             geometries_deferred = 0;
@@ -1352,9 +1340,9 @@ namespace GwForever::MapModels {
             out->push_back({position, size, color.color, color.strength, fixed});
         };
         for (const auto& glow : map_glows) add(glow.position, glow.size, glow.texture, glow.uses_alpha, nullptr, true);
-        for (const auto& [id, seen] : agent_glows) {
+        for (const auto& seen : agent_glows | std::views::values) {
             if (frame - seen.frame > kGlowSeenFrames) continue;
-            const auto mesh = agent_meshes.find(id);
+            const auto mesh = agent_meshes.find(seen.geoset_id);
             LiveBones bones;
             if (mesh == agent_meshes.end() || !mesh->second.glows || !ModelBones(seen.model_id, seen.submodel, &bones)) continue;
             const auto& glow = mesh->second.glow;
@@ -1424,10 +1412,10 @@ namespace GwForever::MapModels {
     void PoseAgents()
     {
         size_t used = 0;
-        for (auto& [id, pose] : agent_poses) {
+        for (auto& pose : agent_poses | std::views::values) {
             const auto last = agent_posed_frame.find(pose.agent_id);
             if (last == agent_posed_frame.end() || pose.frame != last->second) continue;
-            const auto mesh = agent_meshes.find(id);
+            const auto mesh = agent_meshes.find(pose.geoset_id);
             const auto agent = GW::Agents::GetAgentByID(pose.agent_id);
             if (mesh == agent_meshes.end() || mesh->second.parts.empty() || !agent) continue;
             const Vector3 position = {agent->pos.x, agent->pos.y, agent->z};
