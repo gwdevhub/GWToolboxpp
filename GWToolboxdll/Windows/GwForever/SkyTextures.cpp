@@ -2,6 +2,7 @@
 
 #include <Logger.h>
 #include <Modules/Resources.h>
+#include <Windows/GwForever/D3DResources.h>
 #include <Windows/GwForever/SkyTextures.h>
 
 namespace {
@@ -509,7 +510,7 @@ namespace GwForever::SkyTextures {
     IDirect3DTexture9* Get(IDirect3DDevice9* device, const Id id)
     {
         const auto index = static_cast<size_t>(id);
-        if (textures[index] || bake_states[index] != BakeState::Ready) return textures[index];
+        if (textures[index] || bake_states[index] != BakeState::Ready || !TakeCreation()) return textures[index];
         auto& image = images[index];
         if (!Upload(device, image, &textures[index])) {
             bake_states[index] = BakeState::Failed;
@@ -517,6 +518,14 @@ namespace GwForever::SkyTextures {
         }
         image = {};
         return textures[index];
+    }
+
+    bool UploadReady(IDirect3DDevice9* device)
+    {
+        for (size_t i = 0; i < kTextureCount; ++i) {
+            if (!textures[i] && bake_states[i] == BakeState::Ready && !Get(device, static_cast<Id>(i))) return false;
+        }
+        return true;
     }
 
     bool SampleCloudMass(const std::array<float, kCloudFamilyCount>& families, const float u, const float v, float* out)

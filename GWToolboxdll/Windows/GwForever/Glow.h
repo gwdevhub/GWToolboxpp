@@ -4,6 +4,7 @@
 
 namespace GwForever::Glow {
     void BeginFrame(const LightSettings& settings, bool active);
+    [[nodiscard]] bool Prepare(IDirect3DDevice9* device, UINT width, UINT height);
     [[nodiscard]] bool Wants(IDirect3DDevice9* device, const DrawSetup& state, UINT width, UINT height, bool emissive);
     void Capture(IDirect3DDevice9* device, UINT width, UINT height, const std::function<void()>& draw);
     [[nodiscard]] IDirect3DTexture9* Blur(IDirect3DDevice9* device);

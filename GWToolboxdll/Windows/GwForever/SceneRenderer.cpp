@@ -53,6 +53,9 @@ namespace {
     DeviceHook<HRESULT(WINAPI*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT, UINT, const void*, D3DFORMAT, const void*, UINT)> draw_indexed_up;
 
     bool hooks_created = false;
+
+    bool hooks_enabled = false;
+    bool resources_ready = false;
     bool enabled = false;
     bool rendering = false;
     bool world_drawn = false;
@@ -91,6 +94,7 @@ namespace {
         water_depth.Release();
         Glow::ReleaseDeviceResources();
         Gloss::ReleaseDeviceResources();
+        resources_ready = false;
         water_depth_drawn = false;
         width = height = 0;
         depth_is_ready = world_drawn = false;
@@ -137,7 +141,7 @@ namespace {
         if (FAILED(surface->GetDesc(&desc)) || desc.Width != width || desc.Height != height || desc.MultiSampleType != D3DMULTISAMPLE_NONE) return surface;
         DepthBuffer created;
         if (!created.Create(device, width, height, D3DUSAGE_DEPTHSTENCIL, kReadableDepthFormat)) {
-            Fail(RendererStatus::DepthUnavailable, "this graphics device has no readable depth buffer");
+            if (!CreationDeferred()) Fail(RendererStatus::DepthUnavailable, "this graphics device has no readable depth buffer");
             return surface;
         }
         surface->AddRef();
@@ -350,11 +354,11 @@ namespace {
         }
         if (!saved_state && FAILED(device->CreateStateBlock(D3DSBT_ALL, &saved_state))) return false;
         if (unlit.surface) return true;
-        IDirect3DSurface9* target = nullptr;
-        if (FAILED(device->GetRenderTarget(0, &target))) return false;
+        IDirect3DSurface9* back_buffer = nullptr;
+        if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back_buffer)) || !back_buffer) return false;
         D3DSURFACE_DESC desc{};
-        target->GetDesc(&desc);
-        ReleaseObject(target);
+        back_buffer->GetDesc(&desc);
+        ReleaseObject(back_buffer);
         return unlit.Create(device, desc.Width, desc.Height, D3DUSAGE_RENDERTARGET, desc.Format);
     }
 
@@ -635,7 +639,7 @@ namespace {
         DWORD cutout_reference = 0;
         IDirect3DPixelShader9* game_pixel_shader = nullptr;
         IDirect3DPixelShader9* unshadowed = nullptr;
-        if (enabled && !composed && !rendering) {
+        if (enabled && resources_ready && !composed && !rendering) {
             DWORD depth_test = D3DZB_TRUE;
             device->GetRenderState(D3DRS_ZENABLE, &depth_test);
             if (depth_test) {
@@ -788,7 +792,7 @@ namespace {
             if (hook.target) GW::Hook::RemoveHook(hook.target);
             hook = {};
         });
-        hooks_created = false;
+        hooks_created = hooks_enabled = false;
     }
 
     bool CreateHooks(IDirect3DDevice9* device)
@@ -819,7 +823,9 @@ namespace GwForever::SceneRenderer {
         world_drawn = depth_is_ready = false;
         status = RendererStatus::WaitingForWorld;
         enabled = true;
-        ForEachHook([](auto& hook, auto, int) { GW::Hook::EnableHooks(hook.target); });
+        // Each hook change suspends every game thread, so the hooks stay attached and pass draws through while disabled.
+        if (!hooks_enabled) ForEachHook([](auto& hook, auto, int) { GW::Hook::EnableHooks(hook.target); });
+        hooks_enabled = true;
         return true;
     }
 
@@ -828,12 +834,9 @@ namespace GwForever::SceneRenderer {
         if (!enabled) return;
         enabled = false;
         RestoreGameDepth(device);
-        ForEachHook([](auto& hook, auto, int) { GW::Hook::DisableHooks(hook.target); });
-        ReleaseDeviceResources();
-        SkyTextures::ReleaseTextures();
-        WaterMaterial::Release();
+        // Creating the targets again stalls the game for seconds, so they stay until a device reset or exit.
         Lights::Release();
-        SunShadows::Release();
+        SunShadows::Suspend();
         environment = {};
         status = RendererStatus::Off;
     }
@@ -841,6 +844,7 @@ namespace GwForever::SceneRenderer {
     void BeginFrame(const EnvironmentSettings& next_environment, const ImageSettings& next_image, const WaterSettings& water, const LightSettings& lights, const ShadowSettings& shadows)
     {
         if (!enabled) return;
+        BeginCreationFrame();
         environment_settings = next_environment;
         image_settings = next_image;
         SkyTextures::RequestBake();
@@ -856,13 +860,20 @@ namespace GwForever::SceneRenderer {
         highlight_strength = lights.highlights;
         Gloss::BeginFrame(environment.active && highlight_strength > 0.f);
         SunShadows::BeginFrame(shadows, environment, has_camera ? &camera : nullptr);
+        // Effects wait until every target exists, so they start together instead of piece by piece.
+        if (!resources_ready && environment.active) {
+            const auto device = GW::Render::GetDevice();
+            resources_ready = device && world_depth.surface && EnsureResources(device) && light_mask.Create(device, width, height, D3DUSAGE_RENDERTARGET, D3DFMT_A16B16G16R16F) &&
+                              point_light.Create(device, width, height, D3DUSAGE_RENDERTARGET, D3DFMT_A16B16G16R16F) &&
+                              shadow_half.Create(device, (width + 1) / 2, (height + 1) / 2, D3DUSAGE_RENDERTARGET, D3DFMT_A16B16G16R16F) && Glow::Prepare(device, width, height) &&
+                              Gloss::Prepare(device, width, height) && SunShadows::Prepare(device) && SkyTextures::UploadReady(device);
+        }
         composed = !in_world;
     }
 
     void OnDeviceReset(IDirect3DDevice9* device)
     {
-        if (!enabled) return;
-        RestoreGameDepth(device);
+        if (enabled) RestoreGameDepth(device);
         ReleaseDeviceResources();
         SunShadows::ReleaseDeviceResources();
         composed = true;
@@ -871,6 +882,10 @@ namespace GwForever::SceneRenderer {
     void Terminate()
     {
         Disable(GW::Render::GetDevice());
+        ReleaseDeviceResources();
+        SkyTextures::ReleaseTextures();
+        WaterMaterial::Release();
+        SunShadows::Release();
         RemoveHooks();
         for (auto& row : sky_shaders) {
             for (auto& shader : row) ReleaseObject(shader);

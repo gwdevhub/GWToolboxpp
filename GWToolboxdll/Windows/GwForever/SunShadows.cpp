@@ -225,7 +225,11 @@ namespace {
 
     bool CreateMap(IDirect3DDevice9* device, const UINT width, const UINT height, ShadowMap* map)
     {
+        const auto previous_width = map->width, previous_height = map->height;
         if (!map->Create(device, width, height, D3DUSAGE_DEPTHSTENCIL, kReadableDepthFormat)) return false;
+        if (map->width != previous_width || map->height != previous_height) ReleaseObject(map->color);
+        if (map->color) return true;
+        if (!TakeCreation()) return false;
         map->color = CreateColorTarget(device, width, height);
         return map->color != nullptr;
     }
@@ -237,23 +241,29 @@ namespace {
         if (failed) return false;
         const auto wanted = settings.high_resolution ? 4096u : 2048u;
         if (apply_shader && requested_size == wanted) return true;
-        ReleaseMap(world_map);
-        ReleaseMap(character_map);
-        ReleaseMap(sway_map);
-        ReleaseMap(far_map);
-        world_valid = far_valid = false;
-        world_pending = true;
-        requested_size = wanted;
-        for (auto size = wanted; size >= 2048u; size /= 2) {
+        if (requested_size != wanted) {
+            ReleaseMap(world_map);
+            ReleaseMap(character_map);
+            ReleaseMap(sway_map);
+            ReleaseMap(far_map);
+            ReleaseObject(apply_shader);
+            world_valid = far_valid = false;
+            world_pending = true;
+            requested_size = wanted;
+        }
+        for (auto size = world_map.width ? world_map.width : wanted; !world_map.color && size >= 2048u; size /= 2) {
             if (CreateMap(device, size, size, &world_map)) break;
+            if (CreationDeferred()) return false;
             ReleaseMap(world_map);
         }
-        const auto created = world_map.width && CreateMap(device, world_map.width, world_map.width, &character_map) && CreateMap(device, kCharacterSize, kCharacterSize, &sway_map) &&
-                             EnsurePixelShader(device, sun_shadow_ps, &apply_shader);
-        if (created) {
-            if (!CreateMap(device, world_map.width, world_map.width, &far_map)) ReleaseMap(far_map);
-            return true;
+        auto created = world_map.color && CreateMap(device, world_map.width, world_map.width, &character_map) && CreateMap(device, kCharacterSize, kCharacterSize, &sway_map);
+        if (created && !CreateMap(device, world_map.width, world_map.width, &far_map)) {
+            if (CreationDeferred()) return false;
+            ReleaseMap(far_map);
         }
+        created = created && EnsurePixelShader(device, sun_shadow_ps, &apply_shader);
+        if (created) return true;
+        if (CreationDeferred()) return false;
         SunShadows::ReleaseDeviceResources();
         failed = true;
         return false;
@@ -366,13 +376,15 @@ namespace {
         if (light_failed) return false;
         const auto face = settings.high_resolution ? 512u : 256u;
         if (light_face == face) return true;
-        ReleaseMap(light_map);
-        ReleaseMap(light_actor_map);
+        light_face = 0;
         for (auto& slot : light_slots) {
             slot.valid = slot.drawn = false;
         }
-        light_face = face;
-        if (CreateMap(device, 3 * face, 2 * face * kLightSlots, &light_map) && CreateMap(device, 3 * face, 2 * face * kLightSlots, &light_actor_map)) return true;
+        if (CreateMap(device, 3 * face, 2 * face * kLightSlots, &light_map) && CreateMap(device, 3 * face, 2 * face * kLightSlots, &light_actor_map)) {
+            light_face = face;
+            return true;
+        }
+        if (CreationDeferred()) return false;
         ReleaseMap(light_map);
         ReleaseMap(light_actor_map);
         light_face = 0;
@@ -780,6 +792,17 @@ namespace GwForever::SunShadows {
         ReleaseObject(apply_shader);
         requested_size = 0;
         world_valid = character_valid = far_valid = false;
+    }
+
+    bool Prepare(IDirect3DDevice9* device) { return (!active || EnsureResources(device)) && (!light_active || EnsureLightResources(device)); }
+
+    void Suspend()
+    {
+        world_valid = character_valid = far_valid = false;
+        world_pending = far_pending = true;
+        ResetLightSlots();
+        active = light_active = false;
+        shadow_lights.clear();
     }
 
     void Release()

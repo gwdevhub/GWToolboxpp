@@ -19,6 +19,14 @@ namespace GwForever::Gloss {
         captured = false;
     }
 
+    bool Prepare(IDirect3DDevice9* device, const UINT width, const UINT height)
+    {
+        if (!active || failed) return true;
+        if (mask.Create(device, width, height, D3DUSAGE_RENDERTARGET, D3DFMT_R5G6B5)) return true;
+        failed = !CreationDeferred();
+        return false;
+    }
+
     bool Wants(IDirect3DDevice9* device)
     {
         if (!active || failed) return false;
@@ -41,10 +49,7 @@ namespace GwForever::Gloss {
 
     void Capture(IDirect3DDevice9* device, const UINT width, const UINT height, const std::function<void()>& draw)
     {
-        if (!mask.Create(device, width, height, D3DUSAGE_RENDERTARGET, D3DFMT_R5G6B5)) {
-            failed = true;
-            return;
-        }
+        if (!Prepare(device, width, height) || !mask.surface) return;
         IDirect3DSurface9* game_target = nullptr;
         if (FAILED(device->GetRenderTarget(0, &game_target))) return;
         std::array<DWORD, kRenderStates.size()> render_states{};

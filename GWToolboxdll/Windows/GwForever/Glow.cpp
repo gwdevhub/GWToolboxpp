@@ -25,7 +25,7 @@ namespace GwForever::Glow {
             const auto ready = CreateTarget(device, width, height, &radiance) && CreateTarget(device, std::max(width / 2, 1u), std::max(height / 2, 1u), &half) &&
                                CreateTarget(device, quarter_width, quarter_height, &blur_a) && CreateTarget(device, quarter_width, quarter_height, &blur_b) &&
                                EnsurePixelShader(device, glow_ps, &shader);
-            if (!ready) {
+            if (!ready && !CreationDeferred()) {
                 ReleaseDeviceResources();
                 failed = true;
             }
@@ -51,6 +51,8 @@ namespace GwForever::Glow {
         blooms = settings.glow > 0.f;
         captured = false;
     }
+
+    bool Prepare(IDirect3DDevice9* device, const UINT width, const UINT height) { return !active || EnsureResources(device, width, height); }
 
     bool Wants(IDirect3DDevice9* device, const DrawSetup& state, const UINT width, const UINT height, const bool emissive)
     {
