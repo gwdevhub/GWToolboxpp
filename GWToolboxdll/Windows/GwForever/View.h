@@ -54,6 +54,7 @@ namespace GwForever {
         }
 
         [[nodiscard]] bool Additive() const { return blends && destination == D3DBLEND_ONE; }
+        [[nodiscard]] bool UsesTextureAlpha() const { return alpha_test || (blends && (source == D3DBLEND_SRCALPHA || source == D3DBLEND_SRCALPHASAT)); }
     };
 
     // The basis is Z-up; the eye stays in the game's Z-down coordinates.

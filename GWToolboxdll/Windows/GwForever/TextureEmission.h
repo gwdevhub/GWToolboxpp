@@ -12,7 +12,8 @@ namespace GwForever {
 
     namespace TextureEmission {
         void BeginFrame();
-        [[nodiscard]] bool Measure(IDirect3DBaseTexture9* texture, TextureSample* out);
-        [[nodiscard]] bool MeasureBound(IDirect3DDevice9* device, TextureSample* out);
+        // Many models keep a gloss mask in texture alpha, so alpha only counts when the draw blends or tests with it.
+        [[nodiscard]] bool Measure(IDirect3DBaseTexture9* texture, bool uses_alpha, TextureSample* out);
+        [[nodiscard]] bool MeasureBound(IDirect3DDevice9* device, bool uses_alpha, TextureSample* out);
     } // namespace TextureEmission
 } // namespace GwForever

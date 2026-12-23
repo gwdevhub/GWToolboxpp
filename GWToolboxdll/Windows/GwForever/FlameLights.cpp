@@ -81,10 +81,10 @@ namespace {
         return result;
     }
 
-    bool WarmTextureColor(IDirect3DDevice9* device, Rgb* color)
+    bool WarmTextureColor(IDirect3DDevice9* device, const DrawSetup& state, Rgb* color)
     {
         TextureSample sample;
-        if (!TextureEmission::MeasureBound(device, &sample) || sample.bright_weight <= .2f || !IsWarm(sample.bright.r, sample.bright.g, sample.bright.b)) return false;
+        if (!TextureEmission::MeasureBound(device, state.UsesTextureAlpha(), &sample) || sample.bright_weight <= .2f || !IsWarm(sample.bright.r, sample.bright.g, sample.bright.b)) return false;
         *color = Scale(sample.bright, 1.f / Peak(sample.bright));
         return true;
     }
@@ -151,7 +151,7 @@ namespace GwForever::FlameLights {
         if (!CoversScreen(device, width, height)) return;
         Vector3 position;
         Rgb color;
-        if (!HasClipTransform(device) || !WarmTextureColor(device, &color) || !MapModels::CurrentFlamePosition(&position)) return;
+        if (!HasClipTransform(device) || !WarmTextureColor(device, state, &color) || !MapModels::CurrentFlamePosition(&position)) return;
         const auto to_eye = position - camera.eye;
         if (Dot(to_eye, to_eye) > kDrawDistance * kDrawDistance) return;
         Track(position, color);

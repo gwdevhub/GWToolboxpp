@@ -105,7 +105,7 @@ namespace GwForever::EffectLights {
         Part part = {id};
         TextureSample sample;
         part.drawn_at = now;
-        if (parts.size() >= kMaxParts || !ReadStage(device, state.source, &part) || !TextureEmission::MeasureBound(device, &sample)) return;
+        if (parts.size() >= kMaxParts || !ReadStage(device, state.source, &part) || !TextureEmission::MeasureBound(device, state.UsesTextureAlpha(), &sample)) return;
         part.texture = sample.mean;
         parts.push_back(part);
     }

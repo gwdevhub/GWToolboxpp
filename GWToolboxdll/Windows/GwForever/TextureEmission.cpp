@@ -5,17 +5,43 @@
 namespace {
     using namespace GwForever;
 
-    constexpr GUID kSampleKey = {0x5a13745e, 0x544f, 0x4b4e, {0xb7, 0x42, 0xb0, 0x3d, 0xdd, 0x70, 0xcc, 0x2c}};
+    constexpr GUID kSampleKey = {0x5a13745e, 0x544f, 0x4b4e, {0xb7, 0x42, 0xb0, 0x3d, 0xdd, 0x70, 0xcc, 0x2d}};
     constexpr UINT kTexturesPerFrame = 4;
 
     struct CachedSample {
         bool measured = false;
-        TextureSample sample;
+        TextureSample alpha_weighted;
+        TextureSample opaque;
+    };
+
+    struct SampleSums {
+        float sum[3] = {}, total[3] = {}, weight = 0.f, lit = 0.f, lit_squared = 0.f;
+
+        void Add(const float* rgb, const float alpha)
+        {
+            for (auto c = 0; c < 3; ++c) total[c] += rgb[c] * alpha;
+            const auto w = alpha * std::max({rgb[0], rgb[1], rgb[2]});
+            lit += w;
+            lit_squared += w * w;
+            if (w <= .03f) return;
+            for (auto c = 0; c < 3; ++c) sum[c] += rgb[c] * w;
+            weight += w;
+        }
+
+        void Finish(TextureSample* out) const
+        {
+            constexpr auto kSamples = 64.f;
+            out->mean = {total[0] / kSamples, total[1] / kSamples, total[2] / kSamples};
+            out->bright_weight = weight;
+            out->bright = weight > 0.f ? Rgb{sum[0] / weight, sum[1] / weight, sum[2] / weight} : Rgb{};
+            // Clear texels between the glowing shapes set the hue but should not dim the light.
+            out->lit_strength = lit > 0.f ? lit_squared / lit : 0.f;
+        }
     };
 
     UINT textures_read = 0;
 
-    bool SampleTexture(IDirect3DTexture9* texture, TextureSample* out)
+    bool SampleTexture(IDirect3DTexture9* texture, CachedSample* out)
     {
         D3DSURFACE_DESC desc{};
         if (FAILED(texture->GetLevelDesc(0, &desc)) || desc.Pool == D3DPOOL_DEFAULT || desc.Width < 4 || desc.Height < 4 || desc.Width > 1024 || desc.Height > 1024) return false;
@@ -28,7 +54,7 @@ namespace {
         const auto columns = is_block ? desc.Width / 4 : desc.Width;
         const auto rows = is_block ? desc.Height / 4 : desc.Height;
         const auto bytes = static_cast<const uint8_t*>(lock.pBits);
-        float sum[3] = {}, total[3] = {}, weight = 0.f, lit = 0.f, lit_squared = 0.f;
+        SampleSums alpha_weighted, opaque;
         for (UINT y = 0; y < 8; ++y) {
             for (UINT x = 0; x < 8; ++x) {
                 const auto column = (2 * x + 1) * columns / 16, row = (2 * y + 1) * rows / 16;
@@ -58,22 +84,13 @@ namespace {
                     rgb[2] = texel[0] / 255.f;
                     if (desc.Format == D3DFMT_A8R8G8B8) alpha = texel[3] / 255.f;
                 }
-                for (auto c = 0; c < 3; ++c) total[c] += rgb[c] * alpha;
-                const auto w = alpha * std::max({rgb[0], rgb[1], rgb[2]});
-                lit += w;
-                lit_squared += w * w;
-                if (w <= .03f) continue;
-                for (auto c = 0; c < 3; ++c) sum[c] += rgb[c] * w;
-                weight += w;
+                alpha_weighted.Add(rgb, alpha);
+                opaque.Add(rgb, 1.f);
             }
         }
         texture->UnlockRect(0);
-        constexpr auto kSamples = 64.f;
-        out->mean = {total[0] / kSamples, total[1] / kSamples, total[2] / kSamples};
-        out->bright_weight = weight;
-        out->bright = weight > 0.f ? Rgb{sum[0] / weight, sum[1] / weight, sum[2] / weight} : Rgb{};
-        // Clear texels between the glowing shapes set the hue but should not dim the light.
-        out->lit_strength = lit > 0.f ? lit_squared / lit : 0.f;
+        alpha_weighted.Finish(&out->alpha_weighted);
+        opaque.Finish(&out->opaque);
         return true;
     }
 } // namespace
@@ -81,7 +98,7 @@ namespace {
 namespace GwForever::TextureEmission {
     void BeginFrame() { textures_read = 0; }
 
-    bool Measure(IDirect3DBaseTexture9* texture, TextureSample* out)
+    bool Measure(IDirect3DBaseTexture9* texture, const bool uses_alpha, TextureSample* out)
     {
         if (!texture || texture->GetType() != D3DRTYPE_TEXTURE) return false;
         CachedSample cached;
@@ -89,18 +106,18 @@ namespace GwForever::TextureEmission {
         if (FAILED(texture->GetPrivateData(kSampleKey, &cached, &size))) {
             if (textures_read >= kTexturesPerFrame) return false;
             ++textures_read;
-            cached.measured = SampleTexture(static_cast<IDirect3DTexture9*>(texture), &cached.sample);
+            cached.measured = SampleTexture(static_cast<IDirect3DTexture9*>(texture), &cached);
             texture->SetPrivateData(kSampleKey, &cached, sizeof(cached), 0);
         }
-        *out = cached.sample;
+        *out = uses_alpha ? cached.alpha_weighted : cached.opaque;
         return cached.measured;
     }
 
-    bool MeasureBound(IDirect3DDevice9* device, TextureSample* out)
+    bool MeasureBound(IDirect3DDevice9* device, const bool uses_alpha, TextureSample* out)
     {
         IDirect3DBaseTexture9* texture = nullptr;
         device->GetTexture(0, &texture);
-        const auto measured = Measure(texture, out);
+        const auto measured = Measure(texture, uses_alpha, out);
         if (texture) texture->Release();
         return measured;
     }

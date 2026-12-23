@@ -116,6 +116,7 @@ namespace {
         Vector3 position;
         float size = 0.f;
         IDirect3DTexture9** texture = nullptr;
+        bool uses_alpha = false;
     };
 
     struct GlowColor {
@@ -576,10 +577,10 @@ namespace {
         return true;
     }
 
-    bool TextureGlow(IDirect3DTexture9** texture, GlowColor* out)
+    bool TextureGlow(IDirect3DTexture9** texture, const bool uses_alpha, GlowColor* out)
     {
         TextureSample sample;
-        if (!texture || !TextureEmission::Measure(*texture, &sample)) return false;
+        if (!texture || !TextureEmission::Measure(*texture, uses_alpha, &sample)) return false;
         const auto peak = Peak(sample.mean);
         if (sample.lit_strength < kMinGlowStrength || !(peak > 0.f)) return false;
         *out = {Scale(sample.mean, 1.f / peak), sample.lit_strength};
@@ -1289,21 +1290,21 @@ namespace GwForever::MapModels {
         for (const auto i : instances_of_geometry[owner->second.geometry]) {
             const auto& p = instances[i].placement;
             const auto scale = std::sqrt(p[0] * p[0] + p[4] * p[4] + p[8] * p[8]);
-            map_glows.push_back({Transform(p.data(), glow.local), glow.size * scale, glow.texture});
+            map_glows.push_back({Transform(p.data(), glow.local), glow.size * scale, glow.texture, state.UsesTextureAlpha()});
         }
         return false;
     }
 
     void CollectGlows(const Vector3& eye, const float reach, std::vector<Glow>* out)
     {
-        const auto add = [&](const Vector3& position, const float size, IDirect3DTexture9** texture, const GlowColor* measured, const bool fixed) {
+        const auto add = [&](const Vector3& position, const float size, IDirect3DTexture9** texture, const bool uses_alpha, const GlowColor* measured, const bool fixed) {
             const auto offset = position - eye;
             GlowColor color;
             if (measured) color = *measured;
-            if (Dot(offset, offset) > reach * reach || (!measured && !TextureGlow(texture, &color))) return;
+            if (Dot(offset, offset) > reach * reach || (!measured && !TextureGlow(texture, uses_alpha, &color))) return;
             out->push_back({position, size, color.color, color.strength, fixed});
         };
-        for (const auto& glow : map_glows) add(glow.position, glow.size, glow.texture, nullptr, true);
+        for (const auto& glow : map_glows) add(glow.position, glow.size, glow.texture, glow.uses_alpha, nullptr, true);
         for (const auto& [id, seen] : agent_glows) {
             if (frame - seen.frame > kGlowSeenFrames) continue;
             const auto mesh = agent_meshes.find(id);
@@ -1311,7 +1312,7 @@ namespace GwForever::MapModels {
             if (mesh == agent_meshes.end() || !mesh->second.glows || !ModelBones(seen.model_id, seen.submodel, &bones)) continue;
             const auto& glow = mesh->second.glow;
             const GlowColor measured = {glow.color, glow.strength};
-            if (glow.group < bones.count) add(Transform(bones.first[glow.group].rows, glow.local), glow.size, glow.texture, glow.colored ? &measured : nullptr, false);
+            if (glow.group < bones.count) add(Transform(bones.first[glow.group].rows, glow.local), glow.size, glow.texture, false, glow.colored ? &measured : nullptr, false);
         }
     }
 
