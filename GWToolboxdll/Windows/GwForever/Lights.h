@@ -9,7 +9,7 @@ namespace GwForever {
         float intensity = 2.5f;
         float radius = 360.f;
         bool flicker = true;
-        int max_lights = 8;
+        int max_lights = 16;
         bool effects = true;
         bool glowing = true;
         float glow = .8f;
@@ -38,7 +38,7 @@ namespace GwForever {
         float phase = 0.f;
     };
 
-    constexpr size_t kMaxPointLights = 8;
+    constexpr size_t kMaxPointLights = 32;
 
     namespace Lights {
         void BeginFrame(const LightSettings& settings, const EnvironmentState& environment, const CameraBasis* camera);

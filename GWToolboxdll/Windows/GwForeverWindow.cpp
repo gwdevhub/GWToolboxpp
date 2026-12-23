@@ -218,10 +218,10 @@ namespace {
     };
 
     constexpr PerformanceProfile kProfiles[] = {
-        {"Quality", "4096 shadows, 2400 shadow distance, 8 lights with shadows.", true, 2400.f, true, 8, true},
-        {"Balanced", "2048 shadows, 2400 shadow distance, 6 lights with shadows.", false, 2400.f, true, 6, true},
-        {"Smooth", "2048 shadows, 1800 shadow distance, 4 lights with shadows.", false, 1800.f, true, 4, true},
-        {"Speed", "2048 shadows, 1400 shadow distance, game character shadows, 2 lights without shadows.", false, 1400.f, false, 2, false},
+        {"Quality", "4096 shadows, 2400 shadow distance, 16 lights with shadows.", true, 2400.f, true, 16, true},
+        {"Balanced", "2048 shadows, 2400 shadow distance, 12 lights with shadows.", false, 2400.f, true, 12, true},
+        {"Smooth", "2048 shadows, 1800 shadow distance, 8 lights with shadows.", false, 1800.f, true, 8, true},
+        {"Speed", "2048 shadows, 1400 shadow distance, game character shadows, 4 lights without shadows.", false, 1400.f, false, 4, false},
     };
 
     bool UsesProfile(const PerformanceProfile& profile)
