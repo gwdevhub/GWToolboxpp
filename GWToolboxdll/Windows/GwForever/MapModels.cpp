@@ -79,6 +79,7 @@ namespace {
         Vector3 local;
         float size = 0.f;
         uint32_t group = 0;
+        uint32_t submesh = 0;
         IDirect3DTexture9** texture = nullptr;
         bool colored = false;
         Rgb color;
@@ -112,6 +113,7 @@ namespace {
         Vector3 center;
         float radius = 0.f;
         std::vector<uint64_t> pose_models;
+        std::vector<bool> hidden_submeshes;
     };
 
     struct SkinnedPart {
@@ -659,6 +661,7 @@ namespace {
             uint32_t stage = 0;
             if (mesh && FirstStage(*source, source->render_records[i]->material, &stage) && source->stage_fields[GW::ModelStageField::Op][stage] == GW::ModelStageOp::Additive) {
                 GlowPart glow;
+                glow.submesh = i;
                 glow.texture = StageTexture(*source, stage);
                 if (glow.texture && MeasureGlow(*mesh, &glow, nullptr)) geometry.glows.push_back(glow);
                 submesh = {};
@@ -720,9 +723,11 @@ namespace {
     void AddModel(IDirect3DDevice9* device, const GW::Model* model)
     {
         if (!model) return;
+        const GW::GrModel* render_model = nullptr;
         if (const auto handle = model->gr_model; handle && handle->key == GW::ObjectHandleKey::GrModel) {
-            const auto render_model = static_cast<const GW::GrModel*>(handle->object);
-            if (render_model && render_model->type == GW::GrObjectType::Model) next_map_render_models.insert(render_model->id);
+            render_model = static_cast<const GW::GrModel*>(handle->object);
+            if (render_model && render_model->type != GW::GrObjectType::Model) render_model = nullptr;
+            if (render_model) next_map_render_models.insert(render_model->id);
         }
         const auto source = model->geometry;
         if (!source || source->record_count > kMaxRecords) return;
@@ -740,6 +745,18 @@ namespace {
         auto stretch = 0.f;
         for (const auto row : {0, 4, 8}) stretch = std::max(stretch, std::sqrt(m[row] * m[row] + m[row + 1] * m[row + 1] + m[row + 2] * m[row + 2]));
         instance.radius = geometry.radius * stretch;
+        if (render_model && render_model->submodels) {
+            for (uint32_t k = 0; k < render_model->submodel_count; ++k) {
+                const auto& submodel = render_model->submodels[k];
+                if (submodel.visible) continue;
+                for (uint32_t i = 0; i < source->record_count; ++i) {
+                    const auto geoset = GeosetAt(*source, 0, i);
+                    if (!geoset || geoset->id != submodel.geoset_id) continue;
+                    instance.hidden_submeshes.resize(source->record_count);
+                    instance.hidden_submeshes[i] = true;
+                }
+            }
+        }
         next_instances.push_back(instance);
 
         if (!first_sight) return;
@@ -843,7 +860,10 @@ namespace {
         for (const auto& instance : instances) {
             const auto& p = instance.placement;
             const auto scale = std::sqrt(p[0] * p[0] + p[4] * p[4] + p[8] * p[8]);
-            for (const auto& glow : geometries[instance.geometry].glows) map_glows.push_back({Transform(p.data(), glow.local), glow.size * scale, glow.texture});
+            for (const auto& glow : geometries[instance.geometry].glows) {
+                if (glow.submesh < instance.hidden_submeshes.size() && instance.hidden_submeshes[glow.submesh]) continue;
+                map_glows.push_back({Transform(p.data(), glow.local), glow.size * scale, glow.texture});
+            }
         }
         known_pose_models.clear();
         // While props are still being built, shadows are redrawn every half second rather than every frame.
@@ -1303,6 +1323,7 @@ namespace GwForever::MapModels {
         const auto geoset = GeosetAt(source, 0, record);
         uint32_t stage = 0;
         GlowPart glow;
+        glow.submesh = record;
         if (!geoset || !geoset->data || !source.render_records || !FirstStage(source, source.render_records[record]->material, &stage)) return false;
         glow.texture = StageTexture(source, stage);
         if (!glow.texture || !MeasureGlow(*geoset->data, &glow, nullptr)) return false;
@@ -1313,6 +1334,7 @@ namespace GwForever::MapModels {
         if (glow.size < kMinBillboardSize && ReadEffectPart({command->model_id, command->submodel, command->geoset_id}, &color, &center, &drawn_radius)) glow.size = std::max(glow.size, drawn_radius * kBillboardGlowShare);
         geometry.glows.push_back(glow);
         for (const auto i : instances_of_geometry[owner->second.geometry]) {
+            if (record < instances[i].hidden_submeshes.size() && instances[i].hidden_submeshes[record]) continue;
             const auto& p = instances[i].placement;
             const auto scale = std::sqrt(p[0] * p[0] + p[4] * p[4] + p[8] * p[8]);
             map_glows.push_back({Transform(p.data(), glow.local), glow.size * scale, glow.texture, state.UsesTextureAlpha()});
@@ -1362,8 +1384,11 @@ namespace GwForever::MapModels {
                 }
             }
             device->SetVertexShaderConstantF(0, transform.data(), 4);
-            for (const auto& submesh : geometries[instance.geometry].submeshes) {
-                if (submesh.primitives && !(skip_animated && submesh.groups)) DrawSubmesh(device, submesh, &bound_page);
+            const auto& submeshes = geometries[instance.geometry].submeshes;
+            for (size_t i = 0; i < submeshes.size(); ++i) {
+                const auto& submesh = submeshes[i];
+                const auto hidden = i < instance.hidden_submeshes.size() && instance.hidden_submeshes[i];
+                if (submesh.primitives && !hidden && !(skip_animated && submesh.groups)) DrawSubmesh(device, submesh, &bound_page);
             }
         }
     }
@@ -1379,7 +1404,7 @@ namespace GwForever::MapModels {
             if (!wanted(instance.center, instance.radius)) continue;
             for (size_t i = 0; i < submeshes.size(); ++i) {
                 const auto& submesh = submeshes[i];
-                if (!submesh.groups || !submesh.primitives) continue;
+                if (!submesh.groups || !submesh.primitives || (i < instance.hidden_submeshes.size() && instance.hidden_submeshes[i])) continue;
                 const auto model = i < instance.pose_models.size() ? instance.pose_models[i] : 0;
                 LiveBones bones;
                 auto posed = model && ModelBones(static_cast<uint32_t>(model >> 32), static_cast<uint32_t>(model), &bones) && bones.fresh && bones.count >= submesh.groups;
