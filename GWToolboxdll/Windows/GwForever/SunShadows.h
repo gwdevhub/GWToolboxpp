@@ -10,6 +10,7 @@ namespace GwForever {
         float strength = .6f;
         float distance = 2400.f;
         bool characters = true;
+        float character_distance = 900.f;
         bool replace_native = true;
         bool high_resolution = true;
         bool light_shadows = true;
@@ -22,6 +23,7 @@ namespace GwForever {
         void Observe(IDirect3DDevice9* device, bool scene_depth);
         [[nodiscard]] bool GetDrawnCamera(CameraBasis* camera);
         [[nodiscard]] bool HidesNativeShadow(const DrawSetup& state);
+        void DrawCloth(IDirect3DDevice9* device, const DrawBatch& batch, const Vector3& center, bool worn);
         [[nodiscard]] IDirect3DPixelShader9* TerrainWithoutBakedShadow(IDirect3DDevice9* device, IDirect3DPixelShader9* shader);
         bool Apply(IDirect3DDevice9* device, const CameraBasis& camera, IDirect3DTexture9* depth, IDirect3DTexture9* water_depth, UINT width, UINT height, IDirect3DTexture9* coarse, IDirect3DSurface9* coarse_surface, float depth_scale, float depth_offset);
         void PrepareLightShadows(IDirect3DDevice9* device, const PointLight* lights, size_t count);

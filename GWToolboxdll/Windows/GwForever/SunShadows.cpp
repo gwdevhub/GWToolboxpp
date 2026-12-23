@@ -23,10 +23,11 @@ namespace {
     constexpr float kFarDepth = 14000.f;
     // Our terrain mesh is coarser than the game's and pokes above it in places; this keeps gentle ground from shadowing itself.
     constexpr float kTerrainLift = 16.f;
-    constexpr float kCharacterReach = 900.f;
     constexpr float kSwayReach = 1024.f;
     constexpr size_t kLightSlots = 4;
     constexpr float kLightNear = 10.f, kLightActorReach = 160.f, kLightOwnReach = 48.f, kLightMatch = 24.f;
+    // Each cloth piece switches render targets in the middle of the game's frame, so only the first few near the camera cast.
+    constexpr uint32_t kMaxClothPerFrame = 16;
     // A fire's reach follows its smoothed flame size, which drifts a little every frame.
     constexpr float kLightRadiusMatch = .15f;
 
@@ -82,6 +83,8 @@ namespace {
     uint32_t map_generation = 0, light_map_generation = 0, far_generation = 0;
     bool far_valid = false, far_pending = false;
     bool world_valid = false, world_pending = false, character_fitted = false, character_valid = false, sway_valid = false;
+    uint32_t cloth_drawn = 0;
+    bool sway_cleared = false;
 
     std::vector<PointLight> shadow_lights;
     std::array<LightSlot, kLightSlots> light_slots;
@@ -450,7 +453,9 @@ namespace {
         sway_valid = false;
         if (!sway_map.width) return;
         const MapDraw draw(device, sway_map, .00008f);
-        draw.Clear(WholeMap(sway_map));
+        if (!sway_cleared) draw.Clear(WholeMap(sway_map));
+        draw.Use(WholeMap(sway_map));
+        sway_cleared = false;
         CasterCache::DrawAnimated(device, sway_view.game.m, InsideSway);
         sway_valid = true;
     }
@@ -588,6 +593,8 @@ namespace GwForever::SunShadows {
         MapModels::BeginFrame(environment.map_id);
         sun = {environment.light_direction.r, environment.light_direction.g, environment.light_direction.b};
         character_valid = character_fitted = light_actors_drawn = false;
+        cloth_drawn = 0;
+        sway_cleared = false;
         active = settings.enabled && environment.active && camera && ShadowStrength() > .01f && sun.z > .03f;
         light_active = settings.light_shadows && environment.active && camera && !shadow_lights.empty();
         if (!active && !light_active) return;
@@ -602,7 +609,7 @@ namespace GwForever::SunShadows {
                 const auto living = agent ? agent->GetAsAgentLiving() : nullptr;
                 if (!living) continue;
                 const Vector3 position = {living->pos.x, living->pos.y, living->z};
-                if (Dot(ZUp(position) - focus, ZUp(position) - focus) < kCharacterReach * kCharacterReach) agents.push_back(position);
+                if (Dot(ZUp(position) - focus, ZUp(position) - focus) < settings.character_distance * settings.character_distance) agents.push_back(position);
             }
         }
         if (active) {
@@ -639,6 +646,29 @@ namespace GwForever::SunShadows {
         if (active && world_pending && EnsureResources(device)) RebuildSunMap(device);
         else if (active && far_pending && EnsureResources(device) && far_map.width) RebuildFarMap(device);
         if (light_active && EnsureLightResources(device)) BuildLightSlot(device);
+    }
+
+    void DrawCloth(IDirect3DDevice9* device, const DrawBatch& batch, const Vector3& center, const bool worn)
+    {
+        if (!active || cloth_drawn >= kMaxClothPerFrame) return;
+        if (worn) {
+            if (!settings.characters || !character_fitted || !character_map.color || !InCharacterView(center)) return;
+            ++cloth_drawn;
+            const MapDraw draw(device, character_map, .00008f);
+            if (!character_valid) draw.Clear(WholeMap(character_map));
+            draw.Use(WholeMap(character_map));
+            CasterCache::DrawCurrentCloth(device, character_view.game.m, batch);
+            character_valid = true;
+            return;
+        }
+        // Banners belong with the swaying props, at their resolution rather than the sharper character map's.
+        if (!world_valid || !sway_map.color || !InsideSway(center, 0.f)) return;
+        ++cloth_drawn;
+        const MapDraw draw(device, sway_map, .00008f);
+        if (!sway_cleared) draw.Clear(WholeMap(sway_map));
+        draw.Use(WholeMap(sway_map));
+        sway_cleared = true;
+        CasterCache::DrawCurrentCloth(device, sway_view.game.m, batch);
     }
 
     bool HidesNativeShadow(const DrawSetup& state)

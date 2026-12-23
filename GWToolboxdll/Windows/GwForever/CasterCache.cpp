@@ -34,6 +34,7 @@ namespace {
     IDirect3DVertexShader9* vertex_shader = nullptr;
     IDirect3DPixelShader9* pixel_shader = nullptr;
     IDirect3DVertexDeclaration9* declaration = nullptr;
+    IDirect3DVertexDeclaration9* cloth_declaration = nullptr;
     bool failed = false;
 
     void ClearTerrain()
@@ -320,12 +321,31 @@ namespace GwForever::CasterCache {
         MapModels::DrawAgents(device, clip, wanted);
     }
 
+    void DrawCurrentCloth(IDirect3DDevice9* device, const std::array<float, 16>& clip, const DrawBatch& batch)
+    {
+        if (!EnsurePrograms(device)) return;
+        if (!cloth_declaration) {
+            constexpr D3DVERTEXELEMENT9 elements[] = {
+                {0, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
+                {0, 24, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0},
+                D3DDECL_END(),
+            };
+            if (FAILED(device->CreateVertexDeclaration(elements, &cloth_declaration))) return;
+        }
+        const CasterState state(device, clip);
+        constexpr std::array<float, 4> kCutout = {.5f, 1.f, 0.f, 0.f};
+        device->SetVertexDeclaration(cloth_declaration);
+        device->SetPixelShaderConstantF(0, kCutout.data(), 1);
+        device->DrawIndexedPrimitive(batch.type, batch.base, batch.first, batch.vertices, batch.start_index, batch.primitives);
+    }
+
     void ReleaseDeviceResources()
     {
         ClearTerrain();
         ReleaseObject(vertex_shader);
         ReleaseObject(pixel_shader);
         ReleaseObject(declaration);
+        ReleaseObject(cloth_declaration);
     }
 
     void Release()

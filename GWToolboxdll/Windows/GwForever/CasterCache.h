@@ -16,6 +16,8 @@ namespace GwForever::CasterCache {
     void Draw(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted, float terrain_bias = 0.f, const CasterFilter& animated_elsewhere = {});
     void DrawAnimated(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted);
     void DrawAgents(IDirect3DDevice9* device, const std::array<float, 16>& clip, const MapModels::AgentFilter& wanted);
+    // Draws the game's own cloth draw that is about to run, cut out by its bound texture; its vertices are in world space.
+    void DrawCurrentCloth(IDirect3DDevice9* device, const std::array<float, 16>& clip, const DrawBatch& batch);
     void ReleaseDeviceResources();
     void Release();
 } // namespace GwForever::CasterCache

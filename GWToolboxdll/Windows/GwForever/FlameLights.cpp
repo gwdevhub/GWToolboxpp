@@ -17,6 +17,8 @@ namespace {
     constexpr uint64_t kVanishMs = 4000;
     constexpr size_t kMaxTracked = 48;
     constexpr uint64_t kCarriedForgetMs = 250;
+    // Dust, mist, smoke and spray are pale; a glow that is not additive fire has to be clearly coloured to cast light.
+    constexpr float kGlowSaturation = .45f;
     struct TrackedFlame {
         Vector3 position;
         Rgb color;
@@ -26,6 +28,7 @@ namespace {
         uint64_t last_seen = 0;
         uint32_t hits = 0;
         float phase = 0.f;
+        bool warm = true;
     };
 
     LightSettings settings;
@@ -92,16 +95,37 @@ namespace {
         return result;
     }
 
-    bool WarmTexture(IDirect3DDevice9* device, const DrawSetup& state, Rgb* color, float* strength)
+    // Sparkle cards on map props fade with ordinary alpha blending and write no depth.
+    bool IsBlendedGlow(const DrawSetup& s)
+    {
+        return !s.writes_depth && s.blends && s.operation == D3DBLENDOP_ADD && s.source == D3DBLEND_SRCALPHA && s.destination == D3DBLEND_INVSRCALPHA;
+    }
+
+    bool BrightTexture(IDirect3DDevice9* device, const DrawSetup& state, Rgb* color, float* strength, bool* warm)
     {
         TextureSample sample;
-        if (!TextureEmission::MeasureBound(device, state.UsesTextureAlpha(), &sample) || sample.bright_weight <= .2f || !IsWarm(sample.bright.r, sample.bright.g, sample.bright.b)) return false;
-        *color = Scale(sample.bright, 1.f / Peak(sample.bright));
-        *strength = sample.lit_strength;
+        if (!TextureEmission::MeasureBound(device, state.UsesTextureAlpha(), &sample) || sample.bright_weight <= .2f) return false;
+        const auto& bright = sample.bright;
+        auto lit = sample.lit_strength;
+        // A blended glow fades through the texture factor's alpha.
+        if (IsBlendedGlow(state)) {
+            DWORD factor = 0xffffffff;
+            device->GetRenderState(D3DRS_TEXTUREFACTOR, &factor);
+            lit *= static_cast<float>(factor >> 24) / 255.f;
+        }
+        const auto peak = Peak(bright);
+        if (peak <= 0.f) return false;
+        *warm = IsWarm(bright.r, bright.g, bright.b);
+        const auto lowest = std::min({bright.r, bright.g, bright.b});
+        if ((!*warm || IsBlendedGlow(state)) && peak - lowest < kGlowSaturation * peak) return false;
+        *color = Scale(bright, 1.f / peak);
+        *strength = lit;
         return true;
     }
 
-    void Track(const MapModels::FlameSource& source, const Rgb& color, const float strength)
+
+
+    void Track(const MapModels::FlameSource& source, const Rgb& color, const float strength, const bool warm)
     {
         const auto& position = source.position;
         for (auto& flame : flames) {
@@ -118,7 +142,7 @@ namespace {
         }
         if (flames.size() >= kMaxTracked) return;
         const auto phase = std::fmod(std::abs(position.x * .0137f + position.y * .0071f), 6.2831853f);
-        flames.push_back({position, color, source.size, strength, now, now, 1, phase});
+        flames.push_back({position, color, source.size, strength, now, now, 1, phase, warm});
     }
 
     bool IsSettled(const TrackedFlame& flame) { return flame.hits >= kSettleHits && flame.last_seen - flame.first_seen >= kSettleMs; }
@@ -164,16 +188,21 @@ namespace GwForever::FlameLights {
 
     void Observe(IDirect3DDevice9* device, const DrawSetup& state, const DrawBatch& batch, const UINT width, const UINT height)
     {
-        if (!active || batch.primitives < 2 || !IsAdditiveParticle(state)) return;
+        if (!active || batch.primitives < 2 || (!IsAdditiveParticle(state) && !IsBlendedGlow(state))) return;
         if (!CoversScreen(device, width, height)) return;
         Rgb color;
         auto strength = 0.f;
+        auto warm = false;
         MapModels::FlameSource source;
-        if (!HasClipTransform(device) || !WarmTexture(device, state, &color, &strength) || !MapModels::CurrentFlame(&source)) return;
+        if (!HasClipTransform(device) || !BrightTexture(device, state, &color, &strength, &warm) || !MapModels::CurrentFlame(&source)) return;
+        // Spell particles on characters are lit by EffectLights and additive meshes by the glow lights; only fire is taken from those.
+        if (source.carried && (!warm || IsBlendedGlow(state))) return;
+        if (!warm && !source.particle && !IsBlendedGlow(state)) return;
+        if (IsBlendedGlow(state)) source.position.z += source.to_middle;
         const auto to_eye = source.position - camera.eye;
         if (Dot(to_eye, to_eye) > kDrawDistance * kDrawDistance) return;
         if (!source.carried) {
-            Track(source, color, strength);
+            Track(source, color, strength, warm);
             return;
         }
         auto& flame = carried[source.key];
@@ -193,7 +222,7 @@ namespace GwForever::FlameLights {
             const auto distance = std::sqrt(Dot(d, d));
             if (!IsSettled(flame) || distance >= kDrawDistance) continue;
             const auto fade = 1.f - Saturate((distance - kDrawDistance * .8f) / (kDrawDistance * .2f));
-            out->push_back({flame.position, flame.size, flame.color, flame.strength * fade, true, false, true, flame.phase});
+            out->push_back({flame.position, flame.size, flame.color, flame.strength * fade, true, false, flame.warm, flame.phase});
         }
         std::erase_if(carried, [](const auto& entry) { return now - entry.second.last_seen > kCarriedForgetMs; });
         for (const auto& [key, flame] : carried) out->push_back({flame.position, flame.size, flame.color, flame.strength, false, true, true, static_cast<float>(key % 628) * .01f});

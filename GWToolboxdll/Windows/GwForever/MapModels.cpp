@@ -28,6 +28,8 @@ namespace {
     constexpr float kDepthBias = 1.f / 1024.f;
     constexpr uintptr_t kIdManagerStride = 0x38;
     constexpr uint32_t kDrawParticlesCommand = 0x18;
+    // Cloth vertices are a position, a normal and one UV in 32 bytes; smoke, dust and spell particles carry a colour instead and are 24.
+    constexpr UINT kClothStride = 32;
     constexpr uint32_t kDrawGeosetCommand = 0x19;
     constexpr uint32_t kMaxRecords = 4096;
     constexpr uint32_t kLods = 3;
@@ -1231,6 +1233,7 @@ namespace GwForever::MapModels {
             if (!GeosetBounds(command, &low, &high)) return false;
             const auto extent = high - low;
             *out = {{(low.x + high.x) * .5f, (low.y + high.y) * .5f, low.z + (high.z - low.z) * .25f}, std::sqrt(Dot(extent, extent)) * .5f};
+            out->to_middle = (high.z - low.z) * .25f;
             flame_shapes[command[2]] = *out;
             return true;
         }
@@ -1242,20 +1245,27 @@ namespace GwForever::MapModels {
         if (model && model->submodels && command[3] < model->submodel_count) {
             const auto& submodel = model->submodels[command[3]];
             if (submodel.visible && (submodel.center.x != 0.f || submodel.center.y != 0.f)) {
-                *out = {{submodel.center.x, submodel.center.y, submodel.center.z}, submodel.radius, static_cast<uint64_t>(command[2]) << 32 | command[3], carried};
+                *out = {{submodel.center.x, submodel.center.y, submodel.center.z}, submodel.radius, static_cast<uint64_t>(command[2]) << 32 | command[3], carried, true};
                 return true;
             }
         }
         if (carried) return false;
         if (const auto known = flame_shapes.find(command[2]); known != flame_shapes.end()) {
             *out = known->second;
+            out->particle = true;
             return true;
         }
         LiveBones bones;
         if (!ModelBones(command[2], 0, &bones) || !bones.fresh) return false;
         const auto& root = bones.first->rows;
-        *out = {{root[3], root[7], root[11] - kFlameLift}, kFlameLift};
+        *out = {{root[3], root[7], root[11] - kFlameLift}, kFlameLift, 0, false, true};
         return true;
+    }
+
+    bool CurrentDrawIsUnowned()
+    {
+        const auto command = CurrentCommand(0x19);
+        return command && !map_render_models.contains(command[2]) && !agent_render_models.contains(command[2]);
     }
 
     bool CurrentEffectPart(IDirect3DDevice9* device, EffectPart* part)
@@ -1276,6 +1286,26 @@ namespace GwForever::MapModels {
         const auto& middle = submodel.center;
         *center = {middle.x, middle.y, middle.z};
         *radius = submodel.radius;
+        return true;
+    }
+
+    bool CurrentCloth(IDirect3DDevice9* device, const DrawSetup& state, const DrawBatch& batch, Vector3* center, bool* worn)
+    {
+        if (!batch.indexed || batch.user_vertices || batch.type != D3DPT_TRIANGLELIST || state.Additive() || !state.alpha_test) return false;
+        const auto command = CurrentCommand(kDrawParticlesCommand);
+        if (!command) return false;
+        const auto on_agent = agent_render_models.contains(command[2]);
+        if (!on_agent && !map_render_models.contains(command[2])) return false;
+        IDirect3DVertexBuffer9* stream = nullptr;
+        UINT offset = 0, stride = 0;
+        if (FAILED(device->GetStreamSource(0, &stream, &offset, &stride)) || !stream) return false;
+        stream->Release();
+        if (stride != kClothStride) return false;
+        const auto model = LiveObject<GW::GrModel>(IdManager(kModelType), command[2], kModelType);
+        if (!model || !model->submodels || command[3] >= model->submodel_count || !model->submodels[command[3]].visible) return false;
+        const auto& middle = model->submodels[command[3]].center;
+        *center = {middle.x, middle.y, middle.z};
+        *worn = on_agent;
         return true;
     }
 

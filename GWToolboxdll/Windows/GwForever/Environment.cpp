@@ -8,6 +8,8 @@ namespace {
 
     constexpr float kPi = 3.14159265f;
     constexpr float kDegrees = kPi / 180.f;
+    // The game casts character shadows from one fixed light on every map, 40 degrees up towards -x, whatever the map's lighting.
+    constexpr float kGameShadowSunHeight = 40.f * kDegrees;
     constexpr double kCloudCellSeconds = 900.;
     constexpr double kCloudOrbitSeconds = 3600.;
 
@@ -230,10 +232,11 @@ namespace GwForever {
             state.light_direction = {std::cos(azimuth) * std::cos(elevation), std::sin(azimuth) * std::cos(elevation), std::sin(elevation)};
             state.light_visibility = Smoothstep(-1.6f, -.55f, settings.sun_elevation);
         };
-        // Indoor and special-sky maps keep the game's own sky and time of day, but are still lit by an afternoon sun.
-        if (state.profile.biome == Biome::Native || state.profile.biome == Biome::Indoor) {
+        if (!settings.change_time || state.profile.biome == Biome::Native || state.profile.biome == Biome::Indoor) {
             state.hour = 13.f;
             EvaluateSun(state);
+            state.light_direction = {-std::cos(kGameShadowSunHeight), 0.f, std::sin(kGameShadowSunHeight)};
+            state.light_visibility = 1.f;
             place_sun();
             state.sun_gain = state.light_visibility;
             return state;

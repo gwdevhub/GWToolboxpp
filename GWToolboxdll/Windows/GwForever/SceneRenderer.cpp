@@ -62,6 +62,8 @@ namespace {
     CameraBasis frame_camera;
     bool frame_camera_valid = false;
     bool composed = false;
+    bool sky_drawn = false;
+    bool sky_covers_game_sky = false;
     bool depth_is_ready = false;
     auto status = RendererStatus::Off;
 
@@ -569,14 +571,40 @@ namespace {
         DrawFullscreen(device, 0.f);
     }
 
+    bool UseDrawnCamera()
+    {
+        if (!frame_camera_valid) return false;
+        // The game eases its camera struct while zooming or turning; the terrain draw has the camera it really drew with.
+        if (CameraBasis drawn; SunShadows::GetDrawnCamera(&drawn)) frame_camera = drawn;
+        return true;
+    }
+
+    // Glows and sparkles that write no depth would be painted over if the sky waited for the composite.
+    void DrawSkyBeforeEffects(IDirect3DDevice9* device)
+    {
+        sky_drawn = true;
+        if (!environment.active || !environment.cycle || !environment_settings.sky || !UseDrawnCamera()) return;
+        if (!EnsureResources(device) || FAILED(saved_state->Capture())) return;
+        sky_covers_game_sky = true;
+        rendering = true;
+        IDirect3DSurface9* game_depth = nullptr;
+        get_depth.original(device, &game_depth);
+        SetPassStates(device);
+        set_depth.original(device, world_depth.surface);
+        DrawSky(device, frame_camera);
+        for (auto stage = 0u; stage < 4; ++stage) device->SetTexture(stage, nullptr);
+        saved_state->Apply();
+        set_depth.original(device, game_depth);
+        ReleaseObject(game_depth);
+        rendering = false;
+    }
+
     void Compose(IDirect3DDevice9* device)
     {
         if (composed || rendering || !world_drawn || !depth_is_ready || !IsDrawingToBackBuffer(device)) return;
         composed = true;
         if (!environment.active) return;
-        if (!frame_camera_valid) return;
-        // The game eases its camera struct while zooming or turning; the terrain draw has the camera it really drew with.
-        if (CameraBasis drawn; SunShadows::GetDrawnCamera(&drawn)) frame_camera = drawn;
+        if (!UseDrawnCamera()) return;
         const auto& camera = frame_camera;
         if (!EnsureResources(device) || FAILED(saved_state->Capture())) {
             Fail(RendererStatus::DeviceError, "the graphics device refused a resource the effects need");
@@ -586,7 +614,7 @@ namespace {
         IDirect3DSurface9* game_depth = nullptr;
         get_depth.original(device, &game_depth);
         SetPassStates(device);
-        if (environment_settings.sky && environment.cycle) {
+        if (!sky_drawn && environment_settings.sky && environment.cycle) {
             set_depth.original(device, world_depth.surface);
             DrawSky(device, camera);
         }
@@ -656,9 +684,13 @@ namespace {
                     if (!agent_draw && depth_bound) EffectLights::Observe(device, state);
                     FlameLights::Observe(device, state, batch, width, height);
                     rendering = true;
+                    auto worn_cloth = false;
                     SunShadows::Observe(device, depth_bound);
+                    if (Vector3 cloth; depth_bound && MapModels::CurrentCloth(device, state, batch, &cloth, &worn_cloth)) SunShadows::DrawCloth(device, batch, cloth, worn_cloth);
                     rendering = false;
-                    skip = SunShadows::HidesNativeShadow(state);
+                    const auto game_sky_layer = depth_bound && !state.writes_depth && MapModels::CurrentDrawIsUnowned();
+                    if (!sky_drawn && !game_sky_layer && depth_bound && state.blends && !state.writes_depth && IsDrawingToBackBuffer(device)) DrawSkyBeforeEffects(device);
+                    skip = SunShadows::HidesNativeShadow(state) || (game_sky_layer && sky_covers_game_sky);
                     cutout_reference = state.alpha_reference;
                     soft_cutout = !skip && !agent_draw && state.blends && state.writes_depth && state.alpha_test && state.source == D3DBLEND_SRCALPHA && (cutout_reference & 0xff) < 128;
                     device->GetPixelShader(&game_pixel_shader);
@@ -869,6 +901,7 @@ namespace GwForever::SceneRenderer {
                               Gloss::Prepare(device, width, height) && SunShadows::Prepare(device) && SkyTextures::UploadReady(device);
         }
         composed = !in_world;
+        sky_drawn = sky_covers_game_sky = false;
     }
 
     void OnDeviceReset(IDirect3DDevice9* device)

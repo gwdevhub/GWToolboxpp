@@ -16,6 +16,9 @@ namespace GwForever::MapModels {
         uint64_t key = 0;
         // On a character's own body or equipment; spell effects are separate models and never count.
         bool carried = false;
+        bool particle = false;
+        // How far below the position the middle of the mesh's bounds lies.
+        float to_middle = 0.f;
     };
     [[nodiscard]] bool CurrentFlame(FlameSource* out);
     [[nodiscard]] bool CurrentCameraClip(std::array<float, 16>* clip);
@@ -37,6 +40,10 @@ namespace GwForever::MapModels {
         uint32_t geoset = 0;
     };
     bool CurrentEffectPart(IDirect3DDevice9* device, EffectPart* part);
+    // Cloth such as capes and banners is simulated every frame and drawn through the particle command.
+    // The sky dome and its cloud layers are models that belong to neither the map nor a character.
+    [[nodiscard]] bool CurrentDrawIsUnowned();
+    [[nodiscard]] bool CurrentCloth(IDirect3DDevice9* device, const DrawSetup& state, const DrawBatch& batch, Vector3* center, bool* worn);
     bool ReadEffectPart(const EffectPart& part, uint32_t* color, Vector3* center, float* radius);
     void CollectGlows(const Vector3& eye, float reach, std::vector<Glow>* out);
     [[nodiscard]] bool HasAgentPoses();

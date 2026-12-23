@@ -39,6 +39,7 @@ namespace {
         add("milky_way", environment.milky_way);
         add("moonlight", environment.moonlight);
         add("haze", environment.haze);
+        add("change_time", environment.change_time);
         add("clock_mode", environment.clock_mode);
         add("cycle_minutes", environment.cycle_minutes);
         add("cycle_offset_hours", environment.cycle_offset_hours);
@@ -78,6 +79,7 @@ namespace {
         add("shadow_contact_hardening", shadows.contact_hardening);
         add("shadow_distance", shadows.distance);
         add("character_shadows", shadows.characters);
+        add("character_shadow_distance", shadows.character_distance);
         add("replace_game_shadows", shadows.replace_native);
         add("high_resolution_shadows", shadows.high_resolution);
         add("spell_lights", lights.effects);
@@ -118,6 +120,7 @@ namespace {
         shadows.shade_tint = std::clamp(shadows.shade_tint, 0.f, 1.f);
         shadows.contact_hardening = std::clamp(shadows.contact_hardening, 0.f, 2.f);
         shadows.distance = std::clamp(shadows.distance, 1200.f, 4800.f);
+        shadows.character_distance = std::clamp(shadows.character_distance, 400.f, 3000.f);
     }
 
     bool IsRendering()
@@ -131,7 +134,9 @@ namespace {
         switch (SceneRenderer::GetStatus()) {
             case RendererStatus::Off: return "Effects are off.";
             case RendererStatus::WaitingForWorld: return "Waiting for a map to load.";
-            case RendererStatus::OwnSky: return "This map keeps its own sky and time of day (indoors or a special sky). Lighting and shadows still apply.";
+            case RendererStatus::OwnSky:
+                if (!environment.change_time) return "The game keeps its own sky and time of day. Lighting and shadows follow the game's sun.";
+                return "This map keeps its own sky and time of day (indoors or a special sky). Lighting and shadows follow the game's sun.";
             case RendererStatus::Multisampled: return "Turn off the game's anti-aliasing to use the effects.";
             case RendererStatus::DepthUnavailable: return "This graphics device has no readable depth buffer.";
             case RendererStatus::DeviceError: return "The graphics device refused a resource the effects need.";
@@ -277,8 +282,10 @@ namespace {
         constexpr const char* modes[] = {"System time", "Accelerated cycle", "Fixed time"};
         auto hour = SceneRenderer::GetEnvironment().hour;
         auto mode = environment.clock_mode;
+        ImGui::Checkbox("Change the time of day", &environment.change_time);
+        ImGui::ShowHelp("Replaces the game's sky and time of day with a day and night cycle. Turn it off to keep the game's own sky; lighting and shadows then follow the game's sun.");
         const auto own_sky = SceneRenderer::GetStatus() == RendererStatus::OwnSky;
-        ImGui::BeginDisabled(own_sky);
+        ImGui::BeginDisabled(own_sky || !environment.change_time);
         if (ImGui::Combo("Clock", &mode, modes, std::size(modes))) SetClock(environment, static_cast<ClockMode>(mode), hour);
         if (mode == static_cast<int>(ClockMode::Cycle)) {
             auto minutes = environment.cycle_minutes;
@@ -289,7 +296,7 @@ namespace {
         }
         if (mode != static_cast<int>(ClockMode::System) && ImGui::SliderFloat("Time of day", &hour, 0.f, 23.99f, "%.2f h", ImGuiSliderFlags_AlwaysClamp)) SetClock(environment, static_cast<ClockMode>(mode), hour);
         ImGui::EndDisabled();
-        if (own_sky) ImGui::TextColored(kMuted, "This map keeps its own time of day.");
+        if (own_sky && environment.change_time) ImGui::TextColored(kMuted, "This map keeps its own time of day.");
         DrawHeading("SUN");
         ImGui::Checkbox("Place the sun yourself", &environment.place_sun);
         ImGui::ShowHelp("Fixes the sun (or the moon at night) at a direction and height of your choosing instead of following the time of day.");
@@ -383,6 +390,10 @@ namespace {
         ImGui::ShowHelp("Shade is lit by the blue sky rather than the sun, so it takes a cool tint, bluer when the sun is low.");
         ImGui::SliderFloatWithDefault("Distance", &shadows.distance, 1200.f, 4800.f, kShadowDefaults.distance, "%.0f");
         ImGui::Checkbox("Detailed character shadows", &shadows.characters);
+        ImGui::BeginDisabled(!shadows.characters);
+        ImGui::SliderFloatWithDefault("Character shadow distance", &shadows.character_distance, 400.f, 3000.f, kShadowDefaults.character_distance, "%.0f");
+        ImGui::ShowHelp("How far from the camera characters get detailed shadows. Further reaches more characters,\nbut their shadows get softer and cost a little more to draw.");
+        ImGui::EndDisabled();
         ImGui::Checkbox("Replace the game's own shadows", &shadows.replace_native);
         ImGui::Checkbox("High-resolution shadows", &shadows.high_resolution);
         ImGui::EndDisabled();

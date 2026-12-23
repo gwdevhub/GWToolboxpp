@@ -23,6 +23,8 @@ namespace {
     // Lights are ranked by what they throw on the ground around the character, which is what fills the screen.
     constexpr float kSurroundReach = 600.f;
     constexpr float kFarTieBreak = .001f;
+    // Parts of one glowing thing (a portal's surfaces and its effect) overlap this much; separate lamps do not.
+    constexpr float kMergeOverlap = .5f;
 
     LightSettings settings;
     EnvironmentState environment;
@@ -37,6 +39,47 @@ namespace {
         glows.clear();
         MapModels::CollectGlows(eye, kGlowReach, &glows);
         for (const auto& glow : glows) emitters.push_back({glow.position, glow.size, glow.color, glow.strength, glow.fixed, !glow.fixed});
+    }
+
+    void MergeOverlapping(const size_t first)
+    {
+        std::vector<Emitter> merged;
+        std::vector<float> weights;
+        for (auto i = first; i < emitters.size(); ++i) {
+            const auto& part = emitters[i];
+            const auto owner = std::ranges::find_if(merged, [&part](const Emitter& light) {
+                const auto offset = part.position - light.position;
+                const auto overlap = kMergeOverlap * std::max(light.size, part.size);
+                return Dot(offset, offset) < overlap * overlap;
+            });
+            if (owner == merged.end()) {
+                merged.push_back(part);
+                weights.push_back(part.strength);
+                continue;
+            }
+            auto& light = *owner;
+            auto& weight = weights[static_cast<size_t>(owner - merged.begin())];
+            const auto offset = part.position - light.position;
+            const auto apart = std::sqrt(Dot(offset, offset));
+            const auto size = std::max({light.size, part.size, apart + .5f * (light.size + part.size)});
+            const auto total = weight + part.strength;
+            if (total > 0.f) {
+                const auto mix = [&](const float own, const float added) { return (own * weight + added * part.strength) / total; };
+                light.color = {mix(light.color.r, part.color.r), mix(light.color.g, part.color.g), mix(light.color.b, part.color.b)};
+            }
+            weight = total;
+            light.size = size;
+            light.attached = light.attached || part.attached;
+            if (part.strength > light.strength) {
+                light.position = part.position;
+                light.strength = part.strength;
+                light.fixed = part.fixed;
+                light.flickers = part.flickers;
+                light.phase = part.phase;
+            }
+        }
+        emitters.resize(first);
+        emitters.insert(emitters.end(), merged.begin(), merged.end());
     }
 
     PointLight ToLight(const Emitter& emitter, const double seconds)
@@ -73,8 +116,10 @@ namespace GwForever::Lights {
         out->clear();
         emitters.clear();
         FlameLights::Collect(&emitters);
+        const auto flames = emitters.size();
         EffectLights::Collect(&emitters);
         CollectGlows();
+        MergeOverlapping(flames);
         const auto seconds = static_cast<double>(GetTickCount64()) * .001;
         for (const auto& emitter : emitters) out->push_back(ToLight(emitter, seconds));
         const auto count = std::min(out->size(), static_cast<size_t>(std::clamp(settings.max_lights, 1, static_cast<int>(kMaxPointLights))));

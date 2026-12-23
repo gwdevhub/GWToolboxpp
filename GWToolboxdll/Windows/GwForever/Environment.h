@@ -16,6 +16,7 @@ namespace GwForever {
         bool milky_way = true;
         bool moonlight = true;
         bool haze = true;
+        bool change_time = true;
         int clock_mode = static_cast<int>(ClockMode::Cycle);
         float cycle_minutes = 180.f;
         float cycle_offset_hours = 0.f;
