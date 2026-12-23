@@ -91,12 +91,12 @@ namespace {
 
     typedef wchar_t* (__cdecl* ColorHexOrLabelToColor_pt)(wchar_t* token, GW::Chat::Color* color_out, uint32_t color_out_len);
     ColorHexOrLabelToColor_pt ColorHexOrLabelToColor_Func = 0, ColorHexOrLabelToColor_Ret = 0;
-    // This function takes a decoded string that has found a color tag - it sets the color for the tag based on the token, then returns the rest of the decoded string
     wchar_t* OnColorHexOrLabelToColor(wchar_t* token, GW::Chat::Color* color_out, uint32_t color_out_len) {
         GW::Hook::EnterHook();
         if (token && *token == L'@' && color_out_len == 1) {
-            const auto out = wcschr(token, L'>');
-            const std::wstring token_label(&token[1], out);
+            // The game ends a colour label at a space, '>' or the end of the text, not only at '>'.
+            const auto out = token + 1 + wcscspn(token + 1, L" >");
+            const std::wstring token_label(token + 1, out);
             if (chat_token_colors.contains(token_label)) {
                 *color_out = chat_token_colors[token_label];
                 GW::Hook::LeaveHook();
