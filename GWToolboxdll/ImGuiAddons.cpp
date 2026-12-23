@@ -13,6 +13,42 @@
 #include <Utils/ToolboxUtils.h>
 
 namespace {
+    ImGuiID armed_reset = 0;
+
+    template <typename Slider, typename Reset>
+    bool SliderWithResetButton(const char* label, const bool at_default, const char* default_text, const ImGuiSliderFlags flags, Slider slider, Reset reset)
+    {
+        ImGui::PushID(label);
+        const auto& style = ImGui::GetStyle();
+        const auto button_width = ImGui::GetFrameHeight();
+        ImGui::SetNextItemWidth(std::max(1.f, ImGui::CalcItemWidth() - button_width - style.ItemInnerSpacing.x));
+        auto changed = slider("##value");
+        ImGui::SameLine(0.f, style.ItemInnerSpacing.x);
+        const auto button_id = ImGui::GetID("##reset");
+        const auto armed = armed_reset == button_id && !at_default;
+        ImGui::BeginDisabled(at_default);
+        if (ImGui::Button(armed ? ICON_FA_EXCLAMATION "##reset" : ICON_FA_UNDO "##reset", {button_width, 0.f})) {
+            if (armed || (flags & ImGuiSliderFlags_NoResetConfirm)) {
+                reset();
+                changed = true;
+                armed_reset = 0;
+            }
+            else {
+                armed_reset = button_id;
+            }
+        }
+        ImGui::EndDisabled();
+        const auto hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+        if (armed_reset == button_id && !hovered) armed_reset = 0;
+        if (hovered) ImGui::SetTooltip(armed_reset == button_id ? "Click again to confirm reset to %s" : "Reset to %s", default_text);
+        if (const auto label_end = ImGui::FindRenderedTextEnd(label); label_end != label) {
+            ImGui::SameLine(0.f, style.ItemInnerSpacing.x);
+            ImGui::TextUnformatted(label, label_end);
+        }
+        ImGui::PopID();
+        return changed;
+    }
+
     std::string MapPickerLabel(const uint32_t map_id)
     {
         const auto id = static_cast<GW::Constants::MapID>(map_id);
@@ -365,6 +401,33 @@ namespace ImGui {
         return value_changed;
     }
 
+
+    bool SliderFloatWithDefault(const char* label, float* v, const float v_min, const float v_max, const float default_value, const char* format, const ImGuiSliderFlags flags)
+    {
+        char default_text[64];
+        ImFormatString(default_text, sizeof(default_text), format, default_value);
+        return SliderWithResetButton(label, *v == default_value, default_text, flags, [&](const char* id) { return SliderFloat(id, v, v_min, v_max, format, flags & ~ImGuiSliderFlags_NoResetConfirm); }, [&] { *v = default_value; });
+    }
+
+    bool SliderIntWithDefault(const char* label, int* v, const int v_min, const int v_max, const int default_value, const char* format, const ImGuiSliderFlags flags)
+    {
+        char default_text[64];
+        ImFormatString(default_text, sizeof(default_text), format, default_value);
+        return SliderWithResetButton(label, *v == default_value, default_text, flags, [&](const char* id) { return SliderInt(id, v, v_min, v_max, format, flags & ~ImGuiSliderFlags_NoResetConfirm); }, [&] { *v = default_value; });
+    }
+
+    bool SliderPercentWithDefault(const char* label, float* v, const float v_min, const float v_max, const float default_value, const ImGuiSliderFlags flags)
+    {
+        char default_text[64];
+        ImFormatString(default_text, sizeof(default_text), "%.0f %%", default_value * 100.f);
+        const auto slider = [&](const char* id) {
+            auto percent = *v * 100.f;
+            if (!SliderFloat(id, &percent, v_min * 100.f, v_max * 100.f, "%.0f %%", flags & ~ImGuiSliderFlags_NoResetConfirm)) return false;
+            *v = percent * .01f;
+            return true;
+        };
+        return SliderWithResetButton(label, *v == default_value, default_text, flags, slider, [&] { *v = default_value; });
+    }
 
     void ShowHelp(const char* help)
     {

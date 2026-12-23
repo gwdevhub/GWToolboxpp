@@ -11,6 +11,8 @@ namespace ABI::Windows::UI { struct Color; }
 using Color = ImU32;
 
 constexpr uint32_t ImGuiButtonFlags_AlignTextLeft = 1 << 20;
+// For the *WithDefault sliders: the reset button acts on the first click instead of asking for a second one.
+constexpr ImGuiSliderFlags ImGuiSliderFlags_NoResetConfirm = 1 << 20;
 
 namespace ImGui {
     // Return false to close the context menu
@@ -59,6 +61,12 @@ namespace ImGui {
     IMGUI_API void StartSpacedElements(float width, bool include_font_scaling = true);
     // Called before adding an imgui control that needs to be spaced. Call StartSpacedElements() before this.
     IMGUI_API void NextSpacedElement();
+
+    // Sliders with a reset button between the slider and its label that sets the value back to default_value.
+    IMGUI_API bool SliderFloatWithDefault(const char* label, float* v, float v_min, float v_max, float default_value, const char* format = "%.3f", ImGuiSliderFlags flags = 0);
+    IMGUI_API bool SliderIntWithDefault(const char* label, int* v, int v_min, int v_max, int default_value, const char* format = "%d", ImGuiSliderFlags flags = 0);
+    // v is a fraction shown as a percentage, so 1.0 shows as 100 %.
+    IMGUI_API bool SliderPercentWithDefault(const char* label, float* v, float v_min, float v_max, float default_value, ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp);
 
     // Shows '(?)' and the helptext when hovered
     IMGUI_API void ShowHelp(const char* help);

@@ -13,7 +13,6 @@
 namespace {
     using namespace GwForever;
 
-    constexpr float kDefaultCycleMinutes = 180.f;
     const ImVec4 kGold = {.99f, .79f, .46f, 1.f};
     const ImVec4 kMuted = {.65f, .73f, .78f, 1.f};
 
@@ -24,6 +23,11 @@ namespace {
     WaterSettings water;
     LightSettings lights;
     ShadowSettings shadows;
+    const EnvironmentSettings kEnvironmentDefaults;
+    const ImageSettings kImageDefaults;
+    const WaterSettings kWaterDefaults;
+    const LightSettings kLightDefaults;
+    const ShadowSettings kShadowDefaults;
 
     void ForEachSetting(const auto& add)
     {
@@ -159,12 +163,6 @@ namespace {
         ImGui::EndCombo();
     }
 
-    void DrawPercent(const char* label, float& value, const float maximum = 1.f)
-    {
-        auto percent = value * 100.f;
-        if (ImGui::SliderFloat(label, &percent, 0.f, maximum * 100.f, "%.0f %%", ImGuiSliderFlags_AlwaysClamp)) value = percent * .01f;
-    }
-
     void DrawClock()
     {
         const auto& state = SceneRenderer::GetEnvironment();
@@ -195,12 +193,12 @@ namespace {
         snprintf(text, sizeof(text), "%02d:%02d   %s", minute / 60, minute % 60, GetPhaseName(state.hour));
         draw_list->AddText({origin.x + card_height, text_y}, IM_COL32(240, 246, 244, 255), text);
 
-        auto default_cycle = environment.clock_mode == static_cast<int>(ClockMode::Cycle) && environment.cycle_minutes == kDefaultCycleMinutes;
+        auto default_cycle = environment.clock_mode == static_cast<int>(ClockMode::Cycle) && environment.cycle_minutes == kEnvironmentDefaults.cycle_minutes;
         constexpr auto label = "3-hour cycle";
         const auto toggle_width = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x;
         ImGui::SetCursorScreenPos({origin.x + card_width - toggle_width, origin.y + (card_height - ImGui::GetFrameHeight()) * .5f});
         if (ImGui::Checkbox(label, &default_cycle)) {
-            if (default_cycle) environment.cycle_minutes = kDefaultCycleMinutes;
+            if (default_cycle) environment.cycle_minutes = kEnvironmentDefaults.cycle_minutes;
             SetClock(environment, default_cycle ? ClockMode::Cycle : ClockMode::Fixed, state.hour);
         }
         ImGui::SetCursorScreenPos({origin.x, origin.y + card_height});
@@ -252,7 +250,7 @@ namespace {
         ImGui::Checkbox("Sharpening", &image.sharpen);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-1.f);
-        DrawPercent("##sharpen_strength", image.sharpen_strength);
+        ImGui::SliderPercentWithDefault("##sharpen_strength", &image.sharpen_strength, 0.f, 1.f, kImageDefaults.sharpen_strength);
     }
 
     void DrawNormalPage()
@@ -263,8 +261,8 @@ namespace {
         ImGui::SameLine();
         ImGui::Checkbox("Clouds", &environment.clouds);
         DrawHeading("ATMOSPHERE");
-        DrawPercent("Regional ambience", environment.ambience);
-        DrawPercent("Night brightness", environment.night_light);
+        ImGui::SliderPercentWithDefault("Regional ambience", &environment.ambience, 0.f, 1.f, kEnvironmentDefaults.ambience);
+        ImGui::SliderPercentWithDefault("Night brightness", &environment.night_light, 0.f, 1.f, kEnvironmentDefaults.night_light);
         ImGui::Checkbox("Improved rivers and lakes", &water.enabled);
         ImGui::Checkbox("Light from fires and glows", &lights.enabled);
         ImGui::Checkbox("Sun and moon shadows", &shadows.enabled);
@@ -284,7 +282,7 @@ namespace {
         if (ImGui::Combo("Clock", &mode, modes, std::size(modes))) SetClock(environment, static_cast<ClockMode>(mode), hour);
         if (mode == static_cast<int>(ClockMode::Cycle)) {
             auto minutes = environment.cycle_minutes;
-            if (ImGui::SliderFloat("Length of a day", &minutes, 10.f, 1440.f, "%.0f min", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic)) {
+            if (ImGui::SliderFloatWithDefault("Length of a day", &minutes, 10.f, 1440.f, kEnvironmentDefaults.cycle_minutes, "%.0f min", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic)) {
                 environment.cycle_minutes = minutes;
                 SetClock(environment, ClockMode::Cycle, hour);
             }
@@ -296,39 +294,39 @@ namespace {
         ImGui::Checkbox("Place the sun yourself", &environment.place_sun);
         ImGui::ShowHelp("Fixes the sun (or the moon at night) at a direction and height of your choosing instead of following the time of day.");
         if (environment.place_sun) {
-            ImGui::SliderFloat("Direction", &environment.sun_azimuth, 0.f, 360.f, "%.0f degrees", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Height", &environment.sun_elevation, -5.f, 90.f, "%.0f degrees", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloatWithDefault("Direction", &environment.sun_azimuth, 0.f, 360.f, kEnvironmentDefaults.sun_azimuth, "%.0f degrees", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloatWithDefault("Height", &environment.sun_elevation, -5.f, 90.f, kEnvironmentDefaults.sun_elevation, "%.0f degrees", ImGuiSliderFlags_AlwaysClamp);
         }
         const auto& light = SceneRenderer::GetEnvironment().light_direction;
         const auto sun_direction = std::fmod(std::atan2(light.g, light.r) * 180.f / DirectX::XM_PI + 360.f, 360.f);
         const auto sun_height = std::asin(std::clamp(light.b, -1.f, 1.f)) * 180.f / DirectX::XM_PI;
         ImGui::TextDisabled("Sun direction %.0f degrees, height %.0f degrees", sun_direction, sun_height);
-        DrawPercent("Sun rays", environment.sun_rays, 1.5f);
-        DrawPercent("Sun glow", environment.sun_glow);
+        ImGui::SliderPercentWithDefault("Sun rays", &environment.sun_rays, 0.f, 1.5f, kEnvironmentDefaults.sun_rays);
+        ImGui::SliderPercentWithDefault("Sun glow", &environment.sun_glow, 0.f, 1.f, kEnvironmentDefaults.sun_glow);
         DrawHeading("MOON AND NIGHT");
         ImGui::Checkbox("Moonlight", &environment.moonlight);
-        DrawPercent("Moon strength", environment.moon_strength);
-        DrawPercent("Moon rays", environment.moon_rays, 1.5f);
-        DrawPercent("Night brightness", environment.night_light);
+        ImGui::SliderPercentWithDefault("Moon strength", &environment.moon_strength, 0.f, 1.f, kEnvironmentDefaults.moon_strength);
+        ImGui::SliderPercentWithDefault("Moon rays", &environment.moon_rays, 0.f, 1.5f, kEnvironmentDefaults.moon_rays);
+        ImGui::SliderPercentWithDefault("Night brightness", &environment.night_light, 0.f, 1.f, kEnvironmentDefaults.night_light);
     }
 
     void DrawSkyPage()
     {
         constexpr const char* aurora_modes[] = {"In the far north", "Every night", "Never"};
         ImGui::Checkbox("Replace the sky", &environment.sky);
-        DrawPercent("Regional sky colours", environment.sky_style);
+        ImGui::SliderPercentWithDefault("Regional sky colours", &environment.sky_style, 0.f, 1.f, kEnvironmentDefaults.sky_style);
         DrawHeading("CLOUDS");
         ImGui::Checkbox("Clouds", &environment.clouds);
         DrawChoice("Cloud type", environment.cloud_kind, CloudKind::Count, GetCloudKindName);
-        DrawPercent("Cloud speed", environment.cloud_speed, 3.f);
+        ImGui::SliderPercentWithDefault("Cloud speed", &environment.cloud_speed, 0.f, 3.f, kEnvironmentDefaults.cloud_speed);
         DrawHeading("NIGHT SKY");
         ImGui::Checkbox("Stars", &environment.stars);
         ImGui::SameLine();
         ImGui::Checkbox("Milky Way", &environment.milky_way);
-        DrawPercent("Milky Way brightness", environment.galaxy_strength);
-        ImGui::SliderFloat("Milky Way angle", &environment.galaxy_angle, -180.f, 180.f, "%.0f deg", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderPercentWithDefault("Milky Way brightness", &environment.galaxy_strength, 0.f, 1.f, kEnvironmentDefaults.galaxy_strength);
+        ImGui::SliderFloatWithDefault("Milky Way angle", &environment.galaxy_angle, -180.f, 180.f, kEnvironmentDefaults.galaxy_angle, "%.0f deg", ImGuiSliderFlags_AlwaysClamp);
         ImGui::Combo("Northern lights", &environment.aurora_mode, aurora_modes, std::size(aurora_modes));
-        DrawPercent("Northern lights brightness", environment.aurora_strength, 2.f);
+        ImGui::SliderPercentWithDefault("Northern lights brightness", &environment.aurora_strength, 0.f, 2.f, kEnvironmentDefaults.aurora_strength);
     }
 
     void DrawAtmospherePage()
@@ -336,19 +334,19 @@ namespace {
         DrawChoice("Climate", environment.region, Region::Indoors, GetRegionName);
         ImGui::ShowHelp("Automatic follows the map. Maps with an indoor or special sky keep their own sky and time of day;\nlighting and shadows still apply there.");
         ImGui::Checkbox("Distance haze", &environment.haze);
-        DrawPercent("Regional ambience", environment.ambience);
-        DrawPercent("Painted light", environment.style_strength);
+        ImGui::SliderPercentWithDefault("Regional ambience", &environment.ambience, 0.f, 1.f, kEnvironmentDefaults.ambience);
+        ImGui::SliderPercentWithDefault("Painted light", &environment.style_strength, 0.f, 1.f, kEnvironmentDefaults.style_strength);
     }
 
     void DrawWaterPage()
     {
         ImGui::Checkbox("Improved rivers and lakes", &water.enabled);
         ImGui::BeginDisabled(!water.enabled);
-        DrawPercent("Strength", water.strength);
-        DrawPercent("Ripples", water.ripples, 2.f);
-        DrawPercent("Flow speed", water.speed, 3.f);
-        DrawPercent("Sun and moon glitter", water.sparkle);
-        DrawPercent("Colour", water.tint);
+        ImGui::SliderPercentWithDefault("Strength", &water.strength, 0.f, 1.f, kWaterDefaults.strength);
+        ImGui::SliderPercentWithDefault("Ripples", &water.ripples, 0.f, 2.f, kWaterDefaults.ripples);
+        ImGui::SliderPercentWithDefault("Flow speed", &water.speed, 0.f, 3.f, kWaterDefaults.speed);
+        ImGui::SliderPercentWithDefault("Sun and moon glitter", &water.sparkle, 0.f, 1.f, kWaterDefaults.sparkle);
+        ImGui::SliderPercentWithDefault("Colour", &water.tint, 0.f, 1.f, kWaterDefaults.tint);
         ImGui::EndDisabled();
         if (water.enabled && IsRendering() && !WaterMaterial::GetDrawCount()) ImGui::TextColored(kMuted, "No supported water in view.");
     }
@@ -357,15 +355,15 @@ namespace {
     {
         ImGui::Checkbox("Light from fires and glows", &lights.enabled);
         ImGui::BeginDisabled(!lights.enabled);
-        DrawPercent("Brightness", lights.intensity, 5.f);
-        ImGui::SliderFloat("Light reach", &lights.radius, 150.f, 800.f, "%.0f");
+        ImGui::SliderPercentWithDefault("Brightness", &lights.intensity, 0.f, 5.f, kLightDefaults.intensity);
+        ImGui::SliderFloatWithDefault("Light reach", &lights.radius, 150.f, 800.f, kLightDefaults.radius, "%.0f");
         ImGui::Checkbox("Firelight flicker", &lights.flicker);
-        ImGui::SliderInt("Lights at once", &lights.max_lights, 1, static_cast<int>(kMaxPointLights), "%d", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderIntWithDefault("Lights at once", &lights.max_lights, 1, static_cast<int>(kMaxPointLights), kLightDefaults.max_lights, "%d", ImGuiSliderFlags_AlwaysClamp);
         ImGui::Checkbox("Lights cast shadows", &shadows.light_shadows);
         ImGui::Checkbox("Light from glowing effects", &lights.effects);
         ImGui::Checkbox("Light from glowing equipment and objects", &lights.glowing);
-        DrawPercent("Glow around flames and spells", lights.glow);
-        DrawPercent("Highlights on shiny equipment", lights.highlights, 2.f);
+        ImGui::SliderPercentWithDefault("Glow around flames and spells", &lights.glow, 0.f, 1.f, kLightDefaults.glow);
+        ImGui::SliderPercentWithDefault("Highlights on shiny equipment", &lights.highlights, 0.f, 2.f, kLightDefaults.highlights);
         ImGui::ShowHelp("Parts the game draws as reflective, such as polished weapons and armour, catch sharp highlights from fires, glows, the sun and the moon.");
         ImGui::ShowHelp("Fires, torches and glowing spell effects bloom softly into their surroundings.");
         ImGui::EndDisabled();
@@ -378,12 +376,12 @@ namespace {
     {
         ImGui::Checkbox("Sun and moon shadows", &shadows.enabled);
         ImGui::BeginDisabled(!shadows.enabled);
-        DrawPercent("Darkness", shadows.strength);
-        DrawPercent("Softer with height", shadows.contact_hardening, 2.f);
+        ImGui::SliderPercentWithDefault("Darkness", &shadows.strength, 0.f, 1.f, kShadowDefaults.strength);
+        ImGui::SliderPercentWithDefault("Softer with height", &shadows.contact_hardening, 0.f, 2.f, kShadowDefaults.contact_hardening);
         ImGui::ShowHelp("Shadows stay sharp where an object meets the ground and soften the higher the part that casts them,\nso a tree crown casts a softer shadow than a fence post.");
-        DrawPercent("Sky colour in shade", shadows.shade_tint);
+        ImGui::SliderPercentWithDefault("Sky colour in shade", &shadows.shade_tint, 0.f, 1.f, kShadowDefaults.shade_tint);
         ImGui::ShowHelp("Shade is lit by the blue sky rather than the sun, so it takes a cool tint, bluer when the sun is low.");
-        ImGui::SliderFloat("Distance", &shadows.distance, 1200.f, 4800.f, "%.0f");
+        ImGui::SliderFloatWithDefault("Distance", &shadows.distance, 1200.f, 4800.f, kShadowDefaults.distance, "%.0f");
         ImGui::Checkbox("Detailed character shadows", &shadows.characters);
         ImGui::Checkbox("Replace the game's own shadows", &shadows.replace_native);
         ImGui::Checkbox("High-resolution shadows", &shadows.high_resolution);
@@ -399,10 +397,10 @@ namespace {
         DrawHeading("COLOUR");
         ImGui::Checkbox("Colour grade", &image.grade);
         ImGui::BeginDisabled(!image.grade);
-        ImGui::SliderFloat("Exposure", &image.exposure, .5f, 1.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::SliderFloat("Contrast", &image.contrast, 0.f, 5.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::SliderFloat("Vibrance", &image.saturation, 0.f, 10.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::SliderFloat("Warmth", &image.warmth, 0.f, 10.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderFloatWithDefault("Exposure", &image.exposure, .5f, 1.5f, kImageDefaults.exposure, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderFloatWithDefault("Contrast", &image.contrast, 0.f, 5.f, kImageDefaults.contrast, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderFloatWithDefault("Vibrance", &image.saturation, 0.f, 10.f, kImageDefaults.saturation, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderFloatWithDefault("Warmth", &image.warmth, 0.f, 10.f, kImageDefaults.warmth, "%.2f", ImGuiSliderFlags_AlwaysClamp);
         ImGui::EndDisabled();
     }
 
