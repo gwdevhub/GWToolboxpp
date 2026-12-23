@@ -232,7 +232,10 @@ namespace GW {
         // as an Array<TerrainShadowRecord> whose m_param happens to be the width; naming it is
         // the more useful of two identical layouts.
         /* +h00B4 */ uint32_t shadow_grid_width;
-        /* +h00B8 */ uint32_t h00B8[0x10b];
+        /* +h00B8 */ uint32_t h00B8[0x4E];
+        /* +h01F0 */ float shadow_sun_height; // radians; the sun the baked terrain shadows were cast by, 40 degrees unless the map gives one
+        /* +h01F4 */ Vec3f shadow_sun_direction; // (cos, 0, sin) of the height above
+        /* +h0200 */ uint32_t h0200[0xB9];
         // Scratch, shared by every tile this context streams: layer 1 is decoded here and
         // uploaded, then the buffer is reused for the next tile. 0x110 rows of 0x22 bytes =
         // 272x272 bits, one per terrain texel. A SET bit is shadow, a clear bit is lit.
@@ -316,7 +319,13 @@ namespace GW {
     };
     static_assert(sizeof(MapCubeMapContext) == 0x14, "struct MapCubeMapContext has incorrect size");
 
-    struct MapEnvironmentContext; // "Environment" chunk: 0x48C bytes, not mapped
+    // The map's "Environment" chunk. Only the field below is confirmed.
+    struct MapEnvironmentContext {
+        /* +h0000 */ uint32_t h0000[0x5D];
+        /* +h0174 */ float sun_height; // radians, blended between the map's environment zones; lights the scene, the sun always lies towards -x
+        /* +h0178 */ uint32_t h0178[0xC5];
+    };
+    static_assert(sizeof(MapEnvironmentContext) == 0x48C, "struct MapEnvironmentContext has incorrect size");
 
     struct MapOccluder {
         /* +h0000 */ uint32_t h0000;
@@ -372,7 +381,85 @@ namespace GW {
     };
     static_assert(sizeof(MapVisDataContext) == 0x14, "struct MapVisDataContext has incorrect size");
 
-    struct MapZonesContext; // "Zones" chunk: 0x438 bytes, not mapped
+    struct ObjectHandle;
+
+    // A kind of scenery the map scatters (Engine\Map\Zones\ZnDef).
+    struct MapZoneDefinition {
+        /* +h0000 */ uint32_t level;
+        /* +h0004 */ uint32_t h0004;
+        /* +h0008 */ float fade_distance;
+        /* +h000C */ float spacing;
+        /* +h0010 */ float h0010;
+        /* +h0014 */ float density;
+        /* +h0018 */ float scale_variance;
+        /* +h001C */ uint32_t pattern;
+        /* +h0020 */ uint32_t model_count;
+        /* +h0024 */ float* pick_chances; // model_count of each array below
+        /* +h0028 */ uint32_t* model_flags;
+        /* +h002C */ wchar_t** model_files; // 3-wchar file references
+        /* +h0030 */ void** model_info;
+        /* +h0034 */ float* h0034;
+    };
+    static_assert(sizeof(MapZoneDefinition) == 0x38, "struct MapZoneDefinition has incorrect size");
+
+    // One placed piece of zone scenery (ZnZonePop).
+    struct MapZoneInstance {
+        /* +h0000 */ ObjectHandle* model; // an 'mdl ' handle or null, but only when level is not 0: level 0 keeps a model-info value here
+        /* +h0004 */ uint8_t level;
+        /* +h0005 */ uint8_t model_index;
+        /* +h0006 */ uint16_t h0006;
+        /* +h0008 */ Vec3f position;
+        /* +h0014 */ Vec3f forward;
+        /* +h0020 */ Vec3f up;
+        /* +h002C */ float h002C;
+        /* +h0030 */ float fade;
+        /* +h0034 */ MapZoneDefinition* definition;
+        /* +h0038 */ uint32_t seed;
+    };
+    static_assert(sizeof(MapZoneInstance) == 0x3C, "struct MapZoneInstance has incorrect size");
+
+    // A grid of slots over the map: a slot's top 3 bits are its instance count c, its low 24 bits the first one's index in pools[c - 1].
+    struct MapZoneLevelGrid {
+        /* +h0000 */ uint32_t* slots;
+        /* +h0004 */ uint32_t capacity;
+        /* +h0008 */ uint32_t count; // width * height
+        /* +h000C */ uint32_t width;
+        /* +h0010 */ uint32_t height;
+        /* +h0014 */ uint32_t h0014[12];
+    };
+    static_assert(sizeof(MapZoneLevelGrid) == 0x44, "struct MapZoneLevelGrid has incorrect size");
+
+    // Instances in runs of the same count; stale entries remain, so reach them through the grids.
+    struct MapZoneInstancePool {
+        /* +h0000 */ MapZoneInstance* instances;
+        /* +h0004 */ uint32_t capacity;
+        /* +h0008 */ uint32_t count; // runs
+        /* +h000C */ uint32_t growth;
+    };
+    static_assert(sizeof(MapZoneInstancePool) == 0x10, "struct MapZoneInstancePool has incorrect size");
+
+    // The map's "Zones" chunk: the scattered scenery that is not in the props, such as palms and ground clutter.
+    struct MapZonesContext {
+        /* +h0000 */ uint32_t h0000[0x35];
+        /* +h00D4 */ MapZoneLevelGrid levels[5];
+        /* +h0228 */ uint32_t h0228[2];
+        /* +h0230 */ MapZoneInstancePool pools[5];
+        /* +h0280 */ uint32_t h0280[0x6E];
+
+        // The instances of one grid slot, or null when it has none.
+        const MapZoneInstance* GetSlotInstances(uint32_t slot, uint32_t* count) const
+        {
+            *count = slot >> 29;
+            if (!*count || *count > 5) return nullptr;
+            const auto& pool = pools[*count - 1];
+            const auto first = slot & 0xFFFFFF;
+            if (!pool.instances || first + *count > pool.count * *count) return nullptr;
+            return pool.instances + first;
+        }
+    };
+    static_assert(offsetof(MapZonesContext, levels) == 0xD4, "struct MapZonesContext has incorrect layout");
+    static_assert(offsetof(MapZonesContext, pools) == 0x230, "struct MapZonesContext has incorrect layout");
+    static_assert(sizeof(MapZonesContext) == 0x438, "struct MapZonesContext has incorrect size");
 
     // The loaded map. The loader runs one stage per chunk of the map file; a stage stores what it builds here.
     struct MapContext {

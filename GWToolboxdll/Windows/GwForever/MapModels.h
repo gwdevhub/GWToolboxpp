@@ -3,7 +3,6 @@
 #include <GWCA/Constants/Maps.h>
 
 #include <Windows/GwForever/Climate.h>
-#include <Windows/GwForever/ExtendedMapContext.h>
 #include <Windows/GwForever/View.h>
 
 namespace GwForever::MapModels {
