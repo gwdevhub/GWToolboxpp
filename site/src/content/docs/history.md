@@ -8,6 +8,7 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
+* [New] FPS Fix: **Background frame limit** sets the frame rate Guild Wars uses while its window is not focused, from 15 to 400, or 0 for no extra limit. It defaults to the game's own 60.
 * [Fix] Fixed a crash that could happen when sending a teambuild to chat.
 * [Fix] Lines, circles and polygons on the minimap, mission map, world map and in the game world are never drawn thinner than 1 pixel, however far you zoom out.
 * [Fix] Title Tracker: the game no longer crashes when the toolbox is reloaded or the widget is switched on or off while title progress updates.
