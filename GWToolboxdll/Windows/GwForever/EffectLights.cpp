@@ -7,7 +7,6 @@
 namespace {
     using namespace GwForever;
 
-    constexpr float kReach = 2400.f;
     constexpr float kMaxStrength = 1.5f;
     constexpr float kMinEmission = .01f;
     constexpr DWORD kForgetAfterMs = 3000;
@@ -121,7 +120,7 @@ namespace GwForever::EffectLights {
             const Rgb emitted = {part.texture.r * tint.r, part.texture.g * tint.g, part.texture.b * tint.b};
             const auto peak = Peak(emitted);
             const auto to_eye = center - eye;
-            if (peak < kMinEmission || Dot(to_eye, to_eye) > kReach * kReach) return false;
+            if (peak < kMinEmission || Dot(to_eye, to_eye) > settings.distance * settings.distance) return false;
             // The animated colour scales how strongly the texture shines; the texture's lit share sets how strong that is.
             const auto strength = part.lit_strength * Peak(tint);
             auto effect = std::ranges::find(effects, part.id.model, &Effect::model);
@@ -135,7 +134,16 @@ namespace GwForever::EffectLights {
         });
         for (const auto& effect : effects) {
             const auto hue = Scale(effect.emitted, 1.f / Peak(effect.emitted));
-            out->push_back({effect.weighted_center * (1.f / effect.weight), effect.radius, hue, std::min(effect.strength, kMaxStrength)});
+            const auto center = effect.weighted_center * (1.f / effect.weight);
+            const auto to_eye = center - eye;
+            const auto fade = DistanceFade(std::sqrt(Dot(to_eye, to_eye)), settings.distance);
+            out->push_back({center, effect.radius, hue, std::min(effect.strength, kMaxStrength) * fade, false, false, false, 0.f, effect.model});
         }
+    }
+
+    void Release()
+    {
+        parts = {};
+        active = false;
     }
 } // namespace GwForever::EffectLights

@@ -16,11 +16,14 @@ namespace {
 
     struct SampleSums {
         float sum[3] = {}, total[3] = {}, weight = 0.f, lit = 0.f, lit_squared = 0.f;
+        std::array<float, 64> brightness{};
+        size_t count = 0;
 
         void Add(const float* rgb, const float alpha)
         {
             for (auto c = 0; c < 3; ++c) total[c] += rgb[c] * alpha;
             const auto w = alpha * std::max({rgb[0], rgb[1], rgb[2]});
+            if (count < brightness.size()) brightness[count++] = w;
             lit += w;
             lit_squared += w * w;
             if (w <= .03f) return;
@@ -36,6 +39,10 @@ namespace {
             out->bright = weight > 0.f ? Rgb{sum[0] / weight, sum[1] / weight, sum[2] / weight} : Rgb{};
             // Clear texels between the glowing shapes set the hue but should not dim the light.
             out->lit_strength = lit > 0.f ? lit_squared / lit : 0.f;
+            const std::span samples(brightness.data(), count);
+            const auto peak = samples.empty() ? 0.f : std::ranges::max(samples);
+            const auto core = std::ranges::count_if(samples, [peak](const float w) { return w >= .5f * peak; });
+            out->core_share = peak > 0.f ? static_cast<float>(core) / static_cast<float>(count) : 0.f;
         }
     };
 

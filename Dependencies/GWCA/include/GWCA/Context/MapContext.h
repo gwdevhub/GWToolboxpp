@@ -438,13 +438,28 @@ namespace GW {
     };
     static_assert(sizeof(MapZoneInstancePool) == 0x10, "struct MapZoneInstancePool has incorrect size");
 
+    // Level-0 zone instances get no model of their own; ZnMapCluster.cpp merges them into one world-space mesh per cluster.
+    struct MapZoneCluster {
+        /* +h0000 */ Vec2f position;
+        /* +h0008 */ float h0008;
+        /* +h000C */ Vec2f texture_offset; // into the clusters' shared texture atlas
+        /* +h0014 */ ObjectHandle* model; // a 'grmd' GrModel handle: one identity bone, one geoset kept on the CPU
+        /* +h0018 */ uint8_t drawn;
+        /* +h0019 */ uint8_t flags; // 2: multitextured
+        /* +h001A */ uint16_t h001A;
+    };
+    static_assert(sizeof(MapZoneCluster) == 0x1C, "struct MapZoneCluster has incorrect size");
+
     // The map's "Zones" chunk: the scattered scenery that is not in the props, such as palms and ground clutter.
     struct MapZonesContext {
         /* +h0000 */ uint32_t h0000[0x35];
         /* +h00D4 */ MapZoneLevelGrid levels[5];
         /* +h0228 */ uint32_t h0228[2];
         /* +h0230 */ MapZoneInstancePool pools[5];
-        /* +h0280 */ uint32_t h0280[0x6E];
+        /* +h0280 */ uint32_t h0280[0x13];
+        /* +h02CC */ Array<MapZoneInstance*> draw_instances[2]; // the instances ZnMap's draw walk (0x0076c7e0) visits, one list per pass
+        /* +h02EC */ Array<MapZoneCluster*> draw_clusters[2]; // the first pass holds the ground clutter
+        /* +h030C */ uint32_t h030C[0x4B];
 
         // The instances of one grid slot, or null when it has none.
         const MapZoneInstance* GetSlotInstances(uint32_t slot, uint32_t* count) const
@@ -459,6 +474,7 @@ namespace GW {
     };
     static_assert(offsetof(MapZonesContext, levels) == 0xD4, "struct MapZonesContext has incorrect layout");
     static_assert(offsetof(MapZonesContext, pools) == 0x230, "struct MapZonesContext has incorrect layout");
+    static_assert(offsetof(MapZonesContext, draw_clusters) == 0x2EC, "struct MapZonesContext has incorrect layout");
     static_assert(sizeof(MapZonesContext) == 0x438, "struct MapZonesContext has incorrect size");
 
     // The loaded map. The loader runs one stage per chunk of the map file; a stage stores what it builds here.

@@ -73,6 +73,7 @@ namespace {
         add("fire_light_radius", lights.radius);
         add("fire_light_flicker", lights.flicker);
         add("fire_light_count", lights.max_lights);
+        add("fire_light_distance", lights.distance);
         add("shadows", shadows.enabled);
         add("shadow_strength", shadows.strength);
         add("shadow_tint", shadows.shade_tint);
@@ -116,6 +117,7 @@ namespace {
         lights.glow = std::clamp(lights.glow, 0.f, 1.f);
         lights.highlights = std::clamp(lights.highlights, 0.f, 2.f);
         lights.max_lights = std::clamp(lights.max_lights, 1, static_cast<int>(kMaxPointLights));
+        lights.distance = std::clamp(lights.distance, 1000.f, 10000.f);
         shadows.strength = std::clamp(shadows.strength, 0.f, 1.f);
         shadows.shade_tint = std::clamp(shadows.shade_tint, 0.f, 1.f);
         shadows.contact_hardening = std::clamp(shadows.contact_hardening, 0.f, 2.f);
@@ -366,6 +368,8 @@ namespace {
         ImGui::SliderFloatWithDefault("Light reach", &lights.radius, 150.f, 800.f, kLightDefaults.radius, "%.0f");
         ImGui::Checkbox("Firelight flicker", &lights.flicker);
         ImGui::SliderIntWithDefault("Lights at once", &lights.max_lights, 1, static_cast<int>(kMaxPointLights), kLightDefaults.max_lights, "%d", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderFloatWithDefault("Light distance", &lights.distance, 1000.f, 10000.f, kLightDefaults.distance, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::ShowHelp("How far from the camera fires, glowing objects and spell effects still light the scene. Lights fade out towards this distance rather than popping in.");
         ImGui::Checkbox("Lights cast shadows", &shadows.light_shadows);
         ImGui::Checkbox("Light from glowing effects", &lights.effects);
         ImGui::Checkbox("Light from glowing equipment and objects", &lights.glowing);

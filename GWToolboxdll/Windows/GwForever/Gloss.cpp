@@ -23,7 +23,7 @@ namespace GwForever::Gloss {
     {
         if (!active || failed) return true;
         if (mask.Create(device, width, height, D3DUSAGE_RENDERTARGET, D3DFMT_R5G6B5)) return true;
-        failed = !CreationDeferred();
+        failed = true;
         return false;
     }
 

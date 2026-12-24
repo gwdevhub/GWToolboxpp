@@ -12,7 +12,20 @@ float4 ShadowDepth : register(c10);
 float4 ShadowCenter : register(c11);
 float4 Shape : register(c12);
 
-float ShadowVisibility(float3 position, float3 normal)
+// A fire's flames are about this wide, which sets how fast its shadows soften away from what casts them.
+static const float FlameWidth = 12;
+
+float BlockerDistance(sampler2D map, float2 coord, float4 depth)
+{
+    float2 uv = (depth.zw + clamp(coord, .5, ShadowSlot.z - .5)) * ShadowDepth.zw;
+    float blocker = tex2Dlod(map, float4(uv, 0, 0)).r;
+    if (ShadowSlot.w > .5) blocker = min(blocker, tex2Dlod(ActorShadow, float4(uv, 0, 0)).r);
+    return depth.y / (blocker - depth.x);
+}
+
+#include "soft_shadow.hlsli"
+
+float ShadowVisibility(float3 position, float3 normal, float2x2 spin)
 {
     float3 v = position - ShadowCenter.xyz;
     v += normal * (length(v) * 3 / ShadowSlot.z);
@@ -35,19 +48,10 @@ float ShadowVisibility(float3 position, float3 normal)
         face = g.y > 0 ? 2 : 3;
         xy = float2(g.y > 0 ? -g.x : g.x, g.z);
     }
-    float2 tile = float2(face < 3 ? face : face - 3, (face < 3 ? 0 : 1) + ShadowSlot.y) * ShadowSlot.z;
+    float2 tile = float2(ShadowCenter.w, ShadowSlot.y) + float2(face < 3 ? face : face - 3, face < 3 ? 0 : 1) * ShadowSlot.z;
     float2 local = (.5 + float2(.5, -.5) * xy / z) * ShadowSlot.z;
     float tolerance = 1.5 + z * .012;
-    float lit = 0;
-    [unroll] for (int y = -1; y <= 1; ++y) {
-        [unroll] for (int x = -1; x <= 1; ++x) {
-            float2 uv = (tile + clamp(local + float2(x, y), .5, ShadowSlot.z - .5)) * ShadowDepth.zw;
-            float blocker = tex2Dlod(SceneryShadow, float4(uv, 0, 0)).r;
-            if (ShadowSlot.w > .5) blocker = min(blocker, tex2Dlod(ActorShadow, float4(uv, 0, 0)).r);
-            lit += z <= ShadowDepth.y / (blocker - ShadowDepth.x) + tolerance ? 1 : 0;
-        }
-    }
-    return lit / 9;
+    return 1 - SoftOcclusion(SceneryShadow, local, z, float4(ShadowDepth.xy, tile), 1, ShadowSlot.z / (2 * z), 0, FlameWidth, 1, spin, tolerance).x;
 }
 
 static const float NormalReach = 8;
@@ -70,9 +74,15 @@ float3 WideNormal(float2 uv, float3 position, float3 flat, float pixelSpan)
     return length(across) < reach && length(down) < reach && dot(wide, wide) > 1e-12 ? wide : flat;
 }
 
-float4 main(float2 pixel : VPOS) : COLOR0
+struct Output {
+    float4 light : COLOR0;
+    float4 own : COLOR1;
+};
+
+Output main(float2 pixel : VPOS)
 {
-    float2 uv = (pixel + .5) * Screen.xy;
+    Output output = (Output)0;
+    float2 uv = (pixel * Shape.z + .5) * Screen.xy;
     float3 view = ViewRay(uv);
     float depth = tex2Dlod(Depth, float4(uv, 0, 0)).r;
     float3 position = view * ViewDistance(depth, DepthRange);
@@ -82,7 +92,7 @@ float4 main(float2 pixel : VPOS) : COLOR0
     float3 toLight = Light.xyz - position;
     float d2 = dot(toLight, toLight);
     float r2 = Light.w * Light.w;
-    [branch] if (depth >= SkyDepth || d2 >= r2 || dot(normal, normal) < 1e-12) return 0;
+    [branch] if (depth >= SkyDepth || d2 >= r2 || dot(normal, normal) < 1e-12) return output;
 
     normal = normalize(WideNormal(uv, position, normal, pixelSpan));
     normal *= dot(normal, view) > 0 ? -1 : 1;
@@ -93,12 +103,18 @@ float4 main(float2 pixel : VPOS) : COLOR0
     // Wrapping the light past the terminator keeps neighbouring flat-shaded triangles from stepping.
     float visible = saturate((cosine + Shape.x) / (1 + Shape.x));
     float shadow = 1;
-    [branch] if (ShadowSlot.x > .5 && visible > 0) shadow = ShadowVisibility(position, normal);
+    [branch] if (ShadowSlot.x > .5 && visible > 0) shadow = ShadowVisibility(position, normal, PixelSpin(pixel));
+    // The mesh a light sits in, such as a fire's logs or a glowing marker, is lit by it whichever way it faces.
+    float within = 1 - smoothstep(Shape.w * .5, Shape.w, sqrt(d2));
+    visible = lerp(visible, 1, within);
+    shadow = lerp(shadow, 1, within);
     float highlight = 0;
     [branch] if (Shape.y > 0) {
         float gloss = tex2Dlod(Gloss, float4(uv, 0, 0)).r;
         float3 halfway = normalize(direction - normalize(view));
         highlight = gloss * pow(saturate(dot(normal, halfway)), 20) * saturate(dot(normal, direction) * 4) * shadow * Shape.y * 6;
     }
-    return float4(Radiance.rgb * (Radiance.w * falloff * visible * shadow), Radiance.w * falloff * highlight * max(Radiance.r, max(Radiance.g, Radiance.b)));
+    output.light = float4(Radiance.rgb * (Radiance.w * falloff * visible * shadow), Radiance.w * falloff * highlight * max(Radiance.r, max(Radiance.g, Radiance.b)));
+    output.own = within;
+    return output;
 }

@@ -12,10 +12,11 @@
 namespace {
     using namespace GwForever;
 
-    constexpr float kGlowReach = 2400.f;
     constexpr float kReferenceReach = 360.f;
     // A torch flame (size 130, strength .5) reaches about 520 at the old firelight brightness.
     constexpr float kRadiusPerSize = 4.f, kMinRadius = 60.f, kMaxRadius = 1000.f;
+    // Nothing near a light's body casts a shadow from it, so a fire's flames, which spread wide as they spawn, must not set it.
+    constexpr float kMaxBody = 100.f;
     constexpr float kGain = 1.8f;
     constexpr float kOpenWrap = .4f;
     // A light pressed against a body should barely pick out the model's flat triangles.
@@ -37,49 +38,140 @@ namespace {
     {
         if (!glows_active) return;
         glows.clear();
-        MapModels::CollectGlows(eye, kGlowReach, &glows);
-        for (const auto& glow : glows) emitters.push_back({glow.position, glow.size, glow.color, glow.strength, glow.fixed, !glow.fixed});
+        MapModels::CollectGlows(eye, settings.distance, &glows);
+        for (const auto& glow : glows) {
+            const auto to_eye = glow.position - eye;
+            const auto fade = DistanceFade(std::sqrt(Dot(to_eye, to_eye)), settings.distance);
+            emitters.push_back({glow.position, glow.size, glow.color, glow.strength * fade, glow.fixed, !glow.fixed, false, 0.f, glow.source});
+        }
     }
 
-    void MergeOverlapping(const size_t first)
+    // A steady light shows at once and keeps averaging its parts for its first two seconds; one the game stops drawing lingers as long.
+    constexpr uint64_t kSettleMs = 2000, kFadeMs = 300;
+    // One model can carry lamps far apart, such as a gate with a torch on each side; parts this far apart stay separate lights.
+    constexpr float kSameLight = 400.f;
+
+    struct Gathered {
+        Vector3 position;
+        Rgb color;
+        float weight = 0.f;
+    };
+
+    struct Source {
+        uint64_t key = 0;
+        Emitter light;
+        Gathered gathered;
+        float strength_sum = 0.f;
+        uint32_t frames = 0;
+        uint64_t first_seen = 0, last_seen = 0;
+    };
+
+    std::vector<Source> sources;
+    GW::Constants::MapID sources_map = static_cast<GW::Constants::MapID>(0);
+
+    void Gather(Gathered& into, const Vector3& position, const Rgb& color, const float weight)
     {
-        std::vector<Emitter> merged;
-        std::vector<float> weights;
-        for (auto i = first; i < emitters.size(); ++i) {
-            const auto& part = emitters[i];
-            const auto owner = std::ranges::find_if(merged, [&part](const Emitter& light) {
-                const auto offset = part.position - light.position;
-                const auto overlap = kMergeOverlap * std::max(light.size, part.size);
-                return Dot(offset, offset) < overlap * overlap;
+        into.position = into.position + position * weight;
+        into.color = {into.color.r + color.r * weight, into.color.g + color.g * weight, into.color.b + color.b * weight};
+        into.weight += weight;
+    }
+
+    void GroupBySource(const uint64_t now)
+    {
+        struct Group {
+            uint64_t key = 0;
+            Vector3 anchor;
+            Emitter light;
+            Gathered gathered;
+        };
+        std::vector<Group> groups;
+        for (const auto& part : emitters) {
+            // A fire's smoke plume is drawn thousands of units across; it is no light.
+            if (part.size > kMaxRadius) continue;
+            auto group = std::ranges::find_if(groups, [&part](const Group& g) {
+                const auto offset = part.position - g.anchor;
+                return g.key == part.source && Dot(offset, offset) < kSameLight * kSameLight;
             });
-            if (owner == merged.end()) {
-                merged.push_back(part);
-                weights.push_back(part.strength);
+            if (group == groups.end()) {
+                groups.push_back({part.source, part.position, part});
+                Gather(groups.back().gathered, part.position, part.color, part.strength);
                 continue;
             }
-            auto& light = *owner;
-            auto& weight = weights[static_cast<size_t>(owner - merged.begin())];
-            const auto offset = part.position - light.position;
-            const auto apart = std::sqrt(Dot(offset, offset));
-            const auto size = std::max({light.size, part.size, apart + .5f * (light.size + part.size)});
-            const auto total = weight + part.strength;
-            if (total > 0.f) {
-                const auto mix = [&](const float own, const float added) { return (own * weight + added * part.strength) / total; };
-                light.color = {mix(light.color.r, part.color.r), mix(light.color.g, part.color.g), mix(light.color.b, part.color.b)};
+            // A passing effect on a steady light such as a fire would change it for as long as it lasts.
+            if (group->light.fixed && !part.fixed) continue;
+            if (part.fixed && !group->light.fixed) {
+                *group = {part.source, part.position, part};
+                Gather(group->gathered, part.position, part.color, part.strength);
+                continue;
             }
-            weight = total;
-            light.size = size;
+            Gather(group->gathered, part.position, part.color, part.strength);
+            auto& light = group->light;
+            // The light sits in its brightest part, such as a fire's glowing logs, where the game's own glow is.
+            if (part.strength > light.strength) light.position = part.position;
+            light.size = std::max(light.size, part.size);
+            light.strength = std::max(light.strength, part.strength);
             light.attached = light.attached || part.attached;
-            if (part.strength > light.strength) {
-                light.position = part.position;
-                light.strength = part.strength;
-                light.fixed = part.fixed;
-                light.flickers = part.flickers;
-                light.phase = part.phase;
+            if (part.flickers && !light.flickers) light.phase = part.phase;
+            light.flickers = light.flickers || part.flickers;
+        }
+        std::vector<bool> matched(sources.size(), false);
+        for (auto& group : groups) {
+            if (group.gathered.weight > 0.f) group.light.color = Scale(group.gathered.color, 1.f / group.gathered.weight);
+            const auto& live = group.light;
+            auto best = sources.size();
+            auto best_distance = kSameLight * kSameLight;
+            for (size_t i = 0; i < sources.size(); ++i) {
+                const auto offset = sources[i].light.position - live.position;
+                const auto distance = Dot(offset, offset);
+                if (matched[i] || sources[i].key != group.key || sources[i].light.fixed != live.fixed || (live.fixed && distance >= best_distance)) continue;
+                if (live.fixed || best == sources.size() || distance < best_distance) {
+                    best = i;
+                    best_distance = distance;
+                }
+            }
+            if (best == sources.size()) {
+                sources.push_back({group.key, live, {}, 0.f, 0, now, now});
+                matched.push_back(false);
+            }
+            matched[best] = true;
+            auto& source = sources[best];
+            source.last_seen = now;
+            auto& light = source.light;
+            const auto settled = now - source.first_seen >= kSettleMs;
+            if (!settled) {
+                Gather(source.gathered, live.position, live.color, live.strength);
+                source.strength_sum += live.strength;
+                ++source.frames;
+                if (source.gathered.weight > 0.f) {
+                    light.position = source.gathered.position * (1.f / source.gathered.weight);
+                    light.color = Scale(source.gathered.color, 1.f / source.gathered.weight);
+                }
+                light.size = std::max(light.size, live.size);
+                light.strength = source.strength_sum / static_cast<float>(source.frames);
+                light.attached = light.attached || live.attached;
+                if (live.flickers && !light.flickers) light.phase = live.phase;
+                light.flickers = light.flickers || live.flickers;
+            }
+            // A light that moves or fades, such as a spell, follows it; its reach and colour stay as they settled.
+            if (!live.fixed) {
+                light.position = live.position;
+                light.strength = live.strength;
+                light.size = std::max(light.size, live.size);
             }
         }
-        emitters.resize(first);
-        emitters.insert(emitters.end(), merged.begin(), merged.end());
+        std::erase_if(sources, [now](const Source& source) { return source.last_seen != now && (!source.light.fixed || now - source.last_seen > kSettleMs + kFadeMs); });
+        emitters.clear();
+        for (const auto& source : sources) {
+            auto light = source.light;
+            if (light.fixed) {
+                const auto shown = static_cast<float>(now - source.first_seen);
+                const auto gone = static_cast<float>(now - source.last_seen) - static_cast<float>(kSettleMs);
+                const auto fade = Saturate(shown / kFadeMs) * (1.f - Saturate(gone / kFadeMs));
+                if (fade <= 0.f) continue;
+                light.strength *= fade;
+            }
+            emitters.push_back(light);
+        }
     }
 
     PointLight ToLight(const Emitter& emitter, const double seconds)
@@ -95,7 +187,7 @@ namespace {
         const auto reach = settings.radius / kReferenceReach;
         const auto radius = std::clamp(emitter.size * kRadiusPerSize, kMinRadius, kMaxRadius) * reach;
         const auto gain = settings.intensity * kGain * emitter.strength * scene * daylight * flicker;
-        return {emitter.position, radius, emitter.color, gain, emitter.attached ? kAttachedWrap : kOpenWrap, emitter.fixed};
+        return {emitter.position, radius, emitter.color, gain, emitter.attached ? kAttachedWrap : kOpenWrap, emitter.fixed, emitter.source, std::min(emitter.size, kMaxBody)};
     }
 } // namespace
 
@@ -116,10 +208,19 @@ namespace GwForever::Lights {
         out->clear();
         emitters.clear();
         FlameLights::Collect(&emitters);
-        const auto flames = emitters.size();
+        const auto flame_count = static_cast<std::ptrdiff_t>(emitters.size());
         EffectLights::Collect(&emitters);
         CollectGlows();
-        MergeOverlapping(flames);
+        // A model's own glow is its light; what the flame finder takes from it without a fire's warmth is its sparkles.
+        const auto sparkles = std::ranges::remove_if(emitters.begin(), emitters.begin() + flame_count, [](const Emitter& flame) {
+            return flame.fixed && !flame.flickers && std::ranges::any_of(glows, [&flame](const MapModels::Glow& glow) { return glow.fixed && glow.source == flame.source; });
+        });
+        emitters.erase(sparkles.begin(), sparkles.end());
+        if (sources_map != environment.map_id) {
+            sources_map = environment.map_id;
+            sources.clear();
+        }
+        GroupBySource(GetTickCount64());
         const auto seconds = static_cast<double>(GetTickCount64()) * .001;
         for (const auto& emitter : emitters) out->push_back(ToLight(emitter, seconds));
         const auto count = std::min(out->size(), static_cast<size_t>(std::clamp(settings.max_lights, 1, static_cast<int>(kMaxPointLights))));
@@ -139,5 +240,10 @@ namespace GwForever::Lights {
         out->resize(count);
     }
 
-    void Release() { FlameLights::Release(); }
+    void Release()
+    {
+        FlameLights::Release();
+        EffectLights::Release();
+        sources.clear();
+    }
 } // namespace GwForever::Lights

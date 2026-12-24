@@ -195,7 +195,7 @@ namespace {
     {
         const auto mode = static_cast<AuroraMode>(settings.aurora_mode);
         const auto chance = GetAuroraChance(state.map_id);
-        if (mode == AuroraMode::Never || (!chance && mode != AuroraMode::Always) || state.night <= .3f) return;
+        if (!AuroraPossible(settings, state.map_id) || state.night <= .3f) return;
         const auto hours = static_cast<ClockMode>(settings.clock_mode) == ClockMode::Cycle ? CycleHours(settings, now) : now / 3600.;
         const auto seed = MixBits(static_cast<uint32_t>(static_cast<int64_t>(std::floor((hours - 12.) / 24.))) ^ 0x62a712b5u);
         if (mode == AuroraMode::Automatic && seed % 100u >= chance) return;
@@ -207,6 +207,12 @@ namespace {
 } // namespace
 
 namespace GwForever {
+    bool AuroraPossible(const EnvironmentSettings& settings, const GW::Constants::MapID map_id)
+    {
+        const auto mode = static_cast<AuroraMode>(settings.aurora_mode);
+        return mode == AuroraMode::Always || (mode == AuroraMode::Automatic && GetAuroraChance(map_id));
+    }
+
 
     const char* GetCloudKindName(const CloudKind kind) { return kCloudKindNames[static_cast<size_t>(kind)]; }
 

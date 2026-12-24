@@ -117,6 +117,14 @@ namespace GW {
     static_assert(offsetof(GrSubmodel, center) == 0x38, "struct GrSubmodel has incorrect layout");
     static_assert(sizeof(GrSubmodel) == 0x7C, "struct GrSubmodel has incorrect size");
 
+    // The layer a model is drawn in, set through MdlApi (0x00778ed0) on both of a model's Gr objects.
+    enum class GrModelLayer : uint32_t {
+        AgentMarker = 2, // AvSelect's target cursor and AvChar's ghosts; footprint decals are drawn here too
+        Props = 3,       // PrProp.cpp's map props
+        Interface = 6,   // the UI's 3D models, such as item images
+        ZoneScenery = 8, // ZnZonePop.cpp's zone models and the ground clutter clusters
+    };
+
     struct GrModel {
         /* +h0000 */ void* vtable;
         /* +h0004 */ uint32_t h0004;
@@ -131,12 +139,15 @@ namespace GW {
         /* +h0044 */ GrBone* bones;
         /* +h0048 */ uint32_t h0048;
         /* +h004C */ uint32_t bone_count;
-        /* +h0050 */ uint32_t h0050[0x13];
+        /* +h0050 */ uint32_t h0050[0xD];
+        /* +h0084 */ GrModelLayer layer;
+        /* +h0088 */ uint32_t h0088[5];
         /* +h009C */ GrSubmodel* submodels;
         /* +h00A0 */ uint32_t h00A0;
         /* +h00A4 */ uint32_t submodel_count;
     };
     static_assert(offsetof(GrModel, bones) == 0x44, "struct GrModel has incorrect layout");
+    static_assert(offsetof(GrModel, layer) == 0x84, "struct GrModel has incorrect layout");
     static_assert(offsetof(GrModel, submodels) == 0x9C, "struct GrModel has incorrect layout");
     static_assert(sizeof(GrModel) == 0xA8, "struct GrModel has incorrect size");
 

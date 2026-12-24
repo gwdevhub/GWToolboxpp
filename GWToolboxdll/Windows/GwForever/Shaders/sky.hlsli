@@ -187,18 +187,21 @@ float3 applyStars(float3 sky, float3 ray, float h, float night, float disc)
 {
     float clear = night * night * smoothstep(.005, .145, h) * (1 - smoothstep(.09, .99, Options.x) * .96);
     clear *= lerp(1, Options.w, Options.y);
-    float2 dir = float2(dot(ray.xy, NightSky.zw), dot(ray.xy, float2(-NightSky.w, NightSky.z)));
-    float2 q = dir * rsqrt(1 + h);
-    float4 dome = tex2Dlod(StarDome, float4(.5 + .5 * q, 0, 0));
+    // The angle turns only the Milky Way; the stars keep their places and only grow denser where the band passes.
+    float2 bandDir = float2(dot(ray.xy, NightSky.zw), dot(ray.xy, float2(-NightSky.w, NightSky.z)));
+    float4 dome = tex2Dlod(StarDome, float4(.5 + .5 * bandDir * rsqrt(1 + h), 0, 0));
+    float2 q = ray.xy * rsqrt(1 + h);
     float pixel = max(fwidth(q.x), fwidth(q.y));
     float band = saturate(dot(dome.rgb, float3(.3, .5, .2)) * 6);
-    float coarse, middle, fine;
+    float coarse, middle, fine, wide;
     float points = starLayer(q, 150, .10 + .10 * band, float2(.35, 2.4), pixel, 0, coarse);
+    float field = starLayer(q, 64, .14 + .08 * band, float2(.35, 2.4), pixel, 113.3, wide);
     points += starLayer(q, 290, .07 + .16 * band, float2(.18, .9), pixel, 31.7, middle);
     points += starLayer(q, 470, .05 + .22 * band, float2(.10, .45), pixel, 73.1, fine);
     float tint = hash(floor(q * 290) + 9.7);
     float3 colour = lerp(float3(.72, .855, 1), float3(1, .944, .82), tint);
-    float3 stars = lerp(dome.a * lerp(float3(.72, .855, 1), float3(1, .944, .82), saturate(dome.r * 2 + .16)), points * colour, coarse);
+    // Where the finer layers' cells are too small to draw, a wider layer stands in for them.
+    float3 stars = lerp(field, points, coarse) * colour;
     return sky + clear * (stars * NightSky.x + dome.rgb * NightSky.y) * (1 - .91 * disc * Light.w);
 }
 

@@ -283,14 +283,14 @@ namespace GwForever::CasterCache {
         return true;
     }
 
-    void Draw(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted, const float terrain_bias, const CasterFilter& animated_elsewhere)
+    void Draw(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted, const float terrain_bias, const CasterFilter& animated_elsewhere, const uint64_t light_source)
     {
         if (!terrain_tried) BuildTerrain(device);
         if ((!terrain_vertices && !MapModels::HasCasters()) || !EnsurePrograms(device)) return;
         const CasterState state(device, clip);
         constexpr std::array<float, 4> kSolid{};
         // Models go before the terrain: under Wine, mesh draws after the terrain chunks wrote no depth.
-        MapModels::Draw(device, clip, wanted, animated_elsewhere);
+        MapModels::Draw(device, clip, wanted, animated_elsewhere, light_source);
         device->SetVertexShaderConstantF(0, clip.data(), 4);
         if (terrain_vertices) {
             device->SetStreamSource(0, terrain_vertices, 0, sizeof(CachedVertex));

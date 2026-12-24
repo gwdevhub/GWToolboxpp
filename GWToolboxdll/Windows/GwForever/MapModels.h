@@ -9,6 +9,8 @@ namespace GwForever::MapModels {
     using CasterFilter = std::function<bool(const Vector3& center, float radius)>;
 
     void BeginFrame(GW::Constants::MapID map_id);
+    // Builds every map caster at once, as a map load does; does nothing when the map's models are unchanged.
+    void Load(IDirect3DDevice9* device);
     struct FlameSource {
         Vector3 position;
         float size = 0.f;
@@ -30,6 +32,7 @@ namespace GwForever::MapModels {
         Rgb color;
         float strength = 0.f;
         bool fixed = false;
+        uint64_t source = 0;
     };
 
     bool ObserveDraw(IDirect3DDevice9* device, const DrawSetup& state);
@@ -41,6 +44,8 @@ namespace GwForever::MapModels {
     bool CurrentEffectPart(IDirect3DDevice9* device, EffectPart* part);
     // Cloth such as capes and banners is simulated every frame and drawn through the particle command.
     // The game draws its sky dome and cloud layers through cameras thousands of units from the scene's.
+    // A world marker, such as the click-to-move arrow, is drawn in the game's target cursor layer and is not lit.
+    [[nodiscard]] bool CurrentDrawIsMarker();
     [[nodiscard]] bool CurrentDrawIsSky(const Vector3& scene_eye);
     [[nodiscard]] bool CurrentCloth(IDirect3DDevice9* device, const DrawSetup& state, const DrawBatch& batch, Vector3* center, bool* worn);
     bool ReadEffectPart(const EffectPart& part, uint32_t* color, Vector3* center, float* radius);
@@ -51,7 +56,7 @@ namespace GwForever::MapModels {
     [[nodiscard]] bool HasCasters();
     [[nodiscard]] bool HasAnimatedCasters();
     [[nodiscard]] size_t GetInstanceCount();
-    void Draw(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted, const CasterFilter& animated_elsewhere);
+    void Draw(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted, const CasterFilter& animated_elsewhere, uint64_t light_source = 0);
     void DrawAnimated(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted);
     void ReleaseDeviceResources();
     void Release();

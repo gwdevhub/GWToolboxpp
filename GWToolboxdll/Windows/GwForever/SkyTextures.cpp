@@ -1,5 +1,6 @@
 #include "stdafx.h"
 
+#include <DirectXTex.h>
 #include <Logger.h>
 #include <Modules/Resources.h>
 #include <Windows/GwForever/D3DResources.h>
@@ -20,6 +21,7 @@ namespace {
     struct Image {
         int width = 0, height = 0;
         std::vector<uint8_t> bgra;
+        std::vector<uint8_t> blocks;
     };
 
     enum class BakeState : uint8_t { Idle, Baking, Ready, Failed };
@@ -234,8 +236,6 @@ namespace {
 
     namespace Stars {
         constexpr uint32_t kRowStride = 11317;
-        constexpr uint32_t kStarCount = 183000;
-        constexpr uint32_t kFieldStarCount = 21000;
 
         float Random(const uint32_t value) { return ToUnit(Scramble(value)); }
 
@@ -306,29 +306,6 @@ namespace {
                     const auto z = 1.f - radius;
                     const auto scale = std::sqrt(1.f + z);
                     BakeGalaxyTexel(u * scale, v * scale, z, Random(static_cast<uint32_t>(j * size + i)) - .5f, texel(i, j));
-                }
-            }
-            for (auto k = 1u; k < kStarCount; ++k) {
-                const auto x = size * Random(k * 7 + 1);
-                const auto y = size * Random(k * 7 + 2);
-                if (Square(x / size - .5f) + Square(y / size - .5f) > .25f) continue;
-                const auto i = static_cast<int>(x);
-                const auto j = static_cast<int>(y);
-                const auto in_galaxy = k > kFieldStarCount;
-                if (in_galaxy && Random(k * 7 + 3) > texel(i, j)[1] / 144.f) continue;
-                const auto luminosity = Square(Square(Random(k * 7 + 4)));
-                const auto bright = !in_galaxy && Random(k * 7 + 6) > .988f;
-                const auto power = bright ? 1.27f : (.076f + .73f * luminosity) * (in_galaxy ? .42f : 1.f);
-                const auto sigma = bright ? .87f : .36f + .22f * luminosity;
-                const auto extent = bright ? 7 : 2;
-                for (auto m = std::max(0, j - extent); m <= std::min(size - 1, j + extent); ++m) {
-                    for (auto n = std::max(0, i - extent); n <= std::min(size - 1, i + extent); ++n) {
-                        const auto distance = Square(m + .5f - y) + Square(n + .5f - x);
-                        auto flux = power * std::exp(-.5f * distance / Square(sigma));
-                        if (bright) flux += .144f * std::exp(-.084f * distance);
-                        auto& alpha = texel(n, m)[3];
-                        alpha = Pack(alpha / 255.f + flux);
-                    }
                 }
             }
         }
@@ -407,24 +384,29 @@ namespace {
         const wchar_t* file_name;
         int width, height;
         void (*bake)(Image&);
+        D3DFORMAT format;
+        const wchar_t* replaced_files[4] = {};
     };
+    // The sky shader draws the stars; the dome only holds the Milky Way's smooth glow, which DXT1 keeps at an eighth of the memory.
     constexpr Recipe kRecipes[] = {
-        {L"clouds_1.bgra", kCloudSize, kCloudSize, [](Image& image) { Clouds::Bake(image, false); }},
-        {L"cloud_variants_1.bgra", kCloudSize, kCloudSize, [](Image& image) { Clouds::Bake(image, true); }},
-        {L"stars_1.bgra", kStarSize, kStarSize, Stars::Bake},
-        {L"aurora_1.bgra", kAuroraWidth, kAuroraHeight, Aurora::Bake},
+        {L"clouds_1.bgra", kCloudSize, kCloudSize, [](Image& image) { Clouds::Bake(image, false); }, D3DFMT_A8R8G8B8},
+        {L"cloud_variants_1.bgra", kCloudSize, kCloudSize, [](Image& image) { Clouds::Bake(image, true); }, D3DFMT_A8R8G8B8},
+        {L"stars_5.dxt1", kStarSize, kStarSize, Stars::Bake, D3DFMT_DXT1, {L"stars_1.bgra", L"stars_2.dxt5", L"stars_3.dxt1", L"stars_4.dxt1"}},
+        {L"aurora_1.bgra", kAuroraWidth, kAuroraHeight, Aurora::Bake, D3DFMT_A8R8G8B8},
     };
     static_assert(std::size(kRecipes) == kTextureCount);
 
-    bool ReadImage(const std::filesystem::path& path, Image& image)
+    size_t BlockBytes(const D3DFORMAT format) { return format == D3DFMT_DXT1 ? 8 : format == D3DFMT_DXT5 ? 16 : 0; }
+
+    bool ReadFile(const std::filesystem::path& path, std::vector<uint8_t>& bytes)
     {
         std::error_code ec;
-        if (std::filesystem::file_size(path, ec) != image.bgra.size() || ec) return false;
+        if (std::filesystem::file_size(path, ec) != bytes.size() || ec) return false;
         std::ifstream file(path, std::ios::binary);
-        return static_cast<bool>(file.read(reinterpret_cast<char*>(image.bgra.data()), static_cast<std::streamsize>(image.bgra.size())));
+        return static_cast<bool>(file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())));
     }
 
-    void WriteImage(const std::filesystem::path& path, const Image& image)
+    void WriteFile(const std::filesystem::path& path, const std::vector<uint8_t>& bytes)
     {
         std::error_code ec;
         std::filesystem::create_directories(path.parent_path(), ec);
@@ -432,7 +414,7 @@ namespace {
         partial += L".part";
         {
             std::ofstream file(partial, std::ios::binary);
-            file.write(reinterpret_cast<const char*>(image.bgra.data()), static_cast<std::streamsize>(image.bgra.size()));
+            file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
             if (!file) return;
         }
         std::filesystem::rename(partial, path, ec);
@@ -461,30 +443,59 @@ namespace {
         auto& image = images[index];
         image.width = recipe.width;
         image.height = recipe.height;
-        image.bgra.assign(4ull * recipe.width * recipe.height, 0);
         const auto path = Resources::GetPath(L"gwforever", recipe.file_name);
-        if (!ReadImage(path, image)) {
-            std::ranges::fill(image.bgra, static_cast<uint8_t>(0));
-            recipe.bake(image);
-            WriteImage(path, image);
+        if (const auto block_bytes = BlockBytes(recipe.format)) {
+            image.blocks.assign(static_cast<size_t>(recipe.width) * recipe.height * block_bytes / 16, 0);
+            if (!ReadFile(path, image.blocks)) {
+                image.bgra.assign(4ull * recipe.width * recipe.height, 0);
+                recipe.bake(image);
+                // DXT1 turns texels with low alpha into transparent black, and the glow's bake leaves alpha at zero.
+                if (recipe.format == D3DFMT_DXT1) {
+                    for (size_t alpha = 3; alpha < image.bgra.size(); alpha += 4) image.bgra[alpha] = 255;
+                }
+                const DirectX::Image source = {static_cast<size_t>(image.width), static_cast<size_t>(image.height), DXGI_FORMAT_B8G8R8A8_UNORM, 4u * static_cast<size_t>(image.width), image.bgra.size(), image.bgra.data()};
+                DirectX::ScratchImage compressed;
+                if (FAILED(DirectX::Compress(source, recipe.format == D3DFMT_DXT1 ? DXGI_FORMAT_BC1_UNORM : DXGI_FORMAT_BC3_UNORM, DirectX::TEX_COMPRESS_DEFAULT, DirectX::TEX_THRESHOLD_DEFAULT, compressed)) || compressed.GetPixelsSize() != image.blocks.size()) {
+                    bake_states[index] = BakeState::Failed;
+                    return;
+                }
+                std::copy_n(compressed.GetPixels(), image.blocks.size(), image.blocks.begin());
+                image.bgra = {};
+                WriteFile(path, image.blocks);
+                for (const auto* replaced : recipe.replaced_files) {
+                    std::error_code ec;
+                    if (replaced) std::filesystem::remove(Resources::GetPath(L"gwforever", replaced), ec);
+                }
+            }
+        }
+        else {
+            image.bgra.assign(4ull * recipe.width * recipe.height, 0);
+            if (!ReadFile(path, image.bgra)) {
+                std::ranges::fill(image.bgra, static_cast<uint8_t>(0));
+                recipe.bake(image);
+                WriteFile(path, image.bgra);
+            }
         }
         if (index < cloud_mass.size() && cloud_mass[index].empty()) ShrinkCloudMass(image, cloud_mass[index]);
         bake_states[index] = BakeState::Ready;
         if (bake_states[0] == BakeState::Ready && bake_states[1] == BakeState::Ready) cloud_mass_ready = true;
     }
 
-    bool Upload(IDirect3DDevice9* device, Image& image, IDirect3DTexture9** out)
+    bool Upload(IDirect3DDevice9* device, Image& image, const D3DFORMAT format, IDirect3DTexture9** out)
     {
         IDirect3DTexture9* texture = nullptr;
-        if (FAILED(device->CreateTexture(image.width, image.height, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &texture, nullptr))) return false;
+        if (FAILED(device->CreateTexture(image.width, image.height, 1, 0, format, D3DPOOL_MANAGED, &texture, nullptr))) return false;
         D3DLOCKED_RECT locked{};
         if (FAILED(texture->LockRect(0, &locked, nullptr, 0))) {
             texture->Release();
             return false;
         }
-        const auto row_size = static_cast<size_t>(image.width) * 4;
-        for (auto y = 0; y < image.height; ++y) {
-            memcpy(static_cast<uint8_t*>(locked.pBits) + static_cast<size_t>(y) * locked.Pitch, &image.bgra[y * row_size], row_size);
+        const auto block_bytes = BlockBytes(format);
+        const auto& bytes = block_bytes ? image.blocks : image.bgra;
+        const auto row_size = block_bytes ? static_cast<size_t>(image.width) / 4 * block_bytes : static_cast<size_t>(image.width) * 4;
+        const auto rows = block_bytes ? image.height / 4 : image.height;
+        for (auto y = 0; y < rows; ++y) {
+            memcpy(static_cast<uint8_t*>(locked.pBits) + static_cast<size_t>(y) * locked.Pitch, &bytes[y * row_size], row_size);
         }
         texture->UnlockRect(0);
         *out = texture;
@@ -510,9 +521,9 @@ namespace GwForever::SkyTextures {
     IDirect3DTexture9* Get(IDirect3DDevice9* device, const Id id)
     {
         const auto index = static_cast<size_t>(id);
-        if (textures[index] || bake_states[index] != BakeState::Ready || !TakeCreation()) return textures[index];
+        if (textures[index] || bake_states[index] != BakeState::Ready) return textures[index];
         auto& image = images[index];
-        if (!Upload(device, image, &textures[index])) {
+        if (!Upload(device, image, kRecipes[index].format, &textures[index])) {
             bake_states[index] = BakeState::Failed;
             Log::Error("Day and Night: could not create a sky texture");
         }
@@ -520,9 +531,11 @@ namespace GwForever::SkyTextures {
         return textures[index];
     }
 
-    bool UploadReady(IDirect3DDevice9* device)
+    bool UploadReady(IDirect3DDevice9* device, const bool aurora)
     {
         for (size_t i = 0; i < kTextureCount; ++i) {
+            if (static_cast<Id>(i) == Id::Aurora && !aurora) continue;
+            if (bake_states[i] == BakeState::Baking) return false;
             if (!textures[i] && bake_states[i] == BakeState::Ready && !Get(device, static_cast<Id>(i))) return false;
         }
         return true;

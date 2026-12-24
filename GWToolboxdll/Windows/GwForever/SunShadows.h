@@ -30,10 +30,11 @@ namespace GwForever {
         bool LightShadowFor(const CameraBasis& camera, const Vector3& position, std::array<float, 12>* constants);
         void ReleaseDeviceResources();
         [[nodiscard]] bool Prepare(IDirect3DDevice9* device);
-        void Suspend();
         void Release();
 
         [[nodiscard]] bool IsActive();
+        // What a fully shadowed pixel is multiplied by; the light mask holds only how shadowed each pixel is.
+        [[nodiscard]] Vector3 ShadeColor();
         [[nodiscard]] size_t GetLightShadowCount();
     } // namespace SunShadows
 } // namespace GwForever

@@ -21,6 +21,7 @@
 #include <Windows/GwForever/SunShadows.h>
 
 #include "Shaders/finish_ps.h"
+#include "Shaders/shaft_ps.h"
 #include "Shaders/point_light_ps.h"
 #include "Shaders/sky_day_clear_ps.h"
 #include "Shaders/sky_day_clouds_ps.h"
@@ -56,6 +57,7 @@ namespace {
 
     bool hooks_enabled = false;
     bool resources_ready = false;
+    bool was_in_world = false;
     bool enabled = false;
     bool rendering = false;
     bool world_drawn = false;
@@ -64,6 +66,7 @@ namespace {
     bool composed = false;
     bool sky_drawn = false;
     bool game_sky_drawn = false;
+    bool sky_replaced = false;
     bool depth_is_ready = false;
     auto status = RendererStatus::Off;
 
@@ -72,14 +75,16 @@ namespace {
     RenderTexture game_readable_depth;
     const RenderTexture* scene_depth = &world_depth;
     DepthBuffer water_depth;
+    IDirect3DSurface9* water_target = nullptr;
     bool water_depth_drawn = false;
     RenderTexture unlit;
     IDirect3DStateBlock9* saved_state = nullptr;
 
     IDirect3DPixelShader9* sky_shaders[2][2] = {};
     IDirect3DPixelShader9* finish_shader = nullptr;
+    IDirect3DPixelShader9* shaft_shader = nullptr;
     IDirect3DPixelShader9* light_shader = nullptr;
-    RenderTexture shadow_half, light_mask, point_light;
+    RenderTexture shadow_half, point_light, own_light;
     bool point_lights_drawn = false;
     std::vector<PointLight> light_candidates;
     RECT point_light_bounds{};
@@ -92,12 +97,13 @@ namespace {
     void ReleaseDeviceResources()
     {
         ReleaseObject(saved_state);
-        for (auto* target : {&unlit, &light_mask, &shadow_half, &point_light}) target->Release();
+        for (auto* target : {&unlit, &shadow_half, &point_light, &own_light}) target->Release();
         world_depth.Release();
         ReleaseObject(world_depth.game_surface);
         game_readable_depth.Release();
         scene_depth = &world_depth;
         water_depth.Release();
+        ReleaseObject(water_target);
         Glow::ReleaseDeviceResources();
         Gloss::ReleaseDeviceResources();
         resources_ready = false;
@@ -161,7 +167,7 @@ namespace {
         if (world_depth.surface) return surface;
         DepthBuffer created;
         if (!created.Create(device, width, height, D3DUSAGE_DEPTHSTENCIL, kReadableDepthFormat)) {
-            if (!CreationDeferred()) Fail(RendererStatus::DepthUnavailable, "this graphics device has no readable depth buffer");
+            Fail(RendererStatus::DepthUnavailable, "this graphics device has no readable depth buffer");
             return surface;
         }
         surface->AddRef();
@@ -223,6 +229,12 @@ namespace {
         return rotation < 1e-8f && std::abs(m[15] - 1.f) < 1e-5f;
     }
 
+    // The interface draws in this vertex format; drawn into the world, as an agent's overhead bar is, it is not lit.
+    bool IsInterfaceInWorld(IDirect3DDevice9* device)
+    {
+        DWORD format = 0;
+        return SUCCEEDED(device->GetFVF(&format)) && format == (D3DFVF_XYZ | D3DFVF_TEX2) && !IsScreenSpaceDraw(device);
+    }
 
     struct SkyConstants {
         Float4 screen, right, up, ahead, light, phase;
@@ -235,9 +247,9 @@ namespace {
 
     struct FinishConstants {
         Float4 screen, right, up, ahead, light, phase;
-        Float4 depth_range, tone, mist_day, mist_night, night, shaft, shaft_style, grade, detail, moon, point_lights, point_bounds;
+        Float4 depth_range, tone, mist_day, mist_night, night, shaft, shaft_style, grade, detail, moon, point_lights, point_bounds, point_texel, shade;
     };
-    static_assert(sizeof(FinishConstants) == 18 * sizeof(Float4));
+    static_assert(sizeof(FinishConstants) == 20 * sizeof(Float4));
 
     template <typename Constants>
     void FillView(const CameraBasis& camera, Constants& c)
@@ -360,6 +372,8 @@ namespace {
         c.point_lights = {point_lights_drawn ? 1.f : 0.f, 0.f, 0.f, 0.f};
         const auto& b = point_light_bounds;
         c.point_bounds = {static_cast<float>(b.left), static_cast<float>(b.top), static_cast<float>(b.right), static_cast<float>(b.bottom)};
+        c.point_texel = {1.f / static_cast<float>(point_light.width ? point_light.width : 1), 1.f / static_cast<float>(point_light.height ? point_light.height : 1), 0.f, 0.f};
+        c.shade = Pack(SunShadows::ShadeColor());
         c.detail = {image.sharpen ? image.sharpen_strength : 0.f, s.cycle ? 1.f : 0.f, image.grade ? 1.f : 0.f, Glow::GetRadiance() ? 1.f : 0.f};
         c.moon = {s.moon_gain, s.moon_transmission, s.moon_envelope, moon_fill};
         return c;
@@ -369,7 +383,7 @@ namespace {
     {
         if (!EnsurePixelShader(device, sky_day_clear_ps, &sky_shaders[0][0]) || !EnsurePixelShader(device, sky_day_clouds_ps, &sky_shaders[0][1]) ||
             !EnsurePixelShader(device, sky_night_clear_ps, &sky_shaders[1][0]) || !EnsurePixelShader(device, sky_night_clouds_ps, &sky_shaders[1][1]) ||
-            !EnsurePixelShader(device, finish_ps, &finish_shader) || !EnsurePixelShader(device, point_light_ps, &light_shader)) {
+            !EnsurePixelShader(device, finish_ps, &finish_shader) || !EnsurePixelShader(device, shaft_ps, &shaft_shader) || !EnsurePixelShader(device, point_light_ps, &light_shader)) {
             return false;
         }
         if (!saved_state && FAILED(device->CreateStateBlock(D3DSBT_ALL, &saved_state))) return false;
@@ -379,7 +393,8 @@ namespace {
         D3DSURFACE_DESC desc{};
         back_buffer->GetDesc(&desc);
         ReleaseObject(back_buffer);
-        return unlit.Create(device, desc.Width, desc.Height, D3DUSAGE_RENDERTARGET, desc.Format);
+        // The scene copy's alpha is free, so the light mask lives there instead of in a target of its own.
+        return unlit.Create(device, desc.Width, desc.Height, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8);
     }
 
     void DrawFullscreen(IDirect3DDevice9* device, const float depth)
@@ -426,7 +441,7 @@ namespace {
         BindTexture(device, 1, cloud_variants, D3DTEXF_LINEAR, D3DTADDRESS_WRAP, D3DTADDRESS_WRAP);
         if (is_night) {
             const auto stars = SkyTextures::Get(device, Id::Stars);
-            const auto aurora = SkyTextures::Get(device, Id::Aurora);
+            const auto aurora = constants.aurora.x > 0.f ? SkyTextures::Get(device, Id::Aurora) : nullptr;
             if (!stars) constants.night_sky.x = constants.night_sky.y = 0.f;
             if (!aurora) constants.aurora.x = 0.f;
             BindTexture(device, 2, stars, D3DTEXF_LINEAR);
@@ -439,6 +454,9 @@ namespace {
         device->SetPixelShaderConstantF(0, &constants.screen.x, sizeof(constants) / sizeof(Float4));
         DrawFullscreen(device, 1.f);
     }
+
+    // Point light is soft, so it is lit at half resolution and the finish upsamples it by depth.
+    constexpr float kPointLightScale = 2.f;
 
     struct LightConstants {
         Float4 screen, right, up, ahead, sun, phase, depth_range, light, radiance, shadow_slot, shadow_depth, shadow_center, shape;
@@ -500,10 +518,15 @@ namespace {
             all = {std::min(all.left, bounds[i].left), std::min(all.top, bounds[i].top), std::max(all.right, bounds[i].right), std::max(all.bottom, bounds[i].bottom)};
         }
         point_light_bounds = {};
+        const auto to_half = [](const RECT& r) {
+            return RECT{r.left / 2, r.top / 2, std::min<LONG>(r.right / 2 + 2, static_cast<LONG>(point_light.width)), std::min<LONG>(r.bottom / 2 + 2, static_cast<LONG>(point_light.height))};
+        };
         IDirect3DSurface9* mask = nullptr;
         // Lights go to their own target and the finish adds them, so the light mask is not read back and rewritten.
-        if (point_light.surface && all.right > all.left && SUCCEEDED(device->GetRenderTarget(0, &mask)) && SUCCEEDED(device->SetRenderTarget(0, point_light.surface))) {
-            const D3DRECT area = {all.left, all.top, all.right, all.bottom};
+        if (point_light.surface && own_light.surface && all.right > all.left && SUCCEEDED(device->GetRenderTarget(0, &mask)) && SUCCEEDED(device->SetRenderTarget(0, point_light.surface))) {
+            const auto half = to_half(all);
+            device->SetRenderTarget(1, own_light.surface);
+            const D3DRECT area = {half.left, half.top, half.right, half.bottom};
             device->Clear(1, &area, D3DCLEAR_TARGET, 0, 1.f, 0);
             point_lights_drawn = true;
             point_light_bounds = all;
@@ -511,23 +534,25 @@ namespace {
         device->SetRenderState(D3DRS_SCISSORTESTENABLE, TRUE);
         device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xf);
         device->SetPixelShader(light_shader);
-        for (size_t i = 0; i < count; ++i) {
+        for (size_t i = 0; i < count && point_lights_drawn; ++i) {
             if (!visible[i]) continue;
             const auto& light = lights[i];
             const auto center = ZUp(light.position - camera.eye);
             c.light = Pack(center, light.radius);
             c.radiance = Pack(light.color, light.gain);
-            c.shape = {light.wrap, gloss ? highlight_strength : 0.f, 0.f, 0.f};
+            c.shape = {light.wrap, gloss ? highlight_strength : 0.f, kPointLightScale, light.body};
             std::array<float, 12> shadow{};
             if (light.fixed) SunShadows::LightShadowFor(camera, light.position, &shadow);
             std::ranges::copy(shadow, &c.shadow_slot.x);
-            device->SetScissorRect(&bounds[i]);
+            const auto half = to_half(bounds[i]);
+            device->SetScissorRect(&half);
             device->SetPixelShaderConstantF(0, &c.screen.x, sizeof(c) / sizeof(Float4));
             DrawFullscreen(device, 0.f);
         }
         device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
         device->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
         device->SetTexture(3, nullptr);
+        device->SetRenderTarget(1, nullptr);
         if (mask) {
             device->SetRenderTarget(0, mask);
             ReleaseObject(mask);
@@ -539,51 +564,68 @@ namespace {
 
     constexpr auto kDepthScale = GameWorldCompositor::kZFar / (GameWorldCompositor::kZFar - GameWorldCompositor::kZNear);
 
-    bool LightScene(IDirect3DDevice9* device, const CameraBasis& camera)
+    bool LightScene(IDirect3DDevice9* device, const CameraBasis& camera, bool* shadowed)
     {
-        if (!light_mask.Create(device, width, height, D3DUSAGE_RENDERTARGET, D3DFMT_A16B16G16R16F)) return false;
-        point_light.Create(device, width, height, D3DUSAGE_RENDERTARGET, D3DFMT_A16B16G16R16F);
+        *shadowed = false;
+        point_light.Create(device, (width + 1) / 2, (height + 1) / 2, D3DUSAGE_RENDERTARGET, D3DFMT_A16B16G16R16F);
+        own_light.Create(device, (width + 1) / 2, (height + 1) / 2, D3DUSAGE_RENDERTARGET, D3DFMT_R16F);
+        shadow_half.Create(device, (width + 1) / 2, (height + 1) / 2, D3DUSAGE_RENDERTARGET, D3DFMT_R16F);
         point_lights_drawn = false;
         IDirect3DSurface9* scene = nullptr;
         if (FAILED(device->GetRenderTarget(0, &scene))) return false;
-        shadow_half.Create(device, (width + 1) / 2, (height + 1) / 2, D3DUSAGE_RENDERTARGET, D3DFMT_A16B16G16R16F);
-        device->SetRenderTarget(0, light_mask.surface);
-        device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xf);
-        auto lit = SunShadows::Apply(device, camera, scene_depth->texture, water_depth_drawn ? water_depth.texture : nullptr, width, height, shadow_half.texture, shadow_half.surface, kDepthScale, kDepthScale * GameWorldCompositor::kZNear);
-        // The shadow pass writes every pixel, so the mask only needs clearing when it did not run.
-        if (!lit) device->Clear(0, nullptr, D3DCLEAR_TARGET, D3DCOLOR_ARGB(0, 255, 255, 255), 1.f, 0);
+        if (FAILED(device->StretchRect(scene, nullptr, unlit.surface, nullptr, D3DTEXF_NONE))) {
+            ReleaseObject(scene);
+            return false;
+        }
+        device->SetRenderTarget(0, unlit.surface);
+        device->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_ALPHA);
+        *shadowed = SunShadows::Apply(device, camera, scene_depth->texture, water_depth_drawn ? water_depth.texture : nullptr, width, height, shadow_half.texture, shadow_half.surface, kDepthScale, kDepthScale * GameWorldCompositor::kZNear);
         device->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
-        lit = DrawLights(device, camera) || lit;
+        DrawLights(device, camera);
         device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xf);
         device->SetRenderTarget(0, scene);
-        lit = lit && SUCCEEDED(device->StretchRect(scene, nullptr, unlit.surface, nullptr, D3DTEXF_NONE));
         ReleaseObject(scene);
-        return lit;
+        return true;
     }
 
-    void DrawFinish(IDirect3DDevice9* device, const CameraBasis& camera, const bool scene_lit, IDirect3DTexture9* bloom)
+    void DrawFinish(IDirect3DDevice9* device, const CameraBasis& camera, const bool copied, const bool shadowed, IDirect3DTexture9* bloom)
     {
-        if (!scene_lit) {
+        if (!copied) {
             IDirect3DSurface9* target = nullptr;
             if (FAILED(device->GetRenderTarget(0, &target))) return;
-            const auto copied = SUCCEEDED(device->StretchRect(target, nullptr, unlit.surface, nullptr, D3DTEXF_NONE));
+            const auto copied_now = SUCCEEDED(device->StretchRect(target, nullptr, unlit.surface, nullptr, D3DTEXF_NONE));
             ReleaseObject(target);
-            if (!copied) return;
+            if (!copied_now) return;
         }
         auto constants = BuildFinishConstants(camera);
+        device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
+        device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+        IDirect3DSurface9* target = nullptr;
+        // The shadow pass is done with the half-resolution target by now, so the shafts' march reuses it.
+        const auto shafts = constants.shaft.z > 0.f && shadow_half.surface && SUCCEEDED(device->GetRenderTarget(0, &target));
+        if (shafts) {
+            device->SetRenderTarget(0, shadow_half.surface);
+            BindTexture(device, 0, scene_depth->texture, D3DTEXF_POINT);
+            device->SetPixelShader(shaft_shader);
+            device->SetPixelShaderConstantF(0, &constants.screen.x, sizeof(constants) / sizeof(Float4));
+            const auto quad = ScreenQuad(shadow_half.width, shadow_half.height);
+            draw_up.original(device, D3DPT_TRIANGLESTRIP, 2, quad.data(), sizeof(ScreenVertex));
+            device->SetRenderTarget(0, target);
+            ReleaseObject(target);
+        }
+        constants.shaft.z = shafts ? constants.shaft.z : 0.f;
         constants.point_lights.y = bloom ? 1.f : 0.f;
-        constants.point_lights.z = scene_lit ? 1.f : 0.f;
+        constants.point_lights.z = shadowed ? 1.f : 0.f;
         const auto gloss = Gloss::GetMask();
         constants.point_lights.w = gloss ? highlight_strength : 0.f;
         BindTexture(device, 0, unlit.texture, D3DTEXF_POINT);
         BindTexture(device, 1, scene_depth->texture, D3DTEXF_POINT);
         BindTexture(device, 2, Glow::GetRadiance(), D3DTEXF_POINT);
         BindTexture(device, 3, point_lights_drawn ? point_light.texture : nullptr, D3DTEXF_POINT);
-        BindTexture(device, 4, scene_lit ? light_mask.texture : nullptr, D3DTEXF_POINT);
         BindTexture(device, 5, bloom, D3DTEXF_LINEAR);
         BindTexture(device, 6, gloss, D3DTEXF_POINT);
-        device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
-        device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+        BindTexture(device, 7, point_lights_drawn ? own_light.texture : nullptr, D3DTEXF_POINT);
+        BindTexture(device, 8, shafts ? shadow_half.texture : nullptr, D3DTEXF_LINEAR);
         device->SetPixelShader(finish_shader);
         device->SetPixelShaderConstantF(0, &constants.screen.x, sizeof(constants) / sizeof(Float4));
         DrawFullscreen(device, 0.f);
@@ -609,6 +651,7 @@ namespace {
         SetPassStates(device);
         set_depth.original(device, scene_depth->surface);
         DrawSky(device, frame_camera);
+        sky_replaced = true;
         for (auto stage = 0u; stage < 4; ++stage) device->SetTexture(stage, nullptr);
         saved_state->Apply();
         set_depth.original(device, game_depth);
@@ -636,9 +679,10 @@ namespace {
             DrawSky(device, camera);
         }
         set_depth.original(device, nullptr);
-        const auto scene_lit = LightScene(device, camera);
-        DrawFinish(device, camera, scene_lit, Glow::Blur(device));
-        for (auto stage = 0u; stage < 7; ++stage) device->SetTexture(stage, nullptr);
+        auto shadowed = false;
+        const auto copied = LightScene(device, camera, &shadowed);
+        DrawFinish(device, camera, copied, shadowed, Glow::Blur(device));
+        for (auto stage = 0u; stage < 9; ++stage) device->SetTexture(stage, nullptr);
         saved_state->Apply();
         set_depth.original(device, game_depth);
         ReleaseObject(game_depth);
@@ -649,13 +693,23 @@ namespace {
     template <typename Call>
     void DrawWaterDepth(IDirect3DDevice9* device, Call&& call)
     {
-        if (!water_depth.Create(device, width, height, D3DUSAGE_DEPTHSTENCIL, kReadableDepthFormat)) return;
+        // Shadows on water are soft, so the water's depth is kept at half resolution, drawn without colour.
+        const auto half_width = (width + 1) / 2, half_height = (height + 1) / 2;
+        if (!water_depth.Create(device, half_width, half_height, D3DUSAGE_DEPTHSTENCIL, kReadableDepthFormat)) return;
+        if (!water_target && FAILED(device->CreateRenderTarget(half_width, half_height, static_cast<D3DFORMAT>(MAKEFOURCC('N', 'U', 'L', 'L')), D3DMULTISAMPLE_NONE, 0, FALSE, &water_target, nullptr))) return;
+        IDirect3DSurface9* game_target = nullptr;
+        if (FAILED(device->GetRenderTarget(0, &game_target))) return;
+        D3DVIEWPORT9 viewport{};
+        RECT scissor{};
+        device->GetViewport(&viewport);
+        device->GetScissorRect(&scissor);
         constexpr std::array kStates = {D3DRS_COLORWRITEENABLE, D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ZFUNC, D3DRS_STENCILENABLE};
         std::array<DWORD, kStates.size()> saved{};
         for (size_t i = 0; i < kStates.size(); ++i) device->GetRenderState(kStates[i], &saved[i]);
         IDirect3DSurface9* scene_depth = nullptr;
         get_depth.original(device, &scene_depth);
         rendering = true;
+        device->SetRenderTarget(0, water_target);
         set_depth.original(device, water_depth.surface);
         if (!water_depth_drawn) clear.original(device, 0, nullptr, D3DCLEAR_ZBUFFER, 0, 1.f, 0);
         water_depth_drawn = true;
@@ -666,8 +720,12 @@ namespace {
         device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
         call();
         set_depth.original(device, scene_depth);
+        device->SetRenderTarget(0, game_target);
+        device->SetViewport(&viewport);
+        device->SetScissorRect(&scissor);
         rendering = false;
         ReleaseObject(scene_depth);
+        ReleaseObject(game_target);
         for (size_t i = 0; i < kStates.size(); ++i) device->SetRenderState(kStates[i], saved[i]);
     }
 
@@ -679,6 +737,7 @@ namespace {
         auto is_water = false;
         auto skip = false;
         auto glow = false;
+        auto marker = false;
         auto gloss = false;
         auto soft_cutout = false;
         DWORD cutout_reference = 0;
@@ -695,8 +754,11 @@ namespace {
                 is_water = world_drawn && WaterMaterial::Bind(device);
                 const auto agent_draw = world_drawn && !is_water && depth_bound && MapModels::ObserveDraw(device, state);
                 const auto emissive = agent_draw && state.Additive();
-                glow = world_drawn && !is_water && Glow::Wants(device, state, width, height, emissive) && (emissive ? IsDrawingAtScreenSize(device) : IsDrawingToBackBuffer(device));
-                gloss = world_drawn && !is_water && depth_bound && Gloss::Wants(device) && IsDrawingToBackBuffer(device);
+                // With SSAO on the game draws the world into a target of its own, so the world is told by its depth, not the back buffer.
+                const auto drawing_world = depth_bound && IsDrawingAtScreenSize(device);
+                marker = drawing_world && !is_water && !agent_draw && ((world_drawn && MapModels::CurrentDrawIsMarker()) || IsInterfaceInWorld(device));
+                glow = (world_drawn || marker) && !is_water && Glow::Wants(device, state, width, height, emissive, marker) && (emissive ? IsDrawingAtScreenSize(device) : drawing_world);
+                gloss = world_drawn && !is_water && Gloss::Wants(device) && drawing_world;
                 if (world_drawn && !is_water) {
                     if (!agent_draw && depth_bound) EffectLights::Observe(device, state);
                     FlameLights::Observe(device, state, batch, width, height);
@@ -705,20 +767,27 @@ namespace {
                     SunShadows::Observe(device, depth_bound);
                     if (Vector3 cloth; depth_bound && MapModels::CurrentCloth(device, state, batch, &cloth, &worn_cloth)) SunShadows::DrawCloth(device, batch, cloth, worn_cloth);
                     rendering = false;
-                    if (depth_bound && !sky_drawn && IsDrawingAtScreenSize(device)) {
+                    auto late_game_sky = false;
+                    if (depth_bound && IsDrawingAtScreenSize(device)) {
                         const auto game_sky = !state.writes_depth && MapModels::CurrentDrawIsSky(frame_camera.eye);
-                        if (game_sky) game_sky_drawn = true;
+                        // The game's cloud layer can follow a draw that is not sky, after ours is already in place.
+                        if (sky_drawn) late_game_sky = sky_replaced && game_sky;
+                        else if (game_sky) game_sky_drawn = true;
                         else if (game_sky_drawn) DrawSkyAfterGameSky(device);
                     }
-                    skip = SunShadows::HidesNativeShadow(state);
+                    skip = SunShadows::HidesNativeShadow(state) || late_game_sky;
                     cutout_reference = state.alpha_reference;
-                    soft_cutout = !skip && !agent_draw && state.blends && state.writes_depth && state.alpha_test && state.source == D3DBLEND_SRCALPHA && (cutout_reference & 0xff) < 128;
+                    soft_cutout = !skip && !agent_draw && state.blends && state.writes_depth && state.alpha_test && state.source == D3DBLEND_SRCALPHA && (cutout_reference & 0xff) < 64;
                     device->GetPixelShader(&game_pixel_shader);
                     unshadowed = skip ? nullptr : SunShadows::TerrainWithoutBakedShadow(device, game_pixel_shader);
                 }
             }
             else if (world_drawn && IsScreenSpaceDraw(device)) {
                 Compose(device);
+            }
+            else if (world_drawn && MapModels::CurrentDrawIsMarker()) {
+                marker = true;
+                glow = Glow::Wants(device, DrawSetup::Read(device), width, height, false, true);
             }
         }
         if (hide_depth) device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
@@ -731,7 +800,8 @@ namespace {
             device->GetRenderState(D3DRS_COLORWRITEENABLE, &color_writes);
             device->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
             device->SetRenderState(D3DRS_COLORWRITEENABLE, 0);
-            device->SetRenderState(D3DRS_ALPHAREF, 128);
+            // Half-transparent leaves need depth too, or the finish reads them as the sky behind and leaves them unlit.
+            device->SetRenderState(D3DRS_ALPHAREF, 64);
             rendering = true;
             call();
             rendering = false;
@@ -741,7 +811,7 @@ namespace {
         if (is_water && SUCCEEDED(result) && SunShadows::IsActive()) DrawWaterDepth(device, call);
         if (glow && SUCCEEDED(result)) {
             rendering = true;
-            Glow::Capture(device, width, height, [&] { call(); });
+            Glow::Capture(device, width, height, [&] { call(); }, marker);
             rendering = false;
         }
         if (gloss && SUCCEEDED(result)) {
@@ -851,6 +921,22 @@ namespace {
         hooks_created = hooks_enabled = false;
     }
 
+    // Turning the effects off leaves nothing behind but the hooks, so turning them on again starts as if for the first time.
+    void ReleaseEverything()
+    {
+        ReleaseDeviceResources();
+        SkyTextures::ReleaseTextures();
+        WaterMaterial::Release();
+        SunShadows::Release();
+        Lights::Release();
+        for (auto& row : sky_shaders) {
+            for (auto& shader : row) ReleaseObject(shader);
+        }
+        ReleaseObject(finish_shader);
+        ReleaseObject(shaft_shader);
+        ReleaseObject(light_shader);
+    }
+
     bool CreateHooks(IDirect3DDevice9* device)
     {
         if (hooks_created) return true;
@@ -876,7 +962,7 @@ namespace GwForever::SceneRenderer {
         }
         SkyTextures::RequestBake();
         composed = true;
-        world_drawn = depth_is_ready = false;
+        world_drawn = depth_is_ready = was_in_world = false;
         status = RendererStatus::WaitingForWorld;
         enabled = true;
         // Each hook change suspends every game thread, so the hooks stay attached and pass draws through while disabled.
@@ -890,9 +976,7 @@ namespace GwForever::SceneRenderer {
         if (!enabled) return;
         enabled = false;
         RestoreGameDepth(device);
-        // Creating the targets again stalls the game for seconds, so they stay until a device reset or exit.
-        Lights::Release();
-        SunShadows::Suspend();
+        ReleaseEverything();
         environment = {};
         status = RendererStatus::Off;
     }
@@ -900,11 +984,12 @@ namespace GwForever::SceneRenderer {
     void BeginFrame(const EnvironmentSettings& next_environment, const ImageSettings& next_image, const WaterSettings& water, const LightSettings& lights, const ShadowSettings& shadows)
     {
         if (!enabled) return;
-        BeginCreationFrame();
         environment_settings = next_environment;
         image_settings = next_image;
         SkyTextures::RequestBake();
         const auto in_world = GW::Map::GetIsMapLoaded() && !GW::UI::IsLoadingScreenShown();
+        const auto entered_world = in_world && !was_in_world;
+        was_in_world = in_world;
         if (!in_world) status = RendererStatus::WaitingForWorld;
         environment = in_world ? EvaluateEnvironment(environment_settings, GW::Map::GetMapID()) : EnvironmentState{};
         WaterMaterial::BeginFrame(water, environment);
@@ -916,16 +1001,19 @@ namespace GwForever::SceneRenderer {
         highlight_strength = lights.highlights;
         Gloss::BeginFrame(environment.active && highlight_strength > 0.f);
         SunShadows::BeginFrame(shadows, environment, has_camera ? &camera : nullptr);
-        // Effects wait until every target exists, so they start together instead of piece by piece.
-        if (!resources_ready && environment.active) {
+        // Entering a map and turning the effects on load the same way: every target and every caster at once, before the first effect.
+        if (environment.active && (!resources_ready || entered_world)) {
             const auto device = GW::Render::GetDevice();
-            resources_ready = device && world_depth.surface && EnsureResources(device) && light_mask.Create(device, width, height, D3DUSAGE_RENDERTARGET, D3DFMT_A16B16G16R16F) &&
-                              point_light.Create(device, width, height, D3DUSAGE_RENDERTARGET, D3DFMT_A16B16G16R16F) &&
-                              shadow_half.Create(device, (width + 1) / 2, (height + 1) / 2, D3DUSAGE_RENDERTARGET, D3DFMT_A16B16G16R16F) && Glow::Prepare(device, width, height) &&
-                              Gloss::Prepare(device, width, height) && SunShadows::Prepare(device) && SkyTextures::UploadReady(device);
+            resources_ready = resources_ready || (device && world_depth.surface && EnsureResources(device) &&                               point_light.Create(device, (width + 1) / 2, (height + 1) / 2, D3DUSAGE_RENDERTARGET, D3DFMT_A16B16G16R16F) &&
+                              own_light.Create(device, (width + 1) / 2, (height + 1) / 2, D3DUSAGE_RENDERTARGET, D3DFMT_R16F) &&
+                              shadow_half.Create(device, (width + 1) / 2, (height + 1) / 2, D3DUSAGE_RENDERTARGET, D3DFMT_R16F) && Glow::Prepare(device, width, height) &&
+                              Gloss::Prepare(device, width, height) && SunShadows::Prepare(device));
+            resources_ready = resources_ready && device && SkyTextures::UploadReady(device, AuroraPossible(environment_settings, environment.map_id));
+            if (resources_ready) MapModels::Load(device);
+            else was_in_world = false;
         }
         composed = !in_world;
-        sky_drawn = game_sky_drawn = false;
+        sky_drawn = game_sky_drawn = sky_replaced = false;
     }
 
     void OnDeviceReset(IDirect3DDevice9* device)
@@ -939,16 +1027,8 @@ namespace GwForever::SceneRenderer {
     void Terminate()
     {
         Disable(GW::Render::GetDevice());
-        ReleaseDeviceResources();
-        SkyTextures::ReleaseTextures();
-        WaterMaterial::Release();
-        SunShadows::Release();
+        ReleaseEverything();
         RemoveHooks();
-        for (auto& row : sky_shaders) {
-            for (auto& shader : row) ReleaseObject(shader);
-        }
-        ReleaseObject(finish_shader);
-        ReleaseObject(light_shader);
     }
 
     bool IsEnabled() { return enabled; }

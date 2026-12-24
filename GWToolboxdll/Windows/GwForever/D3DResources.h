@@ -3,35 +3,6 @@
 namespace GwForever {
     constexpr auto kReadableDepthFormat = static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z'));
 
-    // Wine stalls the game for up to a third of a second per large texture, so creations are spread a few frames apart.
-    namespace CreationBudget {
-        constexpr int kFramesApart = 4;
-        inline int left = 1;
-        inline int frames_since = kFramesApart;
-        inline bool deferred = false;
-    } // namespace CreationBudget
-
-    inline void BeginCreationFrame()
-    {
-        using namespace CreationBudget;
-        ++frames_since;
-        left = frames_since >= kFramesApart ? 1 : 0;
-        deferred = false;
-    }
-
-    [[nodiscard]] inline bool TakeCreation()
-    {
-        if (CreationBudget::left <= 0) {
-            CreationBudget::deferred = true;
-            return false;
-        }
-        --CreationBudget::left;
-        CreationBudget::frames_since = 0;
-        return true;
-    }
-
-    [[nodiscard]] inline bool CreationDeferred() { return CreationBudget::deferred; }
-
     template <typename T>
     void ReleaseObject(T*& object)
     {
@@ -48,7 +19,6 @@ namespace GwForever {
         bool Create(IDirect3DDevice9* device, const UINT w, const UINT h, const DWORD usage, const D3DFORMAT format)
         {
             if (surface && width == w && height == h) return true;
-            if (!TakeCreation()) return false;
             Release();
             if (FAILED(device->CreateTexture(w, h, 1, usage, format, D3DPOOL_DEFAULT, &texture, nullptr)) || FAILED(texture->GetSurfaceLevel(0, &surface))) {
                 Release();

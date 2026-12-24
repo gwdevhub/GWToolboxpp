@@ -69,4 +69,5 @@ namespace GwForever {
 
     void SetClock(EnvironmentSettings& settings, ClockMode mode, float hour);
     EnvironmentState EvaluateEnvironment(const EnvironmentSettings& settings, GW::Constants::MapID map_id);
+    [[nodiscard]] bool AuroraPossible(const EnvironmentSettings& settings, GW::Constants::MapID map_id);
 } // namespace GwForever

@@ -50,10 +50,7 @@ namespace {
     constexpr float kMinGlowStrength = .04f;
     constexpr uint32_t kGlowSeenFrames = 2;
     constexpr uint32_t kTextureRetryFrames = 30;
-    constexpr uint32_t kMeshBuildsPerFrame = 2;
     constexpr float kMinBillboardSize = 8.f;
-    constexpr float kBillboardGlowShare = .5f;
-    constexpr uint32_t kBuildingRedrawFrames = 30;
 
     struct CasterVertex {
         float x, y, z, u, v, group;
@@ -84,6 +81,8 @@ namespace {
         bool colored = false;
         Rgb color;
         float strength = 0.f;
+        bool billboard = false;
+        bool uses_alpha = false;
     };
 
     struct PlacedGlow {
@@ -91,11 +90,14 @@ namespace {
         float size = 0.f;
         IDirect3DTexture9** texture = nullptr;
         bool uses_alpha = false;
+        uint32_t model = 0;
+        bool billboard = false;
     };
 
     struct GlowColor {
         Rgb color;
         float strength = 0.f;
+        float core_share = 1.f;
     };
 
     struct Geometry {
@@ -114,6 +116,7 @@ namespace {
         float radius = 0.f;
         std::vector<uint64_t> pose_models;
         std::vector<bool> hidden_submeshes;
+        uint32_t render_model = 0;
     };
 
     struct SkinnedPart {
@@ -156,7 +159,6 @@ namespace {
     std::unordered_map<uint32_t, uint32_t> agent_render_models, next_agent_render_models;
     std::unordered_map<uint32_t, SkinnedMesh> agent_meshes;
     std::unordered_map<uint64_t, SkinnedMesh> skinned_by_data;
-    uint32_t mesh_build_frame = 0, mesh_builds_this_frame = 0;
     std::unordered_map<uint64_t, AgentPose> agent_poses;
     std::unordered_map<uint64_t, AgentGlow> agent_glows;
     std::vector<PlacedGlow> map_glows;
@@ -177,8 +179,6 @@ namespace {
     uint32_t frames_since_refresh = 0;
     uint64_t signature = 0;
     uint32_t models_without_geosets = 0;
-    uint32_t geometries_deferred = 0;
-    uint32_t generation_frame = 0;
     struct BuiltSubmesh {
         Submesh submesh;
         Vector3 low, high;
@@ -216,17 +216,6 @@ namespace {
     uint64_t MeshDataKey(const GW::GrGeosetData& mesh)
     {
         return HashMix(HashMix(HashMix(reinterpret_cast<uintptr_t>(mesh.vertices), mesh.vertex_count), reinterpret_cast<uintptr_t>(mesh.indices)), mesh.index_count);
-    }
-
-    bool TakeMeshBuild()
-    {
-        if (mesh_build_frame != frame) {
-            mesh_build_frame = frame;
-            mesh_builds_this_frame = 0;
-        }
-        if (mesh_builds_this_frame >= kMeshBuildsPerFrame) return false;
-        ++mesh_builds_this_frame;
-        return true;
     }
 
     template <typename T>
@@ -558,7 +547,7 @@ namespace {
         if (!texture || !TextureEmission::Measure(*texture, uses_alpha, &sample)) return false;
         const auto peak = Peak(sample.mean);
         if (sample.lit_strength < kMinGlowStrength || !(peak > 0.f)) return false;
-        *out = {Scale(sample.mean, 1.f / peak), sample.lit_strength};
+        *out = {Scale(sample.mean, 1.f / peak), sample.lit_strength, sample.core_share};
         return true;
     }
 
@@ -635,17 +624,6 @@ namespace {
         if (full) return SIZE_MAX;
         if (!source->geosets) {
             ++models_without_geosets;
-            return SIZE_MAX;
-        }
-        const auto needs_build = [&] {
-            for (uint32_t i = 0; i < source->record_count; ++i) {
-                const auto geoset = GeosetAt(*source, 0, i);
-                if (geoset && geoset->data && !submesh_by_data.contains(MeshDataKey(*geoset->data))) return true;
-            }
-            return false;
-        };
-        if (needs_build() && !TakeMeshBuild()) {
-            ++geometries_deferred;
             return SIZE_MAX;
         }
         Geometry geometry;
@@ -738,6 +716,7 @@ namespace {
         Instance instance;
         instance.geometry = index;
         instance.placement = Placement(*model);
+        instance.render_model = render_model ? render_model->id : 0;
         const auto& m = instance.placement;
         const auto& c = geometry.center;
         instance.center = {m[0] * c.x + m[1] * c.y + m[2] * c.z + m[3], m[4] * c.x + m[5] * c.y + m[6] * c.z + m[7], m[8] * c.x + m[9] * c.y + m[10] * c.z + m[11]};
@@ -822,8 +801,6 @@ namespace {
 
     void Refresh(IDirect3DDevice9* device)
     {
-        const auto continuing = geometries_deferred != 0;
-        geometries_deferred = 0;
         visited.clear();
         models_without_geosets = 0;
         next_ids.assign(geoset_ids.size(), false);
@@ -861,15 +838,11 @@ namespace {
             const auto scale = std::sqrt(p[0] * p[0] + p[4] * p[4] + p[8] * p[8]);
             for (const auto& glow : geometries[instance.geometry].glows) {
                 if (glow.submesh < instance.hidden_submeshes.size() && instance.hidden_submeshes[glow.submesh]) continue;
-                map_glows.push_back({Transform(p.data(), glow.local), glow.size * scale, glow.texture});
+                map_glows.push_back({Transform(p.data(), glow.local), glow.size * scale, glow.texture, glow.uses_alpha, instance.render_model, glow.billboard});
             }
         }
         known_pose_models.clear();
-        // While props are still being built, shadows are redrawn every half second rather than every frame.
-        if (!continuing || !geometries_deferred || frame - generation_frame >= kBuildingRedrawFrames) {
-            ++generation;
-            generation_frame = frame;
-        }
+        ++generation;
     }
     template <typename Visit>
     void ForEachAgentGeometry(const GW::Agent& agent, const Visit& visit)
@@ -1058,7 +1031,6 @@ namespace {
         if (full || !source) return nullptr;
         const auto data_key = MeshDataKey(*source);
         const auto shared = skinned_by_data.find(data_key);
-        if (shared == skinned_by_data.end() && !TakeMeshBuild()) return nullptr;
         auto& mesh = agent_meshes[id];
         mesh = {};
         mesh.source = source;
@@ -1091,19 +1063,22 @@ namespace {
         return data && data->indices && data->vertices ? data : nullptr;
     }
 
+
     bool IsParticleDraw() { return CurrentCommand(GW::GrDrawCommandType::Particles) != nullptr; }
+
+    void LoadModels(IDirect3DDevice9* device)
+    {
+        check_due = false;
+        const auto current = MapSignature();
+        if (current == signature && device == draw_device && !(models_without_geosets && frames_since_refresh >= kPendingRefreshFrames)) return;
+        signature = current;
+        frames_since_refresh = 0;
+        Refresh(device);
+    }
 
     bool IsMapModelDraw(IDirect3DDevice9* device)
     {
-        if (check_due || device != draw_device) {
-            check_due = false;
-            const auto current = MapSignature();
-            if (current != signature || device != draw_device || geometries_deferred || (models_without_geosets && frames_since_refresh >= kPendingRefreshFrames)) {
-                signature = current;
-                frames_since_refresh = 0;
-                Refresh(device);
-            }
-        }
+        if (check_due || device != draw_device) LoadModels(device);
         const auto command = CurrentCommand(GW::GrDrawCommandType::Geoset);
         if (!command) return false;
         const auto id = command->geoset_id;
@@ -1156,6 +1131,8 @@ namespace {
 } // namespace
 
 namespace GwForever::MapModels {
+    void Load(IDirect3DDevice9* device) { LoadModels(device); }
+
     void BeginFrame(const GW::Constants::MapID next_map)
     {
         if (next_map != map_id) {
@@ -1163,7 +1140,6 @@ namespace GwForever::MapModels {
             geoset_ids.clear();
             agent_render_models.clear();
             ClearCasters();
-            geometries_deferred = 0;
             signature = 0;
             frames_since_check = kCheckFrames;
             frames_since_agents = kAgentCheckFrames;
@@ -1175,7 +1151,6 @@ namespace GwForever::MapModels {
         }
         if (std::erase_if(pending_cutouts, [](IDirect3DTexture9** texture) { return *texture != nullptr; })) ++generation;
         ++frames_since_refresh;
-        if (geometries_deferred) check_due = true;
         if (++frames_since_check < kCheckFrames) return;
         frames_since_check = 0;
         check_due = true;
@@ -1210,7 +1185,7 @@ namespace GwForever::MapModels {
             Vector3 low, high;
             if (!GeosetBounds(command, &low, &high)) return false;
             const auto extent = high - low;
-            *out = {{(low.x + high.x) * .5f, (low.y + high.y) * .5f, low.z + (high.z - low.z) * .25f}, std::sqrt(Dot(extent, extent)) * .5f};
+            *out = {{(low.x + high.x) * .5f, (low.y + high.y) * .5f, low.z + (high.z - low.z) * .25f}, std::sqrt(Dot(extent, extent)) * .5f, command->model_id};
             out->to_middle = (high.z - low.z) * .25f;
             flame_shapes[command->model_id] = *out;
             return true;
@@ -1223,7 +1198,7 @@ namespace GwForever::MapModels {
         if (model && model->submodels && command->submodel < model->submodel_count) {
             const auto& submodel = model->submodels[command->submodel];
             if (submodel.visible && (submodel.center.x != 0.f || submodel.center.y != 0.f)) {
-                *out = {{submodel.center.x, submodel.center.y, submodel.center.z}, submodel.radius, static_cast<uint64_t>(command->model_id) << 32 | command->submodel, carried, true};
+                *out = {{submodel.center.x, submodel.center.y, submodel.center.z}, submodel.radius, carried ? static_cast<uint64_t>(command->model_id) << 32 | command->submodel : command->model_id, carried, true};
                 return true;
             }
         }
@@ -1236,8 +1211,15 @@ namespace GwForever::MapModels {
         LiveBones bones;
         if (!ModelBones(command->model_id, 0, &bones) || !bones.fresh) return false;
         const auto& root = bones.first->rows;
-        *out = {{root[3], root[7], root[11] - kFlameLift}, kFlameLift, 0, false, true};
+        *out = {{root[3], root[7], root[11] - kFlameLift}, kFlameLift, command->model_id, false, true};
         return true;
+    }
+
+    bool CurrentDrawIsMarker()
+    {
+        if (!draw_context || draw_context->drawing != 1 || !draw_context->current_command) return false;
+        const auto model = LiveObject<GW::GrModel>(IdManager(GW::GrObjectType::Model), draw_context->current_command->model_id, GW::GrObjectType::Model);
+        return model && model->layer == GW::GrModelLayer::AgentMarker;
     }
 
     bool CurrentDrawIsSky(const Vector3& scene_eye)
@@ -1319,27 +1301,33 @@ namespace GwForever::MapModels {
         uint32_t color = 0;
         Vector3 center;
         float drawn_radius = 0.f;
-        if (glow.size < kMinBillboardSize && ReadEffectPart({command->model_id, command->submodel, command->geoset_id}, &color, &center, &drawn_radius)) glow.size = std::max(glow.size, drawn_radius * kBillboardGlowShare);
+        if (glow.size < kMinBillboardSize && ReadEffectPart({command->model_id, command->submodel, command->geoset_id}, &color, &center, &drawn_radius)) {
+            glow.size = std::max(glow.size, drawn_radius);
+            glow.billboard = true;
+        }
+        glow.uses_alpha = state.UsesTextureAlpha();
         geometry.glows.push_back(glow);
         for (const auto i : instances_of_geometry[owner->second.geometry]) {
             if (record < instances[i].hidden_submeshes.size() && instances[i].hidden_submeshes[record]) continue;
             const auto& p = instances[i].placement;
             const auto scale = std::sqrt(p[0] * p[0] + p[4] * p[4] + p[8] * p[8]);
-            map_glows.push_back({Transform(p.data(), glow.local), glow.size * scale, glow.texture, state.UsesTextureAlpha()});
+            map_glows.push_back({Transform(p.data(), glow.local), glow.size * scale, glow.texture, glow.uses_alpha, instances[i].render_model, glow.billboard});
         }
         return false;
     }
 
     void CollectGlows(const Vector3& eye, const float reach, std::vector<Glow>* out)
     {
-        const auto add = [&](const Vector3& position, const float size, IDirect3DTexture9** texture, const bool uses_alpha, const GlowColor* measured, const bool fixed) {
+        const auto add = [&](const Vector3& position, const float size, IDirect3DTexture9** texture, const bool uses_alpha, const GlowColor* measured, const bool fixed, const uint64_t source, const bool billboard) {
             const auto offset = position - eye;
             GlowColor color;
             if (measured) color = *measured;
             if (Dot(offset, offset) > reach * reach || (!measured && !TextureGlow(texture, uses_alpha, &color))) return;
-            out->push_back({position, size, color.color, color.strength, fixed});
+            // A billboard's light reaches as far as a disc with the area of its sprite's bright core, not its whole quad.
+            const auto lit_size = billboard ? size * 2.f * std::sqrt(color.core_share / std::numbers::pi_v<float>) : size;
+            out->push_back({position, lit_size, color.color, color.strength, fixed, source});
         };
-        for (const auto& glow : map_glows) add(glow.position, glow.size, glow.texture, glow.uses_alpha, nullptr, true);
+        for (const auto& glow : map_glows) add(glow.position, glow.size, glow.texture, glow.uses_alpha, nullptr, true, glow.model, glow.billboard);
         for (const auto& seen : agent_glows | std::views::values) {
             if (frame - seen.frame > kGlowSeenFrames) continue;
             const auto mesh = agent_meshes.find(seen.geoset_id);
@@ -1347,7 +1335,7 @@ namespace GwForever::MapModels {
             if (mesh == agent_meshes.end() || !mesh->second.glows || !ModelBones(seen.model_id, seen.submodel, &bones)) continue;
             const auto& glow = mesh->second.glow;
             const GlowColor measured = {glow.color, glow.strength};
-            if (glow.group < bones.count) add(Transform(bones.first[glow.group].rows, glow.local), glow.size, glow.texture, false, glow.colored ? &measured : nullptr, false);
+            if (glow.group < bones.count) add(Transform(bones.first[glow.group].rows, glow.local), glow.size, glow.texture, false, glow.colored ? &measured : nullptr, false, static_cast<uint64_t>(seen.model_id) << 32 | seen.submodel, false);
         }
     }
 
@@ -1359,11 +1347,11 @@ namespace GwForever::MapModels {
 
     size_t GetInstanceCount() { return instances.size(); }
 
-    void Draw(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted, const CasterFilter& animated_elsewhere)
+    void Draw(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted, const CasterFilter& animated_elsewhere, const uint64_t light_source)
     {
         auto bound_page = SIZE_MAX;
         for (const auto& instance : instances) {
-            if (!wanted(instance.center, instance.radius)) continue;
+            if ((light_source && instance.render_model == light_source) || !wanted(instance.center, instance.radius)) continue;
             const auto skip_animated = animated_elsewhere && animated_elsewhere(instance.center, instance.radius);
             std::array<float, 16> transform{};
             for (auto row = 0; row < 4; ++row) {
@@ -1500,6 +1488,9 @@ namespace GwForever::MapModels {
         next_map_render_models = {};
         next_instances = {};
         visited = {};
+        agent_render_models = {};
+        next_agent_render_models = {};
+        map_id = GW::Constants::MapID::None;
         draw_context = nullptr;
         draw_device = nullptr;
     }

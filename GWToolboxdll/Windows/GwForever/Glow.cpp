@@ -10,7 +10,7 @@ namespace GwForever::Glow {
     namespace {
         LightSettings settings;
         bool active = false, blooms = false, captured = false, failed = false;
-        RenderTexture radiance, half, blur_a, blur_b;
+        RenderTexture radiance, blur_a, blur_b;
         IDirect3DPixelShader9* shader = nullptr;
 
         bool CreateTarget(IDirect3DDevice9* device, const UINT width, const UINT height, RenderTexture* target)
@@ -22,21 +22,21 @@ namespace GwForever::Glow {
         {
             if (failed) return false;
             const auto quarter_width = std::max(width / 4, 1u), quarter_height = std::max(height / 4, 1u);
-            const auto ready = CreateTarget(device, width, height, &radiance) && CreateTarget(device, std::max(width / 2, 1u), std::max(height / 2, 1u), &half) &&
+            const auto ready = CreateTarget(device, width, height, &radiance) &&
                                CreateTarget(device, quarter_width, quarter_height, &blur_a) && CreateTarget(device, quarter_width, quarter_height, &blur_b) &&
                                EnsurePixelShader(device, glow_ps, &shader);
-            if (!ready && !CreationDeferred()) {
+            if (!ready) {
                 ReleaseDeviceResources();
                 failed = true;
             }
             return ready;
         }
 
-        void BlurPass(IDirect3DDevice9* device, const RenderTexture& from, const RenderTexture& to, const float step_x, const float step_y, const float gain)
+        void BlurPass(IDirect3DDevice9* device, const RenderTexture& from, const RenderTexture& to, const float step_x, const float step_y, const float gain, const bool box = false)
         {
             device->SetRenderTarget(0, to.surface);
             device->SetTexture(0, from.texture);
-            const std::array constants = {step_x / static_cast<float>(from.width), step_y / static_cast<float>(from.height), gain, 0.f};
+            const std::array constants = {step_x / static_cast<float>(from.width), step_y / static_cast<float>(from.height), gain, box ? 1.f : 0.f};
             device->SetPixelShaderConstantF(0, constants.data(), 1);
             const auto quad = ScreenQuad(to.width, to.height);
             device->SetFVF(kScreenVertexFormat);
@@ -54,12 +54,14 @@ namespace GwForever::Glow {
 
     bool Prepare(IDirect3DDevice9* device, const UINT width, const UINT height) { return !active || EnsureResources(device, width, height); }
 
-    bool Wants(IDirect3DDevice9* device, const DrawSetup& state, const UINT width, const UINT height, const bool emissive)
+    bool Wants(IDirect3DDevice9* device, const DrawSetup& state, const UINT width, const UINT height, const bool emissive, const bool marker)
     {
-        return active && !failed && (emissive || (blooms && FlameLights::IsAdditiveParticle(state))) && CoversScreen(device, width, height);
+        // A footprint in the marker layer multiplies the ground, so the game's own pixel under it is the daytime ground.
+        const auto multiplies = state.source == D3DBLEND_DESTCOLOR;
+        return active && !failed && (emissive || (marker && !multiplies) || (blooms && FlameLights::IsAdditiveParticle(state))) && CoversScreen(device, width, height);
     }
 
-    void Capture(IDirect3DDevice9* device, const UINT width, const UINT height, const std::function<void()>& draw)
+    void Capture(IDirect3DDevice9* device, const UINT width, const UINT height, const std::function<void()>& draw, const bool marker)
     {
         if (!EnsureResources(device, width, height)) return;
         IDirect3DSurface9* game_target = nullptr;
@@ -74,8 +76,18 @@ namespace GwForever::Glow {
             device->SetRenderState(D3DRS_SCISSORTESTENABLE, scissor);
             captured = true;
         }
-        device->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
+        DWORD blends = FALSE, depth_test = D3DCMP_LESSEQUAL;
+        device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blends);
+        device->GetRenderState(D3DRS_ZFUNC, &depth_test);
+        if (marker) {
+            device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+            // A marker already wrote its depth, so its second pass has to pass at equal depth.
+            device->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+        }
+        device->SetRenderState(D3DRS_COLORWRITEENABLE, marker ? D3DCOLORWRITEENABLE_ALPHA : D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
         draw();
+        device->SetRenderState(D3DRS_ALPHABLENDENABLE, blends);
+        device->SetRenderState(D3DRS_ZFUNC, depth_test);
         device->SetRenderState(D3DRS_COLORWRITEENABLE, color_write);
         device->SetRenderTarget(0, game_target);
         game_target->Release();
@@ -86,8 +98,6 @@ namespace GwForever::Glow {
         if (!captured || !shader || !blooms) return nullptr;
         IDirect3DSurface9* scene = nullptr;
         if (FAILED(device->GetRenderTarget(0, &scene))) return nullptr;
-        device->StretchRect(radiance.surface, nullptr, half.surface, nullptr, D3DTEXF_LINEAR);
-        device->StretchRect(half.surface, nullptr, blur_a.surface, nullptr, D3DTEXF_LINEAR);
         device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
         device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
         device->SetPixelShader(shader);
@@ -95,6 +105,7 @@ namespace GwForever::Glow {
         device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
         device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
         device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+        BlurPass(device, radiance, blur_a, 1.f, 1.f, 1.f, true);
         BlurPass(device, blur_a, blur_b, 1.5f, 0.f, 1.f);
         BlurPass(device, blur_b, blur_a, 0.f, 1.5f, 1.f);
         BlurPass(device, blur_a, blur_b, 3.f, 0.f, 1.f);
@@ -109,7 +120,7 @@ namespace GwForever::Glow {
 
     void ReleaseDeviceResources()
     {
-        for (auto* target : {&radiance, &half, &blur_a, &blur_b}) target->Release();
+        for (auto* target : {&radiance, &blur_a, &blur_b}) target->Release();
         ReleaseObject(shader);
         captured = false;
         failed = false;

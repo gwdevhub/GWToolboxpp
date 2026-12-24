@@ -17,18 +17,25 @@ float4 Shade : register(c13);
 float4 FieldPlace : register(c14);
 float4 FieldSize : register(c15);
 float4 Eye : register(c16);
-float4 ShadeTint : register(c17);
 float4 Sway[3] : register(c18);
 float4 SwayTexel : register(c21);
 float4 CoarseTexel : register(c22);
 float4 Far[3] : register(c23);
 float4 FarTexel : register(c26);
 
-static const float2 Disk[12] = {
-    float2(-.326, -.406), float2(-.840, -.074), float2(-.696, .457), float2(-.203, .621),
-    float2(.962, -.195), float2(.473, -.480), float2(.519, .767), float2(.185, -.893),
-    float2(.507, .064), float2(.896, .412), float2(-.322, -.933), float2(-.792, -.598),
-};
+// How far the surface at a screen position is from the eye, or -1 for the sky.
+float DistanceAt(float2 uv)
+{
+    float depth = tex2Dlod(Depth, float4(uv, 0, 0)).r;
+    return depth >= SkyDepth ? -1 : length(ViewRay(uv) * ViewDistance(depth, DepthRange));
+}
+
+float BlockerDistance(sampler2D map, float2 coord, float4 depth)
+{
+    return tex2Dlod(map, float4(coord, 0, 0)).r / depth.x;
+}
+
+#include "soft_shadow.hlsli"
 
 float3 ToLight(float4 rows[3], float3 position)
 {
@@ -40,25 +47,9 @@ float2 Occlusion(sampler2D map, float3 light, float texel, float uv_per_unit, fl
 {
     float edge = max(abs(light.x), abs(light.y));
     [branch] if (edge >= .98) return 0;
-    float radius = max(Sun.w * uv_per_unit, texel);
     float2 uv = light.xy * float2(.5, -.5) + .5;
-    float blockers = 0, nearest = 0;
-    [unroll] for (int j = 0; j < 8; ++j) {
-        float blocker = tex2Dlod(map, float4(uv + mul(spin, Disk[j + 4]) * radius * 4, 0, 0)).r;
-        bool blocks = light.z - bias > blocker;
-        blockers += blocks ? 1 : 0;
-        nearest += blocks ? blocker : 0;
-    }
-    [branch] if (blockers == 0) return 0;
-    float height = (light.z - nearest / blockers) / depth_per_unit;
-    float spread = clamp(height * Shade.w * uv_per_unit, radius, radius * 16);
-    float occluded = 0;
-    [unroll] for (int i = 0; i < 12; ++i) {
-        float blocker = tex2Dlod(map, float4(uv + mul(spin, Disk[i]) * spread, 0, 0)).r;
-        occluded += light.z - bias > blocker ? 1 : 0;
-    }
-    float mixed = occluded > 0 && occluded < 12 ? 1 : 0;
-    return float2(occluded / 12 * (1 - smoothstep(.82, .98, edge)), mixed);
+    float2 shadow = SoftOcclusion(map, uv, light.z / depth_per_unit, float4(depth_per_unit, 0, 0, 0), texel, uv_per_unit, Sun.w, Shade.w, 0, spin, bias / depth_per_unit);
+    return float2(shadow.x * (1 - smoothstep(.82, .98, edge)), shadow.y);
 }
 
 float4 FieldTexel(float2 cell)
@@ -113,11 +104,17 @@ float2 ShadowAt(float3 position, float3 normal, float2x2 spin, bool flat_water)
     return float2(max(shadow.x, terminator), shadow.y);
 }
 
+// The half-resolution pass keeps the signed value in its own target; the full pass packs it into the scene copy's alpha (LightMask in view.hlsli).
+float4 encode(float shade, bool noisy)
+{
+    return DepthRange.w > 1.5 ? (noisy ? -1 - shade : shade) : float4(0, 0, 0, ((noisy ? 0 : 128) + 127 * shade) / 255);
+}
+
 float4 main(float2 pixel : VPOS) : COLOR0
 {
     float2 uv = (pixel * DepthRange.w + .5) * Screen.xy;
     float depth = tex2Dlod(Depth, float4(uv, 0, 0)).r;
-    [branch] if (depth >= SkyDepth) return float4(1, 1, 1, 0);
+    [branch] if (depth >= SkyDepth) return encode(0, false);
 
     float3 view = ViewRay(uv);
     float3 position = view * ViewDistance(depth, DepthRange);
@@ -129,20 +126,20 @@ float4 main(float2 pixel : VPOS) : COLOR0
     // Where the four nearest half-resolution results agree, this pixel would get the same answer.
     [branch] if (CoarseTexel.z > .5) {
         float2 base = floor(pixel * .5);
-        float3 low = 2, high = -1;
+        float low = 2, high = -1;
         bool agree = true;
         [unroll] for (int i = 0; i < 4; ++i) {
-            float4 s = tex2Dlod(Coarse, float4((base + float2(i & 1, i >> 1) + .5) * CoarseTexel.xy, 0, 0));
-            agree = agree && s.a < 0 && abs(-s.a - distance) < distance * .02;
-            low = min(low, s.rgb);
-            high = max(high, s.rgb);
+            float2 texel = base + float2(i & 1, i >> 1);
+            float s = tex2Dlod(Coarse, float4((texel + .5) * CoarseTexel.xy, 0, 0)).r;
+            float other = DistanceAt((texel * 2 + .5) * Screen.xy);
+            agree = agree && s >= 0 && other > 0 && abs(other - distance) < distance * .02;
+            low = min(low, s);
+            high = max(high, s);
         }
-        [branch] if (agree && all(high - low < .004)) return float4((low + high) * .5, -distance);
+        [branch] if (agree && high - low < .004) return encode((low + high) * .5, false);
     }
 
-    float noise = frac(52.9829189 * frac(dot(pixel, float2(.06711056, .00583715))));
-    float angle = noise * 6.2831853;
-    float2x2 spin = float2x2(cos(angle), -sin(angle), sin(angle), cos(angle));
+    float2x2 spin = PixelSpin(pixel);
 
     float2 shadow = ShadowAt(position, normal, spin, false);
     [branch] if (DepthRange.z > .5) {
@@ -156,6 +153,5 @@ float4 main(float2 pixel : VPOS) : COLOR0
         }
     }
 
-    float3 lit = lerp(1, (1 - Shade.x) * ShadeTint.rgb, shadow.x);
-    return float4(lit, shadow.y > 0 ? distance : -distance);
+    return encode(shadow.x, shadow.y > 0);
 }

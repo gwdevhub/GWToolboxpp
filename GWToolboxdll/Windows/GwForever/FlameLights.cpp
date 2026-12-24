@@ -10,9 +10,8 @@ namespace {
     using namespace GwForever;
 
     constexpr float kMergeDistance = 80.f;
-    constexpr float kDrawDistance = 2400.f;
-    constexpr uint32_t kSettleHits = 10;
-    constexpr uint64_t kSettleMs = 1000;
+    constexpr uint32_t kSettleHits = 5;
+    constexpr uint64_t kSettleMs = 250;
     constexpr uint64_t kForgetMs = 30000;
     constexpr uint64_t kVanishMs = 4000;
     constexpr size_t kMaxTracked = 48;
@@ -29,6 +28,7 @@ namespace {
         uint32_t hits = 0;
         float phase = 0.f;
         bool warm = true;
+        uint64_t source = 0;
     };
 
     LightSettings settings;
@@ -130,7 +130,7 @@ namespace {
         const auto& position = source.position;
         for (auto& flame : flames) {
             const auto d = flame.position - position;
-            if (Dot(d, d) > kMergeDistance * kMergeDistance) continue;
+            if (flame.source != source.key || Dot(d, d) > kMergeDistance * kMergeDistance) continue;
             // Particles spread and fade, so a flame's size and strength are smoothed like its position.
             flame.position = flame.position + (position - flame.position) * .1f;
             flame.color = Mix(flame.color, color, .1f);
@@ -142,7 +142,7 @@ namespace {
         }
         if (flames.size() >= kMaxTracked) return;
         const auto phase = std::fmod(std::abs(position.x * .0137f + position.y * .0071f), 6.2831853f);
-        flames.push_back({position, color, source.size, strength, now, now, 1, phase, warm});
+        flames.push_back({position, color, source.size, strength, now, now, 1, phase, warm, source.key});
     }
 
     bool IsSettled(const TrackedFlame& flame) { return flame.hits >= kSettleHits && flame.last_seen - flame.first_seen >= kSettleMs; }
@@ -151,7 +151,7 @@ namespace {
     {
         const auto relative = ZUp(position - camera.eye);
         const auto w = Dot(relative, camera.ahead);
-        return w > 1.f && w < kDrawDistance && std::abs(Dot(relative, camera.right) * camera.scale_x) < w && std::abs(Dot(relative, camera.up) * camera.scale_y) < w;
+        return w > 1.f && w < settings.distance && std::abs(Dot(relative, camera.right) * camera.scale_x) < w && std::abs(Dot(relative, camera.up) * camera.scale_y) < w;
     }
 
     bool IsGone(const TrackedFlame& flame)
@@ -200,7 +200,7 @@ namespace GwForever::FlameLights {
         if (!warm && !source.particle && !IsBlendedGlow(state)) return;
         if (IsBlendedGlow(state)) source.position.z += source.to_middle;
         const auto to_eye = source.position - camera.eye;
-        if (Dot(to_eye, to_eye) > kDrawDistance * kDrawDistance) return;
+        if (Dot(to_eye, to_eye) > settings.distance * settings.distance) return;
         if (!source.carried) {
             Track(source, color, strength, warm);
             return;
@@ -220,12 +220,12 @@ namespace GwForever::FlameLights {
         for (const auto& flame : flames) {
             const auto d = flame.position - camera.eye;
             const auto distance = std::sqrt(Dot(d, d));
-            if (!IsSettled(flame) || distance >= kDrawDistance) continue;
-            const auto fade = 1.f - Saturate((distance - kDrawDistance * .8f) / (kDrawDistance * .2f));
-            out->push_back({flame.position, flame.size, flame.color, flame.strength * fade, true, false, flame.warm, flame.phase});
+            if (!IsSettled(flame) || distance >= settings.distance) continue;
+            const auto fade = DistanceFade(distance, settings.distance);
+            out->push_back({flame.position, flame.size, flame.color, flame.strength * fade, true, false, flame.warm, flame.phase, flame.source});
         }
         std::erase_if(carried, [](const auto& entry) { return now - entry.second.last_seen > kCarriedForgetMs; });
-        for (const auto& [key, flame] : carried) out->push_back({flame.position, flame.size, flame.color, flame.strength, false, true, true, static_cast<float>(key % 628) * .01f});
+        for (const auto& [key, flame] : carried) out->push_back({flame.position, flame.size, flame.color, flame.strength, false, true, true, static_cast<float>(key % 628) * .01f, key});
     }
 
     void Release()

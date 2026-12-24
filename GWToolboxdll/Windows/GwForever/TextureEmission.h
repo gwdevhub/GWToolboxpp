@@ -8,6 +8,8 @@ namespace GwForever {
         Rgb bright;
         float bright_weight = 0.f;
         float lit_strength = 0.f;
+        // The share of the texture at least half as bright as its brightest part: a glow sprite's core, without its faint halo.
+        float core_share = 0.f;
     };
 
     namespace TextureEmission {

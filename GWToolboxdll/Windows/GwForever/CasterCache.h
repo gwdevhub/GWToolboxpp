@@ -13,7 +13,8 @@ namespace GwForever::CasterCache {
 
     void BeginFrame(GW::Constants::MapID map_id);
     [[nodiscard]] bool GetTerrainField(IDirect3DDevice9* device, TerrainField* field);
-    void Draw(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted, float terrain_bias = 0.f, const CasterFilter& animated_elsewhere = {});
+    // A light's own model, such as a fire's logs around its flames, is passed as light_source and casts no shadow from it.
+    void Draw(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted, float terrain_bias = 0.f, const CasterFilter& animated_elsewhere = {}, uint64_t light_source = 0);
     void DrawAnimated(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted);
     void DrawAgents(IDirect3DDevice9* device, const std::array<float, 16>& clip, const MapModels::AgentFilter& wanted);
     // Draws the game's own cloth draw that is about to run, cut out by its bound texture; its vertices are in world space.
