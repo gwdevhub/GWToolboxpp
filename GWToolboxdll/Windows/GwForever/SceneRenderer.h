@@ -14,6 +14,7 @@ namespace GwForever {
         float contrast = 1.f;
         float saturation = 1.f;
         float warmth = 1.f;
+        bool eye_adaptation = true;
     };
 
     enum class RendererStatus : uint8_t { Off, WaitingForWorld, Rendering, OwnSky, Multisampled, DepthUnavailable, DeviceError };

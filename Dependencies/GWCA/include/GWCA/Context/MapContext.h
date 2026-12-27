@@ -20,15 +20,30 @@ namespace GW {
 
     typedef Array<PathingMap> PathingMapArray;
 
+    struct PropTextureCallback {
+        /* +h0000 */ void* context;
+        /* +h0004 */ void* function; // called with one of the prop's model textures, the context and a flag (FUN_0073c450)
+    };
+    static_assert(sizeof(PropTextureCallback) == 0x8, "struct PropTextureCallback has incorrect size");
+
+    // Engine\Map\Props\PrApi.cpp: built and freed whole with the map (FUN_00739530, FUN_00739560 frees 0x228 bytes).
+    // No call removes a single prop: a prop is also listed in animated_props, the space partition and the collision data.
     struct PropsContext {
         /* +h0000 */ uint32_t pad1[0x1b];
         /* +h006C */ Array<TList<PropByType>> propsByType;
         /* +h007C */ uint32_t h007C[0xa];
         /* +h00A4 */ Array<PropModelInfo> propModels;
-        /* +h00B4 */ uint32_t h00B4[0x38];
+        /* +h00B4 */ Array<PropTextureCallback> texture_callbacks; // indexed by MapProp::texture_callback_index
+        /* +h00C4 */ uint32_t h00C4[0x34];
         /* +h0194 */ Array<MapProp*> propArray;
+        /* +h01A4 */ uint32_t h01A4[0xF];
+        /* +h01E0 */ uint32_t animate_pass; // counts PrAnimate's passes over animated_props (FUN_0073c630); each prop it steps keeps the count
+        /* +h01E4 */ Array<MapProp*> animated_props; // stepped each frame by PrAnimate, which builds a prop's model first if it has none
+        /* +h01F4 */ uint32_t h01F4[0xD];
     };
-    static_assert(sizeof(PropsContext) == 0x1A4, "struct PropsContext has incorrect size");
+    static_assert(offsetof(PropsContext, propArray) == 0x194, "struct PropsContext has incorrect layout");
+    static_assert(offsetof(PropsContext, animated_props) == 0x1E4, "struct PropsContext has incorrect layout");
+    static_assert(sizeof(PropsContext) == 0x228, "struct PropsContext has incorrect size");
 
     struct MapStaticData {
         /* +h0000 */ void* vtable;
@@ -319,13 +334,89 @@ namespace GW {
     };
     static_assert(sizeof(MapCubeMapContext) == 0x14, "struct MapCubeMapContext has incorrect size");
 
-    // The map's "Environment" chunk. Only the field below is confirmed.
+    // One set of environment values: the map's defaults, a zone's own, or the blend of the zones around the camera (FUN_00717ac0).
+    // Colours are 0x00RRGGBB unless noted.
+    struct MapEnvironmentValues {
+        /* +h0000 */ uint32_t h0000[5];
+        // +h0014 to +h002B are taken whole from the strongest zone with flag 0x1. They set the tiled cloud layer drawn with the sky (FUN_0071a7c0 loads it, FUN_0071aa40 draws it).
+        /* +h0014 */ uint32_t h0014[2];
+        /* +h001C */ float cloud_layer_variant; // matched against five preset values to pick the layer's second texture
+        /* +h0020 */ float cloud_layer_tiling; // scales the layer's world-anchored texture coordinates, which scroll with the camera
+        /* +h0024 */ uint32_t h0024;
+        /* +h0028 */ void* cloud_layer_texture; // file reference: the tiled clouds, or a canopy in Arborstone; null when the zone has none
+        /* +h002C */ float h002C[3]; // a second fog range, sent to globals with the colour below
+        /* +h0038 */ uint32_t h0038;
+        /* +h003C */ uint32_t fog_color; // the distance fog, so the colour the map fades to at the horizon
+        /* +h0040 */ float fog_start; // world units
+        /* +h0044 */ float fog_end;
+        /* +h0048 */ float h0048[2];
+        /* +h0050 */ uint32_t ambient_color; // the scene light's fill; stays up in caves (0.35 in Ice Tooth Cave)
+        /* +h0054 */ float ambient_intensity;
+        /* +h0058 */ uint32_t sun_color; // the scene light's direct sun; near 1 outdoors, 0.1 in Ice Tooth Cave
+        /* +h005C */ float sun_intensity;
+        /* +h0060 */ float sun_height; // radians; lights the scene, the sun always lies towards -x
+        /* +h0064 */ void* h0064;
+        // The sky dome fades to fog_color by its haze, 0 at the horizon and 1 at the zenith: visibility = haze * skyHazeScale.x + skyHazeScale.y (FUN_0071eeb0).
+        /* +h0068 */ float sky_overlay_opacity; // the overlay layer is drawn at 0.5 + 0.5 * min(this, 0.95)
+        /* +h006C */ float sky_haze_offset; // skyHazeScale.y = -this, the visibility at the horizon
+        /* +h0070 */ float sky_haze_reach; // skyHazeScale.x = 1 / this^2; 0 means no haze
+        /* +h0074 */ void* sky_textures[3]; // file references from the chunk's file table: the panorama, its scrolling clouds, and an optional overlay, such as haze wisps (FUN_0071ec00)
+        /* +h0080 */ Vec2f cloud_scroll; // speeds of the two cloud scrolls; the sky adds them each frame
+        /* +h0088 */ float sun_sprite_size; // 0 when the map draws no sun sprite
+        /* +h008C */ void* sun_sprite_texture;
+        /* +h0090 */ uint32_t h0090[12]; // water settings
+        /* +h00C0 */ uint32_t water_colors[2]; // 0xAARRGGBB
+        /* +h00C8 */ void* water_textures[2];
+        /* +h00D0 */ float wind[4];
+    };
+    static_assert(sizeof(MapEnvironmentValues) == 0xE0, "struct MapEnvironmentValues has incorrect size");
+
+    struct MapSkySelection {
+        uint32_t zone; // index into MapEnvironmentContext::zones, or 0xFFFFFFFF for the map's defaults
+        float weight;
+    };
+
+    // Engine\Map\Environment\EnvSky.cpp: draws the sky dome (FUN_0071eeb0) and advances it each frame (FUN_0071f110).
+    // Pass 1 draws the panorama with its clouds; pass 2, only with a third texture, lays the premultiplied overlay over it.
+    // Pass 1's pixel shader (ps_1_1) samples the panorama at stage 0 and the clouds at stage 1: colour = lerp(panorama * panorama.a, clouds, clouds.a).
+    struct MapEnvironmentSky {
+        /* +h0000 */ uint32_t blend_weights_constants[2]; // "skyBlendWeights0/1", for cross-fading two zones' skies
+        /* +h0008 */ uint32_t selection_key; // the selected zone indices, packed a byte each; a change reloads the textures
+        /* +h000C */ uint32_t cloud_scroll_constants[2]; // "skyCloudScroll1/2"
+        /* +h0014 */ uint32_t has_overlay; // the selected sky has a third texture
+        /* +h0018 */ struct MapEnvironmentContext* environment;
+        /* +h001C */ uint32_t h001C;
+        /* +h0020 */ float far_distance; // the dome's radius
+        /* +h0024 */ uint32_t haze_scale_constant; // "skyHazeScale"
+        /* +h0028 */ uint32_t initialised;
+        /* +h002C */ uint32_t sky_draw; // handle of pass 1
+        /* +h0030 */ uint32_t overlay_draw; // handle of pass 2
+        /* +h0034 */ uint32_t pixel_shaders[4];
+        /* +h0044 */ uint32_t placeholder_texture;
+        /* +h0048 */ uint32_t h0048[9]; // the loaded texture cache
+        /* +h006C */ float cloud_scroll[2]; // current offsets, wrapped at 2 pi
+        /* +h0074 */ Array<MapSkySelection> selection; // at most two
+        /* +h0084 */ uint32_t sun_sprite_draw;
+        /* +h0088 */ uint32_t use_shaders;
+        /* +h008C */ uint32_t vertex_shaders[2];
+    };
+    static_assert(sizeof(MapEnvironmentSky) == 0x94, "struct MapEnvironmentSky has incorrect size");
+
+    // The map's "Environment" chunk.
     struct MapEnvironmentContext {
-        /* +h0000 */ uint32_t h0000[0x5D];
-        /* +h0174 */ float sun_height; // radians, blended between the map's environment zones; lights the scene, the sun always lies towards -x
-        /* +h0178 */ uint32_t h0178[0xC5];
+        /* +h0000 */ uint32_t h0000[0x17];
+        /* +h005C */ void* fireworks; // EnvFireworks.cpp: four textures, a sound and one draw, made on demand through the environment API (FUN_00717720); null when none are running
+        /* +h0060 */ uint32_t h0060[8];
+        /* +h0080 */ MapEnvironmentSky sky;
+        /* +h0114 */ MapEnvironmentValues current; // blended between the zones around the camera
+        /* +h01F4 */ uint32_t h01F4[5];
+        /* +h0208 */ MapEnvironmentValues defaults; // used where no zone applies
+        /* +h02E8 */ uint32_t h02E8[0xC];
+        /* +h0318 */ Array<void*> zones; // each is laid out like MapEnvironmentValues, its flags at +0x10 choosing which groups it sets
+        /* +h0328 */ uint32_t h0328[0x59];
     };
     static_assert(sizeof(MapEnvironmentContext) == 0x48C, "struct MapEnvironmentContext has incorrect size");
+    static_assert(offsetof(MapEnvironmentContext, current) == 0x114, "struct MapEnvironmentContext has incorrect layout");
 
     struct MapOccluder {
         /* +h0000 */ uint32_t h0000;
@@ -451,6 +542,7 @@ namespace GW {
     static_assert(sizeof(MapZoneCluster) == 0x1C, "struct MapZoneCluster has incorrect size");
 
     // The map's "Zones" chunk: the scattered scenery that is not in the props, such as palms and ground clutter.
+    // Its models carry most of a map's own weather, such as Wintersday snow: particle emitters in a grid over the map, built with it.
     struct MapZonesContext {
         /* +h0000 */ uint32_t h0000[0x35];
         /* +h00D4 */ MapZoneLevelGrid levels[5];

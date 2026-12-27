@@ -13,6 +13,8 @@
 #include <Windows/GwForever/FlameLights.h>
 #include <Windows/GwForever/SceneRenderer.h>
 #include <Windows/GwForever/SkyTextures.h>
+#include <Windows/GwForever/GameSky.h>
+#include <Windows/GwForever/SkyOpenness.h>
 #include <Windows/GwForever/Glow.h>
 #include <Windows/GwForever/Gloss.h>
 #include <Windows/GwForever/Lights.h>
@@ -23,9 +25,12 @@
 #include "Shaders/finish_ps.h"
 #include "Shaders/shaft_ps.h"
 #include "Shaders/point_light_ps.h"
+#include "Shaders/small_light_ps.h"
 #include "Shaders/sky_day_clear_ps.h"
 #include "Shaders/sky_day_clouds_ps.h"
 #include "Shaders/sky_night_clear_ps.h"
+#include "Shaders/sky_day_cloud_layer_ps.h"
+#include "Shaders/sky_night_cloud_layer_ps.h"
 #include "Shaders/sky_night_clouds_ps.h"
 
 namespace {
@@ -66,7 +71,6 @@ namespace {
     bool composed = false;
     bool sky_drawn = false;
     bool game_sky_drawn = false;
-    bool sky_replaced = false;
     bool depth_is_ready = false;
     auto status = RendererStatus::Off;
 
@@ -80,16 +84,31 @@ namespace {
     RenderTexture unlit;
     IDirect3DStateBlock9* saved_state = nullptr;
 
-    IDirect3DPixelShader9* sky_shaders[2][2] = {};
+    IDirect3DPixelShader9* sky_light_shaders[2][2] = {};
+    IDirect3DPixelShader9* cloud_layer_shaders[2] = {};
+    // Bound in place of the game's cloud texture, its zero alpha leaves the panorama alone.
+    IDirect3DTexture9* clear_texture = nullptr;
     IDirect3DPixelShader9* finish_shader = nullptr;
     IDirect3DPixelShader9* shaft_shader = nullptr;
     IDirect3DPixelShader9* light_shader = nullptr;
+    IDirect3DPixelShader9* small_light_shader = nullptr;
     RenderTexture shadow_half, point_light, own_light;
     bool point_lights_drawn = false;
     std::vector<PointLight> light_candidates;
+    std::vector<PointLight> small_light_candidates;
+
+    struct SmallLightVertex {
+        float x, y, z, rhw;
+        Float4 light, radiance, shape;
+    };
+    constexpr DWORD kSmallLightFormat = D3DFVF_XYZRHW | D3DFVF_TEX3 | D3DFVF_TEXCOORDSIZE4(0) | D3DFVF_TEXCOORDSIZE4(1) | D3DFVF_TEXCOORDSIZE4(2);
+    std::vector<SmallLightVertex> small_light_quads;
     RECT point_light_bounds{};
 
     EnvironmentSettings environment_settings;
+    // The game's own sky is tinted by the time of day whenever the clock runs.
+    bool game_sky_tinted = false;
+    EnvironmentState game_sky_reference;
     ImageSettings image_settings;
     EnvironmentState environment;
     float highlight_strength = 0.f;
@@ -238,23 +257,23 @@ namespace {
 
     struct SkyConstants {
         Float4 screen, right, up, ahead, light, phase;
-        Float4 horizon, pearl, zenith, local_rim, lamp, source, cloud_base, belt;
-        Float4 air_day, air_night, region_dusk, region_rim;
+        Float4 horizon, source, cloud_base;
         Float4 cloud_drift, cloud_frame, family_a, family_b, cloud_shape;
         Float4 options, night_sky, moon, aurora;
     };
-    static_assert(sizeof(SkyConstants) == 27 * sizeof(Float4));
+    static_assert(sizeof(SkyConstants) == 18 * sizeof(Float4));
 
     struct FinishConstants {
         Float4 screen, right, up, ahead, light, phase;
         Float4 depth_range, tone, mist_day, mist_night, night, shaft, shaft_style, grade, detail, moon, point_lights, point_bounds, point_texel, shade;
+        Float4 shelter;
+        Float4 game_sky_horizon, game_sky_middle, game_sky_zenith;
     };
-    static_assert(sizeof(FinishConstants) == 20 * sizeof(Float4));
+    static_assert(sizeof(FinishConstants) == 24 * sizeof(Float4));
 
     template <typename Constants>
-    void FillView(const CameraBasis& camera, Constants& c)
+    void FillView(const CameraBasis& camera, Constants& c, const EnvironmentState& s = environment)
     {
-        const auto& s = environment;
         c.screen = {1.f / width, 1.f / height, 1.f / camera.scale_x, 1.f / camera.scale_y};
         c.right = Pack(camera.right);
         c.up = Pack(camera.up);
@@ -268,56 +287,47 @@ namespace {
         return 1.f - Smoothstep(0.f, .10f, environment_settings.style_strength) * (1.f - environment.light_visibility);
     }
 
-    SkyConstants BuildSkyConstants(const CameraBasis& camera)
+    struct SkyBands {
+        Rgb horizon, middle, zenith;
+    };
+
+    SkyBands SkyColours(const EnvironmentState& s)
     {
-        const auto& s = environment;
         const auto& settings = environment_settings;
-        const auto& climate = GetClimate(s.profile, s.map_id);
-        const auto& palette = GetSkyPalette(s.profile, s.map_id);
-        const auto& air = GetAirPalette(climate.air);
-        const auto warmth = std::clamp(s.dawn + s.dusk, 0.f, 1.f);
-        const auto twilight = warmth * (1.f - s.night);
+        const auto warmth = Warmth(s);
         const auto overcast = s.cloud_cover;
-        const auto style = settings.style_strength;
-        const auto air_amount = std::clamp((settings.haze ? settings.ambience : 0.f) * (.37f + .20f * warmth + .19f * s.night), 0.f, 1.f);
+        SkyBands bands;
+        bands.horizon = Mix({.77f, .85f, .92f}, {1.f, .64f, .48f}, warmth);
+        bands.horizon = Mix(bands.horizon, {.74f, .78f, .85f}, overcast * .74f);
+        bands.horizon = Mix(bands.horizon, Scale({.066f, .099f, .174f}, .57f + .69f * settings.night_light), s.night);
+        bands.middle = Mix({.625f, .842f, .965f}, {.988f, .648f, .55f}, warmth);
+        bands.middle = Mix(bands.middle, Scale({.049f, .149f, .293f}, .85f + .39f * settings.night_light), s.night);
+        bands.zenith = Mix({.21f, .46f, .74f}, {.23f, .18f, .39f}, warmth);
+        bands.zenith = Mix(bands.zenith, {.008f, .015f, .048f}, s.night);
+        return bands;
+    }
 
-        auto horizon = Mix({.77f, .85f, .92f}, {1.f, .64f, .48f}, warmth);
-        horizon = Mix(horizon, {.74f, .78f, .85f}, overcast * .74f);
-        horizon = Mix(horizon, Scale({.066f, .099f, .174f}, .57f + .69f * settings.night_light), s.night);
-        auto pearl = Mix({.625f, .842f, .965f}, {.988f, .648f, .55f}, warmth);
-        pearl = Mix(pearl, Scale({.049f, .149f, .293f}, .85f + .39f * settings.night_light), s.night);
-
-        const auto daylight = FromHex(palette.daylight), sunset = FromHex(palette.sunset), nocturne = FromHex(palette.nocturne);
-        const auto night_rim = FromHex(palette.night_rim), cloud_base = FromHex(palette.cloud_base);
-        auto zenith = Mix(Mix({.21f, .46f, .74f}, climate.zenith, s.climate_mix), {.23f, .18f, .39f}, warmth);
-        zenith = Mix(zenith, {cloud_base.r * .61f + .012f, cloud_base.g * .39f + .012f, cloud_base.b * .66f + .056f}, s.sky_style * warmth * .79f);
-        zenith = Mix(zenith, Mix({.008f, .015f, .048f}, nocturne, s.sky_style), s.night);
+    SkyConstants BuildSkyConstants(const CameraBasis& camera, const EnvironmentState& s)
+    {
+        const auto& settings = environment_settings;
+        const auto warmth = Warmth(s);
+        const auto overcast = s.cloud_cover;
         const auto source = Mix(Mix({1.f, .96f, .78f}, {1.f, .55f, .24f}, warmth), {.73f, .85f, 1.f}, s.night);
         const auto shaded_cloud = Mix({.455f, .559f, .714f}, {.254f, .218f, .397f}, warmth);
-        const auto day_belt = s.day * (1.f - warmth);
         const auto galaxy_angle = settings.galaxy_angle * .0174532925f;
         const auto& families = s.cloud_families;
 
         SkyConstants c;
-        FillView(camera, c);
-        c.horizon = Pack(horizon, air_amount * (1.f - .48f * overcast));
-        c.pearl = Pack(pearl, style * .54f * (1.f - .57f * overcast));
-        c.zenith = Pack(zenith, style * (1.f - .64f * overcast));
-        c.local_rim = Pack(Mix(Mix(daylight, sunset, warmth), night_rim, s.night), s.sky_style * (.84f - .38f * overcast));
-        c.lamp = Pack(Mix(sunset, night_rim, s.night), .35f + .30f * twilight + .44f * s.night);
+        FillView(camera, c, s);
+        c.horizon = Pack(SkyColours(s).horizon, 0.f);
         c.source = Pack(source, 1.f - s.moon_envelope * (1.f - s.moon_transmission));
-        c.cloud_base = Pack(Mix(shaded_cloud, Scale(cloud_base, 1.f - .425f * warmth), s.sky_style * .74f), std::lerp(1.f, .735f, overcast * overcast));
-        c.belt = {-.085f * day_belt - .014f * s.night, .087f * day_belt + .028f * s.night, .081f * day_belt + .088f * s.night, 0.f};
-        c.air_day = Pack(air.day, 0.f);
-        c.air_night = Pack(air.night, 0.f);
-        c.region_dusk = Pack(sunset, palette.cirrus);
-        c.region_rim = Pack(night_rim, palette.low_glow);
+        c.cloud_base = Pack(shaded_cloud, std::lerp(1.f, .735f, overcast * overcast));
         c.cloud_drift = {s.cloud_x, s.cloud_y, s.cloud_scale, kCloudProjection};
         c.cloud_frame = {s.cloud_frame[0], s.cloud_frame[1], s.cloud_frame[2], s.cloud_frame[3]};
         c.family_a = {families[0], families[1], s.cloud_opacity, s.cloud_light};
         c.family_b = {families[2], families[3], families[4], families[5]};
         c.cloud_shape = {s.cloud_cutoff, s.cloud_inverse_width, s.cloud_thickness, families[6]};
-        c.options = {overcast, s.sky_style, DirectionalWeight(), palette.stars};
+        c.options = {overcast, settings.sun_and_moon ? 1.f : 0.f, DirectionalWeight(), settings.style_strength * (1.f - .64f * overcast)};
         c.night_sky = {settings.stars ? 1.f : 0.f, settings.milky_way ? settings.galaxy_strength : 0.f, std::cos(galaxy_angle), std::sin(galaxy_angle)};
         c.moon = {s.moon_gain, s.moon_transmission, s.moon_envelope, 0.f};
         c.aurora = {s.aurora_gain, s.aurora_seed, s.seconds / 3600.f, 0.f};
@@ -343,7 +353,7 @@ namespace {
         const auto& image = image_settings;
         const auto& climate = GetClimate(s.profile, s.map_id);
         const auto& air = GetAirPalette(climate.air);
-        const auto warmth = std::clamp(s.dawn + s.dusk, 0.f, 1.f);
+        const auto warmth = Warmth(s);
         const auto humidity = std::clamp(std::lerp(.65f, climate.mist, s.climate_mix) * .8f, 0.f, 1.f);
         const auto tone = Mix({1.f, 1.f, 1.f}, Mix({1.09f, .90f, .86f}, {1.12f, .845f, .665f}, s.dusk), warmth);
         const auto haze = settings.haze ? settings.ambience * settings.style_strength : 0.f;
@@ -376,14 +386,26 @@ namespace {
         c.shade = Pack(SunShadows::ShadeColor());
         c.detail = {image.sharpen ? image.sharpen_strength : 0.f, s.cycle ? 1.f : 0.f, image.grade ? 1.f : 0.f, Glow::GetRadiance() ? 1.f : 0.f};
         c.moon = {s.moon_gain, s.moon_transmission, s.moon_envelope, moon_fill};
+        c.shelter = {SkyOpenness::GetSkyShare(), SkyOpenness::GetExposure(), 0.f, 0.f};
+        c.shaft.z *= c.shelter.x;
+        if (game_sky_tinted) {
+            // The game's sky shows the map's own time, so it is tinted by how our sky at this hour differs from ours at that time.
+            const auto now = SkyColours(s), then = SkyColours(game_sky_reference);
+            const auto ratio = [](const Rgb& a, const Rgb& b) { return Rgb{std::min(2.f, a.r / std::max(.001f, b.r)), std::min(2.f, a.g / std::max(.001f, b.g)), std::min(2.f, a.b / std::max(.001f, b.b))}; };
+            c.game_sky_horizon = Pack(ratio(now.horizon, then.horizon), 1.f);
+            c.game_sky_middle = Pack(ratio(now.middle, then.middle), 0.f);
+            c.game_sky_zenith = Pack(ratio(now.zenith, then.zenith), 0.f);
+        }
         return c;
     }
 
     bool EnsureResources(IDirect3DDevice9* device)
     {
-        if (!EnsurePixelShader(device, sky_day_clear_ps, &sky_shaders[0][0]) || !EnsurePixelShader(device, sky_day_clouds_ps, &sky_shaders[0][1]) ||
-            !EnsurePixelShader(device, sky_night_clear_ps, &sky_shaders[1][0]) || !EnsurePixelShader(device, sky_night_clouds_ps, &sky_shaders[1][1]) ||
-            !EnsurePixelShader(device, finish_ps, &finish_shader) || !EnsurePixelShader(device, shaft_ps, &shaft_shader) || !EnsurePixelShader(device, point_light_ps, &light_shader)) {
+        if (!EnsurePixelShader(device, sky_day_clear_ps, &sky_light_shaders[0][0]) || !EnsurePixelShader(device, sky_day_clouds_ps, &sky_light_shaders[0][1]) ||
+            !EnsurePixelShader(device, sky_night_clear_ps, &sky_light_shaders[1][0]) || !EnsurePixelShader(device, sky_night_clouds_ps, &sky_light_shaders[1][1]) ||
+            !EnsurePixelShader(device, sky_day_cloud_layer_ps, &cloud_layer_shaders[0]) || !EnsurePixelShader(device, sky_night_cloud_layer_ps, &cloud_layer_shaders[1]) ||
+            !EnsurePixelShader(device, finish_ps, &finish_shader) || !EnsurePixelShader(device, shaft_ps, &shaft_shader) || !EnsurePixelShader(device, point_light_ps, &light_shader) ||
+            !EnsurePixelShader(device, small_light_ps, &small_light_shader)) {
             return false;
         }
         if (!saved_state && FAILED(device->CreateStateBlock(D3DSBT_ALL, &saved_state))) return false;
@@ -429,14 +451,20 @@ namespace {
         device->SetFVF(kScreenVertexFormat);
     }
 
-    void DrawSky(IDirect3DDevice9* device, const CameraBasis& camera)
+    // Our clouds go right over the game's sky, and its lights over the finished scene.
+    enum class SkyLayer { Clouds, Lights };
+
+    void DrawSky(IDirect3DDevice9* device, const CameraBasis& camera, const SkyLayer layer)
     {
         using SkyTextures::Id;
-        const auto is_night = environment.night > 0.f;
+        // Clouds over the game's sky are lit at the map's own time, as its panorama is, so the finish takes both to the hour alike.
+        const auto& state = layer == SkyLayer::Clouds ? game_sky_reference : environment;
+        const auto is_night = state.night > 0.f;
         const auto cloud_sheet = environment_settings.clouds ? SkyTextures::Get(device, Id::Clouds) : nullptr;
         const auto cloud_variants = environment_settings.clouds ? SkyTextures::Get(device, Id::CloudVariants) : nullptr;
         const auto has_clouds = cloud_sheet && cloud_variants;
-        auto constants = BuildSkyConstants(camera);
+        if (layer == SkyLayer::Clouds && !has_clouds) return;
+        auto constants = BuildSkyConstants(camera, state);
         BindTexture(device, 0, cloud_sheet, D3DTEXF_LINEAR, D3DTADDRESS_WRAP, D3DTADDRESS_WRAP);
         BindTexture(device, 1, cloud_variants, D3DTEXF_LINEAR, D3DTADDRESS_WRAP, D3DTADDRESS_WRAP);
         if (is_night) {
@@ -450,7 +478,9 @@ namespace {
         device->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
         device->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
         device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-        device->SetPixelShader(sky_shaders[is_night][has_clouds]);
+        device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+        device->SetRenderState(D3DRS_DESTBLEND, layer == SkyLayer::Clouds ? D3DBLEND_INVSRCALPHA : D3DBLEND_ONE);
+        device->SetPixelShader(layer == SkyLayer::Clouds ? cloud_layer_shaders[is_night] : sky_light_shaders[is_night][has_clouds]);
         device->SetPixelShaderConstantF(0, &constants.screen.x, sizeof(constants) / sizeof(Float4));
         DrawFullscreen(device, 1.f);
     }
@@ -464,22 +494,19 @@ namespace {
 
     bool ProjectLightBounds(const CameraBasis& camera, const Vector3& center, const float radius, RECT* out)
     {
-        auto left = 1.f, top = 1.f, right = -1.f, bottom = -1.f;
-        for (auto corner = 0; corner < 8; ++corner) {
-            const Vector3 offset = {corner & 1 ? radius : -radius, corner & 2 ? radius : -radius, corner & 4 ? radius : -radius};
-            const auto p = center + offset;
-            const auto w = Dot(p, camera.ahead);
-            if (w < GameWorldCompositor::kZNear) {
-                left = top = -1.f;
-                right = bottom = 1.f;
-                break;
-            }
-            const auto x = Dot(p, camera.right) * camera.scale_x / w;
-            const auto y = Dot(p, camera.up) * camera.scale_y / w;
-            left = std::min(left, x);
-            right = std::max(right, x);
-            top = std::min(top, y);
-            bottom = std::max(bottom, y);
+        if (!SphereInView(camera, center, radius, GameWorldCompositor::kZNear)) return false;
+        const auto w = Dot(center, camera.ahead);
+        auto left = -1.f, top = -1.f, right = 1.f, bottom = 1.f;
+        // The sphere's tangents through the eye bound it on screen exactly; one reaching behind the near plane may cover it all.
+        if (w - radius > GameWorldCompositor::kZNear) {
+            const auto bound = [&](const float a, const float scale, float* low, float* high) {
+                const auto spread = radius * std::sqrt(a * a + w * w - radius * radius);
+                const auto depth = w * w - radius * radius;
+                *low = (a * w - spread) / depth * scale;
+                *high = (a * w + spread) / depth * scale;
+            };
+            bound(Dot(center, camera.right), camera.scale_x, &left, &right);
+            bound(Dot(center, camera.up), camera.scale_y, &top, &bottom);
         }
         if (right <= -1.f || left >= 1.f || bottom <= -1.f || top >= 1.f) return false;
         const auto to_pixels = [](const float ndc, const UINT size) { return static_cast<LONG>(std::clamp((ndc * .5f + .5f) * size, 0.f, static_cast<float>(size))); };
@@ -492,10 +519,10 @@ namespace {
     bool DrawLights(IDirect3DDevice9* device, const CameraBasis& camera)
     {
         auto& lights = light_candidates;
-        Lights::Collect(&lights);
+        Lights::Collect(&lights, &small_light_candidates);
         const auto count = lights.size();
         SunShadows::PrepareLightShadows(device, lights.data(), count);
-        if (!count) return false;
+        if (!count && small_light_candidates.empty()) return false;
         constexpr auto z_near = GameWorldCompositor::kZNear;
         constexpr auto z_far = GameWorldCompositor::kZFar;
         constexpr auto depth_scale = z_far / (z_far - z_near);
@@ -521,6 +548,24 @@ namespace {
         const auto to_half = [](const RECT& r) {
             return RECT{r.left / 2, r.top / 2, std::min<LONG>(r.right / 2 + 2, static_cast<LONG>(point_light.width)), std::min<LONG>(r.bottom / 2 + 2, static_cast<LONG>(point_light.height))};
         };
+        small_light_quads.clear();
+        for (const auto& light : small_light_candidates) {
+            if (small_light_quads.size() >= kMaxSmallLights * 6) break;
+            const auto center = ZUp(light.position - camera.eye);
+            RECT bound;
+            if (!ProjectLightBounds(camera, center, light.radius, &bound)) continue;
+            all = {std::min(all.left, bound.left), std::min(all.top, bound.top), std::max(all.right, bound.right), std::max(all.bottom, bound.bottom)};
+            const auto half = to_half(bound);
+            const auto left = static_cast<float>(half.left) - .5f, top = static_cast<float>(half.top) - .5f;
+            const auto right = static_cast<float>(half.right) - .5f, bottom = static_cast<float>(half.bottom) - .5f;
+            const SmallLightVertex corner = {0.f, 0.f, 0.f, 1.f, Pack(center, light.radius), Pack(light.color, light.gain), {light.wrap, light.body, 0.f, 0.f}};
+            const std::array<std::pair<float, float>, 6> corners = {{{left, top}, {right, top}, {left, bottom}, {left, bottom}, {right, top}, {right, bottom}}};
+            for (const auto& [x, y] : corners) {
+                small_light_quads.push_back(corner);
+                small_light_quads.back().x = x;
+                small_light_quads.back().y = y;
+            }
+        }
         IDirect3DSurface9* mask = nullptr;
         // Lights go to their own target and the finish adds them, so the light mask is not read back and rewritten.
         if (point_light.surface && own_light.surface && all.right > all.left && SUCCEEDED(device->GetRenderTarget(0, &mask)) && SUCCEEDED(device->SetRenderTarget(0, point_light.surface))) {
@@ -550,6 +595,15 @@ namespace {
             DrawFullscreen(device, 0.f);
         }
         device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+        if (point_lights_drawn && !small_light_quads.empty()) {
+            const Float4 detail = {gloss ? highlight_strength : 0.f, kPointLightScale, 0.f, 0.f};
+            device->SetPixelShader(small_light_shader);
+            device->SetPixelShaderConstantF(0, &c.screen.x, 7);
+            device->SetPixelShaderConstantF(7, &detail.x, 1);
+            device->SetFVF(kSmallLightFormat);
+            draw_up.original(device, D3DPT_TRIANGLELIST, static_cast<UINT>(small_light_quads.size() / 3), small_light_quads.data(), sizeof(SmallLightVertex));
+            device->SetFVF(kScreenVertexFormat);
+        }
         device->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
         device->SetTexture(3, nullptr);
         device->SetRenderTarget(1, nullptr);
@@ -571,6 +625,7 @@ namespace {
         own_light.Create(device, (width + 1) / 2, (height + 1) / 2, D3DUSAGE_RENDERTARGET, D3DFMT_R16F);
         shadow_half.Create(device, (width + 1) / 2, (height + 1) / 2, D3DUSAGE_RENDERTARGET, D3DFMT_R16F);
         point_lights_drawn = false;
+        SkyOpenness::Measure(device, {environment.light_direction.r, environment.light_direction.g, environment.light_direction.b});
         IDirect3DSurface9* scene = nullptr;
         if (FAILED(device->GetRenderTarget(0, &scene))) return false;
         if (FAILED(device->StretchRect(scene, nullptr, unlit.surface, nullptr, D3DTEXF_NONE))) {
@@ -643,15 +698,14 @@ namespace {
     void DrawSkyAfterGameSky(IDirect3DDevice9* device)
     {
         sky_drawn = true;
-        if (!environment.active || !environment.cycle || !environment_settings.sky || !UseDrawnCamera()) return;
+        if (!game_sky_tinted || !environment_settings.clouds || !UseDrawnCamera()) return;
         if (!EnsureResources(device) || FAILED(saved_state->Capture())) return;
         rendering = true;
         IDirect3DSurface9* game_depth = nullptr;
         get_depth.original(device, &game_depth);
         SetPassStates(device);
         set_depth.original(device, scene_depth->surface);
-        DrawSky(device, frame_camera);
-        sky_replaced = true;
+        DrawSky(device, frame_camera, SkyLayer::Clouds);
         for (auto stage = 0u; stage < 4; ++stage) device->SetTexture(stage, nullptr);
         saved_state->Apply();
         set_depth.original(device, game_depth);
@@ -674,14 +728,14 @@ namespace {
         IDirect3DSurface9* game_depth = nullptr;
         get_depth.original(device, &game_depth);
         SetPassStates(device);
-        if (!sky_drawn && environment_settings.sky && environment.cycle) {
-            set_depth.original(device, scene_depth->surface);
-            DrawSky(device, camera);
-        }
         set_depth.original(device, nullptr);
         auto shadowed = false;
         const auto copied = LightScene(device, camera, &shadowed);
         DrawFinish(device, camera, copied, shadowed, Glow::Blur(device));
+        if (game_sky_tinted && (environment.night > 0.f || environment_settings.sun_and_moon)) {
+            set_depth.original(device, scene_depth->surface);
+            DrawSky(device, camera, SkyLayer::Lights);
+        }
         for (auto stage = 0u; stage < 9; ++stage) device->SetTexture(stage, nullptr);
         saved_state->Apply();
         set_depth.original(device, game_depth);
@@ -729,14 +783,28 @@ namespace {
         for (size_t i = 0; i < kStates.size(); ++i) device->SetRenderState(kStates[i], saved[i]);
     }
 
+    bool EnsureClearTexture(IDirect3DDevice9* device)
+    {
+        if (clear_texture) return true;
+        if (FAILED(device->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &clear_texture, nullptr))) return false;
+        D3DLOCKED_RECT lock{};
+        if (SUCCEEDED(clear_texture->LockRect(0, &lock, nullptr, 0))) {
+            *static_cast<uint32_t*>(lock.pBits) = 0;
+            clear_texture->UnlockRect(0);
+        }
+        return true;
+    }
+
     template <typename Call>
     HRESULT RunDraw(IDirect3DDevice9* device, const DrawBatch& batch, Call&& call)
     {
         GW::Hook::EnterHook();
-        auto hide_depth = false;
         auto is_water = false;
         auto skip = false;
         auto glow = false;
+        auto lamps = false;
+        auto clear_map_clouds = false;
+        IDirect3DBaseTexture9* map_clouds = nullptr;
         auto marker = false;
         auto gloss = false;
         auto soft_cutout = false;
@@ -744,21 +812,24 @@ namespace {
         IDirect3DPixelShader9* game_pixel_shader = nullptr;
         IDirect3DPixelShader9* unshadowed = nullptr;
         if (enabled && resources_ready && !composed && !rendering) {
+            MapModels::BeginDraw(device);
             DWORD depth_test = D3DZB_TRUE;
             device->GetRenderState(D3DRS_ZENABLE, &depth_test);
             if (depth_test) {
                 const auto state = DrawSetup::Read(device);
                 const auto depth_bound = IsWorldDepthBound(device);
                 if (!world_drawn && depth_is_ready && depth_bound) world_drawn = true;
-                hide_depth = world_drawn && environment.cycle && environment_settings.sky && state.Additive() && state.writes_depth;
-                is_water = world_drawn && WaterMaterial::Bind(device);
-                const auto agent_draw = world_drawn && !is_water && depth_bound && MapModels::ObserveDraw(device, state);
-                const auto emissive = agent_draw && state.Additive();
                 // With SSAO on the game draws the world into a target of its own, so the world is told by its depth, not the back buffer.
                 const auto drawing_world = depth_bound && IsDrawingAtScreenSize(device);
-                marker = drawing_world && !is_water && !agent_draw && ((world_drawn && MapModels::CurrentDrawIsMarker()) || IsInterfaceInWorld(device));
-                glow = (world_drawn || marker) && !is_water && Glow::Wants(device, state, width, height, emissive, marker) && (emissive ? IsDrawingAtScreenSize(device) : drawing_world);
-                gloss = world_drawn && !is_water && Gloss::Wants(device) && drawing_world;
+                const auto map_part = MapModels::CurrentDrawIsMapPart();
+                device->GetPixelShader(&game_pixel_shader);
+                is_water = world_drawn && WaterMaterial::Bind(device, game_pixel_shader);
+                const auto agent_draw = world_drawn && !is_water && depth_bound && MapModels::ObserveDraw(device, state);
+                const auto emissive = agent_draw && state.Additive();
+                marker = drawing_world && !is_water && !agent_draw && !map_part && ((world_drawn && MapModels::CurrentDrawIsMarker()) || IsInterfaceInWorld(device));
+                lamps = drawing_world && world_drawn && !is_water && !agent_draw && MapModels::CurrentDrawHasLamps(device, game_pixel_shader);
+                glow = (world_drawn || marker) && !is_water && drawing_world && Glow::Wants(device, state, width, height, emissive, marker, lamps);
+                gloss = world_drawn && !is_water && drawing_world && Gloss::Wants(device, game_pixel_shader);
                 if (world_drawn && !is_water) {
                     if (!agent_draw && depth_bound) EffectLights::Observe(device, state);
                     FlameLights::Observe(device, state, batch, width, height);
@@ -767,18 +838,22 @@ namespace {
                     SunShadows::Observe(device, depth_bound);
                     if (Vector3 cloth; depth_bound && MapModels::CurrentCloth(device, state, batch, &cloth, &worn_cloth)) SunShadows::DrawCloth(device, batch, cloth, worn_cloth);
                     rendering = false;
-                    auto late_game_sky = false;
-                    if (depth_bound && IsDrawingAtScreenSize(device)) {
-                        const auto game_sky = !state.writes_depth && MapModels::CurrentDrawIsSky(frame_camera.eye);
-                        // The game's cloud layer can follow a draw that is not sky, after ours is already in place.
-                        if (sky_drawn) late_game_sky = sky_replaced && game_sky;
-                        else if (game_sky) game_sky_drawn = true;
-                        else if (game_sky_drawn) DrawSkyAfterGameSky(device);
+                    auto hidden_layer = false;
+                    if (drawing_world) {
+                        const auto game_sky = !state.writes_depth && !map_part && MapModels::CurrentDrawIsSky(frame_camera.eye);
+                        const auto canopy = game_sky && state.blends && GameSky::ObserveSkyLayer(device);
+                        // Custom clouds stand in for the map's own, so they hide them the same way the setting does.
+                        const auto hides_map_clouds = !environment_settings.map_clouds || environment_settings.clouds;
+                        const auto kept_sky_layer = game_sky && state.blends && (canopy ? environment_settings.map_canopy : !hides_map_clouds);
+                        hidden_layer = game_sky && state.blends && !kept_sky_layer;
+                        clear_map_clouds = game_sky && !state.blends && hides_map_clouds && EnsureClearTexture(device);
+                        // Our clouds go under the map's kept layers, and otherwise after the last draw of the game's sky.
+                        if (!sky_drawn && (kept_sky_layer || (!game_sky && game_sky_drawn))) DrawSkyAfterGameSky(device);
+                        game_sky_drawn = game_sky_drawn || game_sky;
                     }
-                    skip = SunShadows::HidesNativeShadow(state) || late_game_sky;
+                    skip = SunShadows::HidesNativeShadow(state) || hidden_layer;
                     cutout_reference = state.alpha_reference;
                     soft_cutout = !skip && !agent_draw && state.blends && state.writes_depth && state.alpha_test && state.source == D3DBLEND_SRCALPHA && (cutout_reference & 0xff) < 64;
-                    device->GetPixelShader(&game_pixel_shader);
                     unshadowed = skip ? nullptr : SunShadows::TerrainWithoutBakedShadow(device, game_pixel_shader);
                 }
             }
@@ -790,11 +865,18 @@ namespace {
                 glow = Glow::Wants(device, DrawSetup::Read(device), width, height, false, true);
             }
         }
-        if (hide_depth) device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
         if (unshadowed) device->SetPixelShader(unshadowed);
         // Grass blends with an alpha reference near zero, so its faint edges would carry its depth into the shadow pass.
         if (soft_cutout) device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+        if (clear_map_clouds) {
+            device->GetTexture(1, &map_clouds);
+            device->SetTexture(1, clear_texture);
+        }
         const auto result = skip ? D3D_OK : call();
+        if (clear_map_clouds) {
+            device->SetTexture(1, map_clouds);
+            ReleaseObject(map_clouds);
+        }
         if (soft_cutout) {
             DWORD color_writes = 0xf;
             device->GetRenderState(D3DRS_COLORWRITEENABLE, &color_writes);
@@ -811,7 +893,7 @@ namespace {
         if (is_water && SUCCEEDED(result) && SunShadows::IsActive()) DrawWaterDepth(device, call);
         if (glow && SUCCEEDED(result)) {
             rendering = true;
-            Glow::Capture(device, width, height, [&] { call(); }, marker);
+            Glow::Capture(device, width, height, [&] { call(); }, marker, lamps);
             rendering = false;
         }
         if (gloss && SUCCEEDED(result)) {
@@ -822,7 +904,6 @@ namespace {
         if (unshadowed) device->SetPixelShader(game_pixel_shader);
         if (game_pixel_shader) game_pixel_shader->Release();
         if (is_water) WaterMaterial::Unbind(device);
-        if (hide_depth) device->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
         GW::Hook::LeaveHook();
         return result;
     }
@@ -925,16 +1006,20 @@ namespace {
     void ReleaseEverything()
     {
         ReleaseDeviceResources();
+        SkyOpenness::ReleaseDeviceResources();
         SkyTextures::ReleaseTextures();
         WaterMaterial::Release();
         SunShadows::Release();
         Lights::Release();
-        for (auto& row : sky_shaders) {
+        for (auto& row : sky_light_shaders) {
             for (auto& shader : row) ReleaseObject(shader);
         }
+        for (auto& shader : cloud_layer_shaders) ReleaseObject(shader);
+        ReleaseObject(clear_texture);
         ReleaseObject(finish_shader);
         ReleaseObject(shaft_shader);
         ReleaseObject(light_shader);
+        ReleaseObject(small_light_shader);
     }
 
     bool CreateHooks(IDirect3DDevice9* device)
@@ -992,15 +1077,27 @@ namespace GwForever::SceneRenderer {
         was_in_world = in_world;
         if (!in_world) status = RendererStatus::WaitingForWorld;
         environment = in_world ? EvaluateEnvironment(environment_settings, GW::Map::GetMapID()) : EnvironmentState{};
+        game_sky_tinted = environment.cycle;
+        if (game_sky_tinted) {
+            auto map_time = environment_settings;
+            map_time.change_time = map_time.place_sun = false;
+            map_time.sun_and_moon = true;
+            game_sky_reference = EvaluateEnvironment(map_time, environment.map_id);
+            game_sky_reference.cloud_cover = environment.cloud_cover;
+        }
         WaterMaterial::BeginFrame(water, environment);
         frame_camera_valid = ReadCamera(width, height, &frame_camera);
         const auto& camera = frame_camera;
         const auto has_camera = frame_camera_valid;
+        const auto warmth = Warmth(environment);
+        const auto outdoor_level = std::lerp(std::lerp(1.f, .7f, warmth), .18f, Saturate(environment.night));
+        SkyOpenness::BeginFrame(environment.map_id, environment.active, outdoor_level, image_settings.eye_adaptation);
         Lights::BeginFrame(lights, environment, has_camera ? &camera : nullptr);
         Glow::BeginFrame(lights, environment.active && lights.enabled);
         highlight_strength = lights.highlights;
         Gloss::BeginFrame(environment.active && highlight_strength > 0.f);
         SunShadows::BeginFrame(shadows, environment, has_camera ? &camera : nullptr);
+        GameSky::BeginFrame(environment.map_id);
         // Entering a map and turning the effects on load the same way: every target and every caster at once, before the first effect.
         if (environment.active && (!resources_ready || entered_world)) {
             const auto device = GW::Render::GetDevice();
@@ -1013,7 +1110,7 @@ namespace GwForever::SceneRenderer {
             else was_in_world = false;
         }
         composed = !in_world;
-        sky_drawn = game_sky_drawn = sky_replaced = false;
+        sky_drawn = game_sky_drawn = false;
     }
 
     void OnDeviceReset(IDirect3DDevice9* device)
@@ -1021,6 +1118,7 @@ namespace GwForever::SceneRenderer {
         if (enabled) RestoreGameDepth(device);
         ReleaseDeviceResources();
         SunShadows::ReleaseDeviceResources();
+        SkyOpenness::ReleaseDeviceResources();
         composed = true;
     }
 

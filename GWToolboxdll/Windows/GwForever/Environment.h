@@ -3,21 +3,23 @@
 #include <Windows/GwForever/Climate.h>
 
 namespace GwForever {
-    enum class ClockMode : int { System, Cycle, Fixed, Count };
+    enum class ClockMode : int { System, Cycle, Fixed, Map, Count };
     enum class CloudKind : int { Automatic, Cumulus, Cirrus, Stratus, Altocumulus, Lenticular, Cumulonimbus, Altostratus, Count };
     enum class AuroraMode : int { Automatic, Always, Never, Count };
 
     constexpr size_t kCloudFamilyCount = static_cast<size_t>(CloudKind::Count) - 1;
 
     struct EnvironmentSettings {
-        bool sky = true;
         bool clouds = true;
+        bool sun_and_moon = true;
+        bool map_canopy = true;
+        bool map_clouds = true;
         bool stars = true;
         bool milky_way = true;
         bool moonlight = true;
         bool haze = true;
         bool change_time = true;
-        int clock_mode = static_cast<int>(ClockMode::Cycle);
+        int clock_mode = static_cast<int>(ClockMode::Map);
         float cycle_minutes = 180.f;
         float cycle_offset_hours = 0.f;
         float fixed_hour = 13.f;
@@ -28,7 +30,6 @@ namespace GwForever {
         int cloud_kind = static_cast<int>(CloudKind::Automatic);
         int aurora_mode = static_cast<int>(AuroraMode::Automatic);
         float cloud_speed = 1.f;
-        float sky_style = .88f;
         float style_strength = .85f;
         float ambience = .30f;
         float sun_rays = .75f;
@@ -56,7 +57,7 @@ namespace GwForever {
         float cloud_scale = 1.f;
         float cloud_x = 0.f, cloud_y = 0.f;
         std::array<float, 4> cloud_frame = {1.f, 0.f, 0.f, 1.f};
-        float climate_mix = 0.f, sky_style = 0.f;
+        float climate_mix = 0.f;
         float ray_gain = 0.f, sun_gain = 0.f;
         float moon_gain = 0.f, moon_transmission = 1.f, moon_envelope = 0.f;
         float aurora_gain = 0.f, aurora_seed = 0.f;
@@ -67,6 +68,7 @@ namespace GwForever {
 
     const char* GetCloudKindName(CloudKind kind);
 
+    inline float Warmth(const EnvironmentState& state) { return Saturate(state.dawn + state.dusk); }
     void SetClock(EnvironmentSettings& settings, ClockMode mode, float hour);
     EnvironmentState EvaluateEnvironment(const EnvironmentSettings& settings, GW::Constants::MapID map_id);
     [[nodiscard]] bool AuroraPossible(const EnvironmentSettings& settings, GW::Constants::MapID map_id);

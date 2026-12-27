@@ -27,16 +27,11 @@ namespace GwForever::Gloss {
         return false;
     }
 
-    bool Wants(IDirect3DDevice9* device)
+    bool Wants(IDirect3DDevice9* device, IDirect3DPixelShader9* shader)
     {
         if (!active || failed) return false;
-        IDirect3DPixelShader9* shader = nullptr;
-        device->GetPixelShader(&shader);
-        if (shader) {
-            shader->Release();
-            return false;
-        }
-        // The game lays a reflection over shiny parts in a later stage, scaled by the base texture's alpha.
+        if (shader) return false;
+        // The game lays a reflection over shiny parts in a later stage, scaled by the base texture's alpha; it leaves the stage out of some draws of the same part.
         for (DWORD stage = 1; stage < 3; ++stage) {
             DWORD operation = D3DTOP_DISABLE, argument = 0;
             device->GetTextureStageState(stage, D3DTSS_COLOROP, &operation);

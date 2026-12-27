@@ -24,6 +24,10 @@ float4 PointLights : register(c16);
 float4 PointBounds : register(c17);
 float4 PointTexel : register(c18);
 float4 ShadeColor : register(c19);
+float4 Shelter : register(c20);
+float4 GameSkyHorizon : register(c21);
+float4 GameSkyMiddle : register(c22);
+float4 GameSkyZenith : register(c23);
 
 float luminance(float3 c)
 {
@@ -180,7 +184,7 @@ float3 applyHaze(float3 c, float3 ray, float height, float dist, float warmth, f
     float3 moonMist = MistNight.rgb + saturate(1.82 * Moon.x) * float3(.060, .119, .121) * (.35 + .65 * backlight);
     float3 scattered = lerp(lerp(MistDay.rgb, evening, warmth), moonMist, night);
     float veil = lower * (.34 + .24 * night + .19 * warmth) + farAir * lowAir * MistNight.w;
-    float amount = saturate(Night.w * MistDay.w * veil * (.93 + .47 * backlight));
+    float amount = saturate(Night.w * MistDay.w * veil * (.93 + .47 * backlight)) * Shelter.x;
     veiled = amount;
     return lerp(c, scattered, amount * smoothstep(0, .09, luminance(c)));
 }
@@ -237,8 +241,10 @@ float4 main(float2 pixel : VPOS) : COLOR0
 
     float sky = step(SkyDepth, depth);
     float dist = min(60000, length(position));
-    float warmth = saturate(Phase.x + Phase.z);
-    float night = Phase.w;
+    // Under a roof the time of day reaches nothing: the game's own cave lighting is what an eye used to the dark sees.
+    float warmth = saturate(Phase.x + Phase.z) * Shelter.x;
+    float night = Phase.w * Shelter.x;
+    float overcast = Night.y * Shelter.x;
 
     float3 unlit = readScene(uv);
     float3 c = unlit;
@@ -253,6 +259,10 @@ float4 main(float2 pixel : VPOS) : COLOR0
         float4 radiance = tex2Dlod(Radiance, float4(uv, 0, 0));
         flame = radiance.rgb;
         marker = radiance.a;
+        // A lamp prop marks itself with faint pure blue, as much as it covers the pixel, so its own lights leave it dark.
+        float lampProp = flame.r + flame.g == 0 && flame.b < 8.5 / 255 ? saturate(flame.b * 255 / 8) : 0;
+        pointSample *= 1 - lampProp;
+        pointLight = pointSample.rgb;
     }
     [branch] if (Detail.x > 0) c = lerp(sharpen(c, uv), c, sky);
     [branch] if (PointLights.z > .5) c = saturate(c * lightAt(uv, mask, dist, flame));
@@ -265,9 +275,10 @@ float4 main(float2 pixel : VPOS) : COLOR0
     [branch] if (sky < .5 && Detail.y > .5)
     {
         float3 original = c;
-        float3 lit = c * Tone.rgb * Tone.w;
-        lit = lerp(lit, luminance(c) * float3(.90, .958, 1), .29 * Night.y) * (1 - .18 * Night.y);
-        float3 added = pointAdded * Tone.rgb * Tone.w;
+        float3 tone = lerp(1, Tone.rgb * Tone.w, Shelter.x);
+        float3 lit = c * tone;
+        lit = lerp(lit, luminance(c) * float3(.90, .958, 1), .29 * overcast) * (1 - .18 * overcast);
+        float3 added = pointAdded * tone;
         [branch] if (night > 0) {
             float3 dark = nightLook(c, ray, normal, smoothness, dist, lampLit(c, pointLight, flame));
             // Night's grey-blue is the eye losing colour in the dark; where a light is strong enough, colour comes back.
@@ -282,14 +293,22 @@ float4 main(float2 pixel : VPOS) : COLOR0
         float emitted = saturate(luminance(flame) * 3);
         c = lerp(hazed, original, emitted);
     }
-    else c = withPointLight(c, pointAdded);
+    else {
+        [branch] if (sky > .5 && GameSkyHorizon.w > .5) {
+            float height = saturate(ray.z);
+            float3 tint = lerp(lerp(GameSkyHorizon.rgb, GameSkyMiddle.rgb, smoothstep(0, .35, height)), GameSkyZenith.rgb, smoothstep(.35, .8, height));
+            // Glows drawn over the sky keep their own brightness.
+            c *= lerp(lerp(1, tint, Shelter.x), 1, saturate(luminance(flame) * 3));
+        }
+        c = withPointLight(c, pointAdded);
+    }
     [branch] if (PointLights.w > 0 && sky < .5) {
         float gloss = tex2Dlod(Gloss, float4(uv, 0, 0)).r;
         [branch] if (gloss > 0) {
             float3 tint = pointLight / max(.001, max(pointLight.r, max(pointLight.g, pointLight.b)));
             float sunlit = smoothstep(.55, .95, luminance(lerp(1, ShadeColor.rgb, shadeOf(mask))));
             float glint = pow(saturate(dot(reflect(ray, normal), Light.xyz)), 16) * sunlit * 1.5;
-            float3 skyLight = lerp(float3(1, .95, .85) * Light.w * (1 - night), float3(.55, .72, 1) * saturate(Moon.x * 2), night);
+            float3 skyLight = lerp(float3(1, .95, .85) * Light.w * (1 - night), float3(.55, .72, 1) * saturate(Moon.x * 2), night) * Shelter.x;
             c += gloss * PointLights.w * (pointSample.a * tint + glint * skyLight);
         }
     }
@@ -297,6 +316,9 @@ float4 main(float2 pixel : VPOS) : COLOR0
     // A light brightens its own mesh only as far as the game drew it.
     c = lerp(c, min(c, unlit), own);
     [branch] if (Shaft.z > 0) c = lightShafts(c, uv, ray, dist, sky);
+    c = saturate(c);
+    // Brighter than adapted rolls off towards white instead of clipping, the glare of stepping out into daylight.
+    c = Shelter.y > 1 ? c * Shelter.y / (1 + (Shelter.y - 1) * c) : c * Shelter.y;
     [branch] if (Detail.z > .5) c = grade(c);
     return float4(saturate(c), 1);
 }

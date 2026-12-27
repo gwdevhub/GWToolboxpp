@@ -61,6 +61,9 @@ public:
 
     static IDirect3DTexture9** LoadItemImage(uint32_t model_file_id, const GW::DyeInfo& dye = {}, bool* failed_out = nullptr);
 
+    // Decodes the texture for file_id to A8R8G8B8 rows, top to bottom; blocks on the dat read, so call it off the render thread.
+    static bool DecodeTexture(uint32_t file_id, std::vector<uint32_t>* argb, uint32_t* width, uint32_t* height);
+
     // Decodes the texture for file_id from the dat and writes it to disk (format chosen by extension).
     static void SaveTextureFromFileIdToFile(uint32_t file_id, const std::filesystem::path& file_path);
 

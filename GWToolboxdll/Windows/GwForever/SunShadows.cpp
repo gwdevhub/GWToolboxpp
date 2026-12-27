@@ -8,6 +8,7 @@
 #include <Windows/GwForever/CasterCache.h>
 #include <Windows/GwForever/D3DResources.h>
 #include <Windows/GwForever/MapModels.h>
+#include <Windows/GwForever/SkyOpenness.h>
 #include <Windows/GwForever/SunShadows.h>
 
 #include "Shaders/sun_shadow_ps.h"
@@ -85,6 +86,7 @@ namespace {
     bool drawn_camera_valid = false;
     uint32_t map_generation = 0, light_map_generation = 0, far_generation = 0;
     bool far_valid = false, far_pending = false;
+    bool drawn_roofed = false;
     bool world_valid = false, world_pending = false, character_fitted = false, character_valid = false, sway_valid = false;
     uint32_t cloth_drawn = 0;
     bool sway_cleared = false;
@@ -276,36 +278,15 @@ namespace {
     // The game streams geometry through dynamic buffers, so a caster can only be drawn while the game's own draw is current.
     class MapDraw {
     public:
-        MapDraw(IDirect3DDevice9* device, const ShadowMap& map, const float bias)
-            : device(device)
+        MapDraw(IDirect3DDevice9* device, const ShadowMap& map, const float bias, const DWORD cull = D3DCULL_NONE)
+            : device(device), scope(device, map.color, map.surface, kStates, std::array<DWORD, std::size(kStates)>{D3DZB_TRUE, TRUE, D3DCMP_LESSEQUAL, 0, cull, FALSE, FALSE, 0, std::bit_cast<DWORD>(1.5f), std::bit_cast<DWORD>(bias)})
         {
-            for (size_t i = 0; i < saved.size(); ++i) device->GetRenderState(kStates[i], &saved[i]);
-            device->GetRenderTarget(0, &target);
-            device->GetDepthStencilSurface(&depth);
-            device->GetViewport(&viewport);
-            device->GetScissorRect(&scissor);
-            device->GetVertexShaderConstantF(0, game_clip.data(), 4);
-            device->SetRenderTarget(0, map.color);
-            device->SetDepthStencilSurface(map.surface);
-            const DWORD values[] = {D3DZB_TRUE, TRUE, D3DCMP_LESSEQUAL, 0, D3DCULL_NONE, FALSE, FALSE, 0, std::bit_cast<DWORD>(1.5f), std::bit_cast<DWORD>(bias)};
-            for (size_t i = 0; i < saved.size(); ++i) device->SetRenderState(kStates[i], values[i]);
             // Grass blends with a near-zero alpha reference; as a shadow that makes the whole card solid.
             device->GetRenderState(D3DRS_ALPHAREF, &game_alpha_ref);
             device->SetRenderState(D3DRS_ALPHAREF, std::max<DWORD>(game_alpha_ref & 0xff, 128));
         }
 
-        ~MapDraw()
-        {
-            device->SetVertexShaderConstantF(0, game_clip.data(), 4);
-            for (size_t i = 0; i < saved.size(); ++i) device->SetRenderState(kStates[i], saved[i]);
-            device->SetRenderState(D3DRS_ALPHAREF, game_alpha_ref);
-            device->SetRenderTarget(0, target);
-            device->SetDepthStencilSurface(depth);
-            device->SetViewport(&viewport);
-            device->SetScissorRect(&scissor);
-            ReleaseObject(target);
-            ReleaseObject(depth);
-        }
+        ~MapDraw() { device->SetRenderState(D3DRS_ALPHAREF, game_alpha_ref); }
 
         MapDraw(const MapDraw&) = delete;
         MapDraw& operator=(const MapDraw&) = delete;
@@ -322,12 +303,8 @@ namespace {
         static constexpr D3DRENDERSTATETYPE kStates[] = {D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ZFUNC, D3DRS_COLORWRITEENABLE, D3DRS_CULLMODE, D3DRS_SCISSORTESTENABLE,
                                                          D3DRS_STENCILENABLE, D3DRS_CLIPPLANEENABLE, D3DRS_SLOPESCALEDEPTHBIAS, D3DRS_DEPTHBIAS};
         IDirect3DDevice9* device;
-        std::array<DWORD, std::size(kStates)> saved{};
+        TargetScope scope;
         DWORD game_alpha_ref = 0;
-        IDirect3DSurface9 *target = nullptr, *depth = nullptr;
-        D3DVIEWPORT9 viewport{};
-        RECT scissor{};
-        std::array<float, 16> game_clip{};
     };
 
     D3DVIEWPORT9 WholeMap(const ShadowMap& map) { return {0, 0, map.width, map.height, 0.f, 1.f}; }
@@ -356,21 +333,9 @@ namespace {
 
     void BuildLightFaces(LightSlot& slot)
     {
-        const auto scale = slot.radius / (slot.radius - kLightNear);
-        const auto offset = -kLightNear * scale;
         for (size_t f = 0; f < std::size(kCubeFaces); ++f) {
             const auto& [forward, right, up] = kCubeFaces[f];
-            auto& m = slot.faces[f].m;
-            const auto row = [&](const int index, const Vector3& axis, const float factor, const float add) {
-                m[index * 4 + 0] = axis.x * factor;
-                m[index * 4 + 1] = axis.y * factor;
-                m[index * 4 + 2] = axis.z * factor;
-                m[index * 4 + 3] = -Dot(axis, slot.position) * factor + add;
-            };
-            row(0, right, 1.f, 0.f);
-            row(1, up, 1.f, 0.f);
-            row(2, forward, scale, offset);
-            row(3, forward, 1.f, 0.f);
+            slot.faces[f].m = PerspectiveClip(slot.position, right, up, forward, 1.f, kLightNear, slot.radius);
         }
     }
 
@@ -485,10 +450,13 @@ namespace {
         sway_valid = true;
     }
 
+    // A roofed map is lit as the game bakes it, through the roof: a cave ceiling faces down, away from the sun.
+    DWORD RoofCull() { return SkyOpenness::IsRoofed() ? D3DCULL_CCW : D3DCULL_NONE; }
+
     void RebuildSunMap(IDirect3DDevice9* device)
     {
         world_view = MakeLightView(focus, settings.distance, world_map.width);
-        const MapDraw draw(device, world_map, .00008f);
+        const MapDraw draw(device, world_map, .00008f, RoofCull());
         draw.Clear(WholeMap(world_map));
         sway_view = MakeLightView(focus, kSwayReach, sway_map.width);
         const auto& view = world_view;
@@ -504,7 +472,7 @@ namespace {
     void RebuildFarMap(IDirect3DDevice9* device)
     {
         far_view = MakeLightView(focus, kFarHalf, far_map.width, kFarDepth);
-        const MapDraw draw(device, far_map, .00008f);
+        const MapDraw draw(device, far_map, .00008f, RoofCull());
         draw.Clear(WholeMap(far_map));
         const auto& view = far_view;
         CasterCache::Draw(device, view.game.m, [&](const Vector3& center, const float radius) {
@@ -599,7 +567,7 @@ namespace {
         const auto daylight = environment.sun_gain;
         const auto moonlight = .55f * environment.moon_gain;
         const auto height = std::clamp((sun.z - .03f) / .17f, 0.f, 1.f);
-        return settings.strength * std::max(daylight, moonlight) * height * height * (3.f - 2.f * height);
+        return settings.strength * std::max(daylight, moonlight) * height * height * (3.f - 2.f * height) * (SkyOpenness::IsRoofed() ? 1.f : SkyOpenness::GetLightShare());
     }
 } // namespace
 
@@ -613,6 +581,10 @@ namespace GwForever::SunShadows {
             world_valid = far_valid = false;
                 shadow_lights.clear();
             ResetLightSlots();
+        }
+        if (drawn_roofed != SkyOpenness::IsRoofed()) {
+            drawn_roofed = !drawn_roofed;
+            world_valid = far_valid = false;
         }
         CasterCache::BeginFrame(environment.map_id);
         MapModels::BeginFrame(environment.map_id);

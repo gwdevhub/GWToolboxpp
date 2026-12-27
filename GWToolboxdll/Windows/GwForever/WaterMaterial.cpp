@@ -62,6 +62,7 @@ namespace {
     };
 
     IDirect3DPixelShader9* game_shader = nullptr;
+    IDirect3DVertexShader9* game_vertex_shader = nullptr;
     std::unordered_set<IDirect3DPixelShader9*> other_shaders;
     IDirect3DPixelShader9* pixel_shader = nullptr;
     IDirect3DVertexShader9* vertex_shader = nullptr;
@@ -85,12 +86,9 @@ namespace {
         return SUCCEEDED(shader->GetFunction(code, &size)) && memcmp(code, expected, sizeof(expected)) == 0;
     }
 
-    bool IsGameWater(IDirect3DDevice9* device)
+    bool IsGameWater(IDirect3DDevice9* device, IDirect3DPixelShader9* current)
     {
-        IDirect3DPixelShader9* current = nullptr;
-        device->GetPixelShader(&current);
         if (!current) return false;
-        current->Release();
         if (current != game_shader) {
             if (other_shaders.contains(current)) return false;
             if (!HasCode(current, kGameWaterPixelShader)) {
@@ -104,9 +102,13 @@ namespace {
         IDirect3DVertexShader9* current_vertex = nullptr;
         device->GetVertexShader(&current_vertex);
         if (!current_vertex) return false;
-        const auto matches = HasCode(current_vertex, kGameWaterVertexShader);
         current_vertex->Release();
-        return matches;
+        if (current_vertex == game_vertex_shader) return true;
+        if (!HasCode(current_vertex, kGameWaterVertexShader)) return false;
+        ReleaseObject(game_vertex_shader);
+        game_vertex_shader = current_vertex;
+        game_vertex_shader->AddRef();
+        return true;
     }
 
     bool EnsureShaders(IDirect3DDevice9* device)
@@ -180,7 +182,7 @@ namespace {
     {
         const auto is_moon = s.moon_gain > 0.f;
         const auto power = Saturate(is_moon ? s.moon_gain : s.sun_gain);
-        const auto warmth = Saturate(s.dawn + s.dusk);
+        const auto warmth = Warmth(s);
         const auto height = Saturate(s.light_direction.b);
         const auto color = is_moon ? Rgb{.73f, .88f, 1.f} : Mix({1.f, .98f, .90f}, {1.f, .64f, .25f}, warmth);
         frame.light = {s.light_direction.r, s.light_direction.g, s.light_direction.b, .34f};
@@ -190,11 +192,10 @@ namespace {
 
     void FillSky(const EnvironmentState& s)
     {
-        const auto& palette = GetSkyPalette(s.profile, s.map_id);
-        const auto twilight = Saturate(s.dawn + s.dusk);
-        const auto daylight = Mix(FromHex(palette.daylight), FromHex(palette.sunset), twilight);
-        const auto cloud = Mix(Mix({.92f, .94f, .96f}, FromHex(palette.cloud_base), .35f + .4f * twilight), {.10f, .15f, .26f}, s.night);
-        frame.sky = Pack(Mix(daylight, FromHex(palette.night_rim), s.night), .34f);
+        const auto twilight = Warmth(s);
+        const auto daylight = Mix(FromHex(0xc3d9eb), FromHex(0xffac79), twilight);
+        const auto cloud = Mix(Mix({.92f, .94f, .96f}, FromHex(0x748eb6), .35f + .4f * twilight), {.10f, .15f, .26f}, s.night);
+        frame.sky = Pack(Mix(daylight, FromHex(0x101f38), s.night), .34f);
         frame.cloud_color = Pack(cloud, 0.f);
         frame.cloud_drift = {s.cloud_x, s.cloud_y, s.cloud_scale, kCloudProjection};
         frame.cloud_frame = {s.cloud_frame[0], s.cloud_frame[1], s.cloud_frame[2], s.cloud_frame[3]};
@@ -245,9 +246,9 @@ namespace GwForever::WaterMaterial {
         }
     }
 
-    bool Bind(IDirect3DDevice9* device)
+    bool Bind(IDirect3DDevice9* device, IDirect3DPixelShader9* shader)
     {
-        if (!active || !IsGameWater(device) || !EnsureShaders(device) || !HasProjectedReflection(device)) return false;
+        if (!active || !IsGameWater(device, shader) || !EnsureShaders(device) || !HasProjectedReflection(device)) return false;
         auto constants = frame;
         if (!ReadBumpMatrix(device, 1, constants.reflection_bump) || !ReadBumpMatrix(device, 3, constants.shore_bump)) return false;
         constants.bank = GetShoreTexel(device);
@@ -283,6 +284,7 @@ namespace GwForever::WaterMaterial {
     {
         active = false;
         ReleaseObject(game_shader);
+        ReleaseObject(game_vertex_shader);
         ReleaseObject(pixel_shader);
         ReleaseObject(vertex_shader);
         other_shaders.clear();

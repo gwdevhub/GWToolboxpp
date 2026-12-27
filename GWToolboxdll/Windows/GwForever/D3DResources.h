@@ -37,6 +37,45 @@ namespace GwForever {
         }
     };
 
+    struct TargetScope {
+        TargetScope(IDirect3DDevice9* device, IDirect3DSurface9* color, IDirect3DSurface9* depth_surface, const std::span<const D3DRENDERSTATETYPE> states, const std::span<const DWORD> values)
+            : device(device), states(states.first(std::min(states.size(), saved.size())))
+        {
+            for (size_t i = 0; i < this->states.size(); ++i) device->GetRenderState(this->states[i], &saved[i]);
+            device->GetRenderTarget(0, &target);
+            device->GetDepthStencilSurface(&depth);
+            device->GetViewport(&viewport);
+            device->GetScissorRect(&scissor);
+            device->GetVertexShaderConstantF(0, clip.data(), 4);
+            device->SetRenderTarget(0, color);
+            device->SetDepthStencilSurface(depth_surface);
+            for (size_t i = 0; i < this->states.size(); ++i) device->SetRenderState(this->states[i], values[i]);
+        }
+
+        ~TargetScope()
+        {
+            device->SetVertexShaderConstantF(0, clip.data(), 4);
+            for (size_t i = 0; i < states.size(); ++i) device->SetRenderState(states[i], saved[i]);
+            device->SetRenderTarget(0, target);
+            device->SetDepthStencilSurface(depth);
+            device->SetViewport(&viewport);
+            device->SetScissorRect(&scissor);
+            ReleaseObject(target);
+            ReleaseObject(depth);
+        }
+
+        TargetScope(const TargetScope&) = delete;
+        TargetScope& operator=(const TargetScope&) = delete;
+
+        IDirect3DDevice9* device;
+        std::array<DWORD, 16> saved{};
+        std::span<const D3DRENDERSTATETYPE> states;
+        IDirect3DSurface9 *target = nullptr, *depth = nullptr;
+        D3DVIEWPORT9 viewport{};
+        RECT scissor{};
+        std::array<float, 16> clip{};
+    };
+
     inline bool EnsurePixelShader(IDirect3DDevice9* device, const BYTE* code, IDirect3DPixelShader9** shader)
     {
         return *shader || SUCCEEDED(device->CreatePixelShader(reinterpret_cast<const DWORD*>(code), shader));

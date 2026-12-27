@@ -91,7 +91,7 @@ namespace GwForever::EffectLights {
     {
         if (!active || !state.Additive()) return;
         MapModels::EffectPart id;
-        if (!MapModels::CurrentEffectPart(device, &id)) return;
+        if (!MapModels::CurrentEffectPart(&id)) return;
         const auto now = GetTickCount();
         const auto known = std::ranges::find_if(parts, [&](const Part& part) { return part.id.model == id.model && part.id.submodel == id.submodel && part.id.geoset == id.geoset; });
         if (known != parts.end()) {

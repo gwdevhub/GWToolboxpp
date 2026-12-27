@@ -35,28 +35,35 @@ namespace GwForever::MapModels {
         uint64_t source = 0;
     };
 
+    // Works out once per draw which map part, if any, the game is drawing.
+    void BeginDraw(IDirect3DDevice9* device);
+    [[nodiscard]] bool CurrentDrawIsMapPart();
     bool ObserveDraw(IDirect3DDevice9* device, const DrawSetup& state);
     struct EffectPart {
         uint32_t model = 0;
         uint32_t submodel = 0;
         uint32_t geoset = 0;
     };
-    bool CurrentEffectPart(IDirect3DDevice9* device, EffectPart* part);
+    bool CurrentEffectPart(EffectPart* part);
     // Cloth such as capes and banners is simulated every frame and drawn through the particle command.
     // The game draws its sky dome and cloud layers through cameras thousands of units from the scene's.
     // A world marker, such as the click-to-move arrow, is drawn in the game's target cursor layer and is not lit.
     [[nodiscard]] bool CurrentDrawIsMarker();
+    // Settled once per map part, from its texture file, and kept for its later draws.
+    [[nodiscard]] bool CurrentDrawHasLamps(IDirect3DDevice9* device, IDirect3DPixelShader9* shader);
     [[nodiscard]] bool CurrentDrawIsSky(const Vector3& scene_eye);
     [[nodiscard]] bool CurrentCloth(IDirect3DDevice9* device, const DrawSetup& state, const DrawBatch& batch, Vector3* center, bool* worn);
     bool ReadEffectPart(const EffectPart& part, uint32_t* color, Vector3* center, float* radius);
     void CollectGlows(const Vector3& eye, float reach, std::vector<Glow>* out);
+    // The bulbs on lamp strings in reach, posed as the game draws them now; a bulb hidden for its blink is left out.
+    void CollectLamps(const CameraBasis& camera, float reach, float z_near, std::vector<Glow>* out);
     [[nodiscard]] bool HasAgentPoses();
     bool AnyPosedAgent(const AgentFilter& wanted);
     void DrawAgents(IDirect3DDevice9* device, const std::array<float, 16>& clip, const AgentFilter& wanted);
     [[nodiscard]] bool HasCasters();
     [[nodiscard]] bool HasAnimatedCasters();
     [[nodiscard]] size_t GetInstanceCount();
-    void Draw(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted, const CasterFilter& animated_elsewhere, uint64_t light_source = 0);
+    void Draw(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted, const CasterFilter& animated_elsewhere, uint64_t light_source = 0, bool solid_only = false);
     void DrawAnimated(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted);
     void ReleaseDeviceResources();
     void Release();

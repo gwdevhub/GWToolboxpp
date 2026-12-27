@@ -114,9 +114,10 @@ namespace GW {
 	};
 	static_assert(sizeof(RecObject) == 0x24, "struct RecObject has incorrect size");
 
+	// No vtable: the props teardown (FUN_00738a60) frees each one as plain 0x90-byte memory.
 	struct MapProp { // total: 0x90/144
 		/* +h0000 */ uint16_t color_index; // which row of the props context's array at +0xA4 adjusts the colours of the prop's texture; 0: none
-		/* +h0002 */ uint16_t h0002;
+		/* +h0002 */ uint16_t texture_callback_index; // which entry of PropsContext::texture_callbacks is handed the prop's model texture; 0: none
 		/* +h0004 */ uint32_t h0004[4];
 		/* +h0014 */ uint32_t uptime_seconds; // time since spawned
 		/* +h0018 */ uint32_t h0018;
@@ -131,10 +132,12 @@ namespace GW {
 		/* +h0050 */ float scale;
 		/* +h0054 */ PropModelInfo* model_info;
 		/* +h0058 */ RecObject* interactive_model;
-		/* +h005C */ uint32_t h005C[4];
+		/* +h005C */ uint32_t animate_key; // the step key PrAnimate last stepped the prop with; a repeat key steps it by no time
+		/* +h0060 */ uint32_t animate_pass; // PropsContext::animate_pass when last stepped
+		/* +h0064 */ uint32_t h0064[2];
 		/* +h006C */ uint32_t appearance_bitmap; // Modified when animation changes
 		/* +h0070 */ uint32_t animation_bits;
-		/* +h0074 */ uint32_t flags; // 0x2: kept in a list of its own instead of the props' space partition; 0x1, 0x80: read when the prop's visibility is set
+		/* +h0074 */ uint32_t flags; // 0x2: kept in a list of its own instead of the props' space partition; 0x1, 0x80: read when the prop's visibility is set; 0x40: gathered into a second list as PrAnimate steps it
 		/* +h0078 */ uint32_t h0078[4];
 		/* +h0088 */ PropByType* prop_object_info;
 		/* +h008C */ uint32_t h008C;

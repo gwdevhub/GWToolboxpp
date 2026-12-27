@@ -10,26 +10,17 @@ float4 Ahead : register(c3);
 float4 Light : register(c4);
 float4 Phase : register(c5);
 float4 HorizonColor : register(c6);
-float4 PearlColor : register(c7);
-float4 ZenithColor : register(c8);
-float4 LocalRim : register(c9);
-float4 LampColor : register(c10);
-float4 SourceColor : register(c11);
-float4 CloudBase : register(c12);
-float4 BeltColor : register(c13);
-float4 AirDay : register(c14);
-float4 AirNight : register(c15);
-float4 RegionDusk : register(c16);
-float4 RegionRim : register(c17);
-float4 CloudDrift : register(c18);
-float4 CloudFrame : register(c19);
-float4 FamilyA : register(c20);
-float4 FamilyB : register(c21);
-float4 CloudShape : register(c22);
-float4 Options : register(c23);
-float4 NightSky : register(c24);
-float4 Moon : register(c25);
-float4 AuroraState : register(c26);
+float4 SourceColor : register(c7);
+float4 CloudBase : register(c8);
+float4 CloudDrift : register(c9);
+float4 CloudFrame : register(c10);
+float4 FamilyA : register(c11);
+float4 FamilyB : register(c12);
+float4 CloudShape : register(c13);
+float4 Options : register(c14);
+float4 NightSky : register(c15);
+float4 Moon : register(c16);
+float4 AuroraState : register(c17);
 
 static const float DiscOuter = 0.000135;
 static const float DiscInner = 0.000105;
@@ -67,12 +58,12 @@ float cloudMass(float2 uv)
     return dot(tex2Dlod(CloudSheet, float4(uv, 0, 0)).rbg, float3(FamilyA.xy, CloudShape.w)) + dot(tex2Dlod(CloudVariants, float4(uv, 0, 0)), FamilyB);
 }
 
-float3 applyClouds(float3 sky, float3 ray, float3 horizon, float h, float lightAngle, float d, float warmth, float night)
+// The clouds as a layer: premultiplied colour and how much of the sky behind they cover.
+float4 cloudLayer(float3 ray, float3 horizon, float h, float lightAngle, float d, float warmth, float night)
 {
     float overcast = Options.x;
-    float localMix = Options.y;
     float directional = Options.z;
-    float style = ZenithColor.w;
+    float style = Options.w;
     float twilight = warmth * (1 - night);
 
     float2 coords = ray.xy * (1.83 * CloudDrift.z / (h + CloudDrift.w)) + CloudDrift.xy;
@@ -106,19 +97,16 @@ float3 applyClouds(float3 sky, float3 ray, float3 horizon, float h, float lightA
 
     float4 wisp = tex2Dlod(CloudSheet, float4(tile * .72 - CloudDrift.xy * .042 + .163, 0, 0));
     float thin = smoothstep(.445, .77, wisp.b + detail * .3) * smoothstep(.26, .64, wisp.a + detail * .22) * (.105 + .12 * overcast) * edgeFade;
-    thin = saturate(thin * lerp(1, RegionDusk.w, localMix)) * (1 - FamilyA.y);
+    thin = saturate(thin) * (1 - FamilyA.y);
 
     float silver = exp2(-d * 6.2) * directional;
     float halo = exp2(-d * 44) * .17 + exp2(-d * 620) * .32;
     float illumination = smoothstep(0, 1, scatter);
     float towardSun = lerp(.12, 1, lightAngle * lightAngle * Light.w);
     float3 duskLight = lerp(float3(.824, .573, .659), float3(1, .702, .434), towardSun);
-    duskLight = lerp(duskLight, RegionDusk.rgb, localMix * (.58 - .22 * towardSun));
     float3 sunlit = lerp(float3(1, .989, .96), duskLight, warmth);
     float3 shade = lerp(CloudBase.rgb, sunlit, illumination) * CloudBase.w;
     shade = lerp(shade, lerp(float3(.020, .036, .078), float3(.123, .193, .315), illumination), night);
-    float3 backlit = RegionRim.rgb * (.37 + .49 * illumination + .29 * RegionRim.w);
-    shade = lerp(shade, backlit, night * localMix * (.37 + .40 * RegionRim.w));
 
     float rim = 4 * opacity * (1 - opacity) * silver;
     float crest = saturate(1 - body) * illumination * silver;
@@ -129,8 +117,8 @@ float3 applyClouds(float3 sky, float3 ray, float3 horizon, float h, float lightA
         + Light.w * edge * (crest * .22 + rim * .08) * (1 - .62 * night));
     shade = lerp(horizon, shade, .46 + .54 * smoothstep(.01, .32, h));
 
-    sky = lerp(sky, lerp(sunlit, float3(.145, .195, .316), night), thin);
-    return lerp(sky, shade, opacity);
+    float3 thinColour = lerp(sunlit, float3(.145, .195, .316), night);
+    return float4(thinColour * thin * (1 - opacity) + shade * opacity, 1 - (1 - thin) * (1 - opacity));
 }
 #endif
 
@@ -186,7 +174,6 @@ float starLayer(float2 q, float cells, float density, float2 brightness, float p
 float3 applyStars(float3 sky, float3 ray, float h, float night, float disc)
 {
     float clear = night * night * smoothstep(.005, .145, h) * (1 - smoothstep(.09, .99, Options.x) * .96);
-    clear *= lerp(1, Options.w, Options.y);
     // The angle turns only the Milky Way; the stars keep their places and only grow denser where the band passes.
     float2 bandDir = float2(dot(ray.xy, NightSky.zw), dot(ray.xy, float2(-NightSky.w, NightSky.z)));
     float4 dome = tex2Dlod(StarDome, float4(.5 + .5 * bandDir * rsqrt(1 + h), 0, 0));
@@ -228,45 +215,33 @@ float4 main(float2 pixel : VPOS) : COLOR0
 #else
     float night = 0;
 #endif
-    float twilight = warmth * (1 - night);
-    float localMix = Options.y;
     float towardLight = saturate(dot(ray, Light.xyz));
 
-    float facing = saturate(.5 + .5 * dot(ray, Light.xyz) * Options.z);
-    float3 duskAir = lerp(float3(.79, .48, .62), float3(1, .705, .45), facing);
-    float3 horizon = lerp(HorizonColor.rgb, lerp(lerp(AirDay.rgb, duskAir, warmth * .88), AirNight.rgb, night), HorizonColor.w);
-    horizon = lerp(horizon, PearlColor.rgb, PearlColor.w);
-    horizon = lerp(horizon, LocalRim.rgb, LocalRim.w);
-
-    float gradient = lerp(smoothstep(.015, .84, h), smoothstep(0, .54, h), night);
-    float style = ZenithColor.w;
-    float belt = 4 * gradient * (1 - gradient);
-    float3 sky = lerp(horizon, ZenithColor.rgb, gradient);
-    float3 apricot = lerp(float3(.65, .255, .536), float3(1, .476, .32), towardLight * towardLight * Light.w);
-    sky = lerp(sky, apricot, style * twilight * belt * .54);
-    sky += style * belt * BeltColor.rgb;
-    sky += style * gradient * twilight * float3(.061, -.045, .077);
-    sky += LampColor.rgb * (localMix * RegionRim.w * exp2(-h * 7.5) * LampColor.w) * (1 - saturate(sky));
-
+#ifdef GWF_CLOUD_LAYER
+    // Our clouds are laid over the game's panorama on their own.
+    float4 layer = h > .003 ? cloudLayer(ray, HorizonColor.rgb, h, towardLight, 1 - towardLight, warmth, night) : 0;
+    return layer * coverage;
+#else
+    // The sky's lights are added over the game's sky: the sun or the moon, and at night the stars and the northern lights.
+    float3 sky = 0;
     float d = 1 - towardLight;
     float disc = (1 - smoothstep(DiscInner, DiscOuter, d)) * smoothstep(-.0095, -.0065, ray.z);
     float halo = exp2(-d * 44) * .17 + exp2(-d * 620) * .32;
     float surface = .86;
 #ifdef GWF_NIGHT
     [branch] if (Moon.z > 0 && d < DiscOuter) surface = moonSurface(ray);
-    sky += float3(.56, .74, 1) * Moon.x * (.10 * exp2(-d * 115) + .14 * exp2(-d * 1300));
+    sky += float3(.56, .74, 1) * Moon.x * (.10 * exp2(-d * 115) + .14 * exp2(-d * 1300)) * Options.y;
 #endif
     float beam = SourceColor.w;
-    sky += SourceColor.rgb * (halo * (1 - .5 * night) * (.37 + .63 * beam) + disc * surface * (.24 + .76 * beam)) * Light.w;
-
+    sky += SourceColor.rgb * (halo * (1 - .5 * night) * (.37 + .63 * beam) + disc * surface * (.24 + .76 * beam)) * Light.w * Options.y;
 #ifdef GWF_NIGHT
-    sky = applyStars(sky, ray, h, night, disc);
-    [branch] if (AuroraState.x > 0 && h > .013 && h < .97) sky += auroraLight(ray, h) * (1 - saturate(sky)) * (1 - .89 * disc * Light.w);
+    sky = applyStars(sky, ray, h, night, disc * Options.y);
+    [branch] if (AuroraState.x > 0 && h > .013 && h < .97) sky += auroraLight(ray, h) * (1 - saturate(sky)) * (1 - .89 * disc * Light.w * Options.y);
 #endif
 #ifdef GWF_CLOUDS
-    [branch] if (h > .003) sky = applyClouds(sky, ray, horizon, h, towardLight, d, warmth, night);
+    // Our clouds lie under these lights, so they still hide what is behind them.
+    [branch] if (h > .003) sky *= 1 - cloudLayer(ray, 0, h, towardLight, d, warmth, night).a;
 #endif
-
-    float dither = (hash(pixel) - .5) * (1.0 / 255.0);
-    return float4(saturate(sky) + dither, coverage);
+    return float4(saturate(sky) * coverage, 1);
+#endif
 }

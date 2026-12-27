@@ -12,7 +12,7 @@
 #include <Utils/ArenaNetFileParser.h>
 #include <Windows/GwForever/D3DResources.h>
 #include <Windows/GwForever/MapModels.h>
-#include <Windows/GwForever/TextureEmission.h>
+#include <Windows/GwForever/LightingMaps.h>
 
 #include "Shaders/map_sway_vs.h"
 
@@ -70,6 +70,11 @@ namespace {
         uint32_t groups = 0, anchor_group = 0;
         Vector3 anchor;
         bool glows = false;
+        bool lamps_bound = false;
+        bool texture_file_known = false;
+        bool lamps_known = false;
+        bool has_lamps = false;
+        uint32_t texture_file = 0;
     };
 
     struct GlowPart {
@@ -77,21 +82,12 @@ namespace {
         float size = 0.f;
         uint32_t group = 0;
         uint32_t submesh = 0;
-        IDirect3DTexture9** texture = nullptr;
+        uint32_t texture_file = 0;
         bool colored = false;
         Rgb color;
         float strength = 0.f;
         bool billboard = false;
         bool uses_alpha = false;
-    };
-
-    struct PlacedGlow {
-        Vector3 position;
-        float size = 0.f;
-        IDirect3DTexture9** texture = nullptr;
-        bool uses_alpha = false;
-        uint32_t model = 0;
-        bool billboard = false;
     };
 
     struct GlowColor {
@@ -100,11 +96,34 @@ namespace {
         float core_share = 1.f;
     };
 
+    struct PlacedGlow {
+        Vector3 position;
+        float size = 0.f;
+        uint32_t texture_file = 0;
+        bool uses_alpha = false;
+        uint32_t model = 0;
+        bool billboard = false;
+        bool color_known = false;
+        GlowColor color;
+    };
+
+    // A bulb on a mesh: a point inside one triangle, posed with the triangle's corners.
+    struct LampAnchor {
+        uint32_t submesh = 0, submodel = 0;
+        std::array<Vector3, 3> corners;
+        std::array<uint32_t, 3> groups{};
+        std::array<float, 3> weights{};
+        bool posed = false;
+        Rgb color;
+        float strength = 0.f;
+    };
+
     struct Geometry {
         uint64_t identity = 0;
         const GW::ModelGeometry* source = nullptr;
         std::vector<Submesh> submeshes;
         std::vector<GlowPart> glows;
+        std::vector<LampAnchor> lamps;
         Vector3 center;
         float radius = 0.f;
     };
@@ -162,6 +181,7 @@ namespace {
     std::unordered_map<uint64_t, AgentPose> agent_poses;
     std::unordered_map<uint64_t, AgentGlow> agent_glows;
     std::vector<PlacedGlow> map_glows;
+    std::vector<size_t> lamp_geometries;
     std::unordered_map<uint64_t, IDirect3DTexture9*> blit_copies;
     std::unordered_map<uint32_t, MapModels::FlameSource> flame_shapes;
     std::unordered_map<uint32_t, uint32_t> agent_posed_frame;
@@ -187,6 +207,9 @@ namespace {
     std::unordered_map<uint64_t, BuiltSubmesh> submesh_by_data;
     uint32_t generation = 0;
     bool check_due = true;
+    bool drawing_map_part = false;
+    bool drawn_part_known = false;
+    Owner drawn_part;
     bool scanned = false;
     bool full = false;
     const GW::Dx9DrawContextArray* context_array = nullptr;
@@ -253,6 +276,7 @@ namespace {
         agent_poses.clear();
         agent_glows.clear();
         map_glows.clear();
+        lamp_geometries.clear();
         for (auto& [key, copy] : blit_copies) ReleaseObject(copy);
         blit_copies.clear();
         agent_posed_frame.clear();
@@ -318,17 +342,37 @@ namespace {
         return false;
     }
 
-    IDirect3DTexture9** StageTexture(const GW::ModelGeometry& geometry, const uint32_t stage)
+    IDirect3DTexture9** TextureFile(const GW::ModelGeometry& geometry, const uint32_t texture)
     {
-        const auto texture = geometry.stage_fields[GW::ModelStageField::Texture][stage];
         if (texture >= geometry.texture_count || !geometry.texture_files) return nullptr;
         const auto file = geometry.texture_files[texture];
         const auto file_id = file ? ArenaNetFileParser::FileHashToFileId(file) : 0;
         return file_id ? GwDatModule::LoadTextureFromFileId(file_id) : nullptr;
     }
 
+    IDirect3DTexture9** StageTexture(const GW::ModelGeometry& geometry, const uint32_t stage) { return TextureFile(geometry, geometry.stage_fields[GW::ModelStageField::Texture][stage]); }
+
+    uint32_t StageTextureFile(const GW::ModelGeometry& geometry, const uint32_t stage)
+    {
+        const auto texture = geometry.stage_fields[GW::ModelStageField::Texture][stage];
+        if (texture >= geometry.texture_count || !geometry.texture_files || !geometry.texture_files[texture]) return 0;
+        return ArenaNetFileParser::FileHashToFileId(geometry.texture_files[texture]);
+    }
+
+    IDirect3DTexture9** ShaderMaterialTexture(const GW::ModelGeometry& geometry, const uint32_t material)
+    {
+        const auto materials = geometry.shader_materials;
+        if (!materials || material >= geometry.shader_material_count || geometry.shader_stage_count > kMaxStages) return nullptr;
+        uint32_t first = 0;
+        for (uint32_t i = 0; i < material; ++i) first += materials[i].stage_count;
+        if (!materials[material].stage_count || first >= geometry.shader_stage_count) return nullptr;
+        const auto stages = reinterpret_cast<const GW::ModelShaderStage*>(materials + geometry.shader_material_count);
+        return TextureFile(geometry, stages[first].texture);
+    }
+
     IDirect3DTexture9** FindCutout(const GW::ModelGeometry& geometry, const uint32_t material)
     {
+        if (!geometry.stage_count) return ShaderMaterialTexture(geometry, material);
         uint32_t stage = 0;
         if (!FirstStage(geometry, material, &stage) || std::ranges::find(kCutoutOps, geometry.stage_fields[GW::ModelStageField::Op][stage]) == std::end(kCutoutOps)) return nullptr;
         return StageTexture(geometry, stage);
@@ -345,15 +389,13 @@ namespace {
         if (!(fvf & GW::ModelFvf::Position) || index_count < 3 || vertex_count < 3 || vertex_count > kMaxMeshVertices || stride < 12 || attributes > stride) return false;
         if (!mesh.indices || !mesh.vertices) return false;
         if (std::ranges::any_of(std::span(mesh.indices, index_count), [&](const uint16_t index) { return index >= vertex_count; })) return false;
-        // Two UV sets put the cut-out alpha on the second, as the game's own declarations showed.
-        const auto uv_offset = attributes + (uv_sets >= 2 ? 8u : 0u);
         vertices->assign(vertex_count, {});
         groups->assign(vertex_count, 0);
         for (uint32_t v = 0; v < vertex_count; ++v) {
             const auto source = mesh.vertices + static_cast<size_t>(v) * stride;
             auto& target = (*vertices)[v];
             memcpy(&target.x, source, 3 * sizeof(float));
-            if (uv_sets) memcpy(&target.u, source + uv_offset, 2 * sizeof(float));
+            if (uv_sets) memcpy(&target.u, source + attributes, 2 * sizeof(float));
             if (fvf & GW::ModelFvf::Group) (*groups)[v] = *reinterpret_cast<const uint32_t*>(source + kGroupOffset);
         }
         return true;
@@ -491,6 +533,14 @@ namespace {
         return &copy;
     }
 
+    void PlaceGlow(const GlowPart& glow, const Instance& instance)
+    {
+        if (glow.submesh < instance.hidden_submeshes.size() && instance.hidden_submeshes[glow.submesh]) return;
+        const auto& p = instance.placement;
+        const auto scale = std::sqrt(p[0] * p[0] + p[4] * p[4] + p[8] * p[8]);
+        map_glows.push_back({Transform(p.data(), glow.local), glow.size * scale, glow.texture_file, glow.uses_alpha, instance.render_model, glow.billboard});
+    }
+
     bool MeasureGlow(const GW::GrGeosetData& mesh, GlowPart* glow, const GW::GrTextureData* texels)
     {
         std::vector<CasterVertex> vertices;
@@ -541,13 +591,15 @@ namespace {
         return true;
     }
 
-    bool TextureGlow(IDirect3DTexture9** texture, const bool uses_alpha, GlowColor* out)
+    // False until the file is analysed; a texture too dim to give light comes back with no strength.
+    bool FileGlow(const uint32_t file, const bool uses_alpha, GlowColor* out)
     {
-        TextureSample sample;
-        if (!texture || !TextureEmission::Measure(*texture, uses_alpha, &sample)) return false;
+        std::shared_ptr<const LightingMap> map;
+        if (!LightingMaps::Find(file, &map)) return false;
+        const auto& sample = uses_alpha ? map->alpha_weighted : map->opaque;
         const auto peak = Peak(sample.mean);
-        if (sample.lit_strength < kMinGlowStrength || !(peak > 0.f)) return false;
-        *out = {Scale(sample.mean, 1.f / peak), sample.lit_strength, sample.core_share};
+        *out = {};
+        if (map->measured && sample.lit_strength >= kMinGlowStrength && peak > 0.f) *out = {Scale(sample.mean, 1.f / peak), sample.lit_strength, sample.core_share};
         return true;
     }
 
@@ -639,8 +691,8 @@ namespace {
             if (mesh && FirstStage(*source, source->render_records[i]->material, &stage) && source->stage_fields[GW::ModelStageField::Op][stage] == GW::ModelStageOp::Additive) {
                 GlowPart glow;
                 glow.submesh = i;
-                glow.texture = StageTexture(*source, stage);
-                if (glow.texture && MeasureGlow(*mesh, &glow, nullptr)) geometry.glows.push_back(glow);
+                glow.texture_file = StageTextureFile(*source, stage);
+                if (glow.texture_file && MeasureGlow(*mesh, &glow, nullptr)) geometry.glows.push_back(glow);
                 submesh = {};
                 continue;
             }
@@ -834,12 +886,7 @@ namespace {
         }
         map_glows.clear();
         for (const auto& instance : instances) {
-            const auto& p = instance.placement;
-            const auto scale = std::sqrt(p[0] * p[0] + p[4] * p[4] + p[8] * p[8]);
-            for (const auto& glow : geometries[instance.geometry].glows) {
-                if (glow.submesh < instance.hidden_submeshes.size() && instance.hidden_submeshes[glow.submesh]) continue;
-                map_glows.push_back({Transform(p.data(), glow.local), glow.size * scale, glow.texture, glow.uses_alpha, instance.render_model, glow.billboard});
-            }
+            for (const auto& glow : geometries[instance.geometry].glows) PlaceGlow(glow, instance);
         }
         known_pose_models.clear();
         ++generation;
@@ -988,6 +1035,7 @@ namespace {
     {
         auto found = false, named = false;
         IDirect3DTexture9** file_texture = nullptr;
+        uint32_t texture_file = 0;
         const GW::GrTextureData* blit = nullptr;
         ForEachAgentGeometry(agent, [&](const GW::Model& model, const GW::ModelGeometry& geometry) {
             for (uint32_t lod = 0; lod < kLods; ++lod) {
@@ -1002,15 +1050,16 @@ namespace {
                     mesh->cutout_reference = op == GW::ModelStageOp::AlphaTest ? kCutoutReference : op == GW::ModelStageOp::Blended || op == GW::ModelStageOp::BlendedLayer ? kCharacterCutoutReference : 0.f;
                     const auto blit_id = geometry.stage_fields[GW::ModelStageField::Blit] ? geometry.stage_fields[GW::ModelStageField::Blit][stage] : GW::ModelStageField::NoBlit;
                     named = blit_id >= std::size(model.blit_textures);
-                    file_texture = named ? StageTexture(geometry, stage) : nullptr;
+                    texture_file = named ? StageTextureFile(geometry, stage) : 0;
+                    file_texture = named && !mesh->glows && mesh->cutout_reference > 0.f ? StageTexture(geometry, stage) : nullptr;
                     blit = named ? nullptr : BlitTexture(model, blit_id);
                 }
             }
         });
         mesh->texture_pending = found && !named && !blit && (mesh->glows || mesh->cutout_reference > 0.f);
         if (mesh->glows) {
-            mesh->glow.texture = file_texture;
-            mesh->glows = MeasureGlow(*mesh->source, &mesh->glow, blit) && (mesh->glow.colored || file_texture);
+            mesh->glow.texture_file = texture_file;
+            mesh->glows = MeasureGlow(*mesh->source, &mesh->glow, blit) && (mesh->glow.colored || texture_file);
             return;
         }
         mesh->cutout = mesh->cutout_reference > 0.f && (mesh->source->fvf >> 8) & 0xf ? (blit ? CopyBlitTexture(device, *blit) : file_texture) : nullptr;
@@ -1076,18 +1125,14 @@ namespace {
         Refresh(device);
     }
 
-    bool IsMapModelDraw(IDirect3DDevice9* device)
+    Submesh* DrawnSubmesh()
     {
-        if (check_due || device != draw_device) LoadModels(device);
-        const auto command = CurrentCommand(GW::GrDrawCommandType::Geoset);
-        if (!command) return false;
-        const auto id = command->geoset_id;
-        if (id >= geoset_ids.size() || !geoset_ids[id]) return false;
-        CapturePose(command);
-        return true;
+        if (!drawn_part_known || drawn_part.geometry >= geometries.size()) return nullptr;
+        auto& geometry = geometries[drawn_part.geometry];
+        return drawn_part.submesh < geometry.submeshes.size() ? &geometry.submeshes[drawn_part.submesh] : nullptr;
     }
 
-    bool CaptureAgentPose(IDirect3DDevice9* device)
+    bool CaptureAgentPose(IDirect3DDevice9* device, const DrawSetup& state)
     {
         const auto command = CurrentCommand(GW::GrDrawCommandType::Geoset);
         const auto owner = command ? agent_render_models.find(command->model_id) : agent_render_models.end();
@@ -1101,6 +1146,8 @@ namespace {
             agent_glows[drawn_part] = {agent_id, frame, command->model_id, command->submodel, id};
             return true;
         }
+        // Newer models keep no blend op per material, so a glowing or see-through card is known by how the game draws it.
+        if (state.Additive() || (state.blends && !state.writes_depth)) return true;
         LiveBones bones;
         if (!mesh || mesh->parts.empty() || !FreshBones(command, &bones) || bones.count < mesh->bones) return true;
         agent_poses[drawn_part] = {agent_id, frame, command->model_id, command->submodel, id, bones.count, {agent->pos.x, agent->pos.y, agent->z}};
@@ -1127,6 +1174,73 @@ namespace {
             *high = {std::max(high->x, world.x), std::max(high->y, world.y), std::max(high->z, world.z)};
         }
         return true;
+    }
+    // A bulb lights about as far as a candle flame: its glow, not the whole string, sets the reach.
+    constexpr float kBulbSize = 8.f;
+    // How far past the view a bulb's light can still fall on what is in it.
+    constexpr float kBulbReach = 60.f;
+
+    uint32_t SubmeshTextureFile(Geometry& geometry, const size_t record)
+    {
+        auto& submesh = geometry.submeshes[record];
+        if (submesh.texture_file_known) return submesh.texture_file;
+        submesh.texture_file_known = true;
+        const auto& source = *geometry.source;
+        uint32_t stage = 0;
+        if (!source.render_records || record >= source.record_count || !FirstStage(source, source.render_records[record]->material, &stage)) return 0;
+        if (source.stage_fields[GW::ModelStageField::Blit][stage] != GW::ModelStageField::NoBlit) return 0;
+        const auto texture = source.stage_fields[GW::ModelStageField::Texture][stage];
+        if (texture >= source.texture_count || !source.texture_files || !source.texture_files[texture]) return 0;
+        submesh.texture_file = ArenaNetFileParser::FileHashToFileId(source.texture_files[texture]);
+        return submesh.texture_file;
+    }
+
+    // A strip of lamps repeats its texture along the mesh, so each bulb in the texture is found on every triangle that covers it.
+    void BindLamps(const GW::GrDrawCommand* command, const size_t geometry_index, const size_t record, const LightingMap& map)
+    {
+        auto& geometry = geometries[geometry_index];
+        const auto geoset = LiveObject<GW::GrGeoset>(geoset_registry, command->geoset_id, GW::GrObjectType::Geoset);
+        std::vector<CasterVertex> vertices;
+        std::vector<uint32_t> groups;
+        if (!geoset || !geoset->data || !ReadMesh(*geoset->data, &vertices, &groups)) return;
+        const auto& mesh = *geoset->data;
+        const auto posed = geometry.submeshes[record].groups > 0;
+        const auto had_lamps = !geometry.lamps.empty();
+        for (uint32_t i = 0; i + 2 < mesh.index_count; i += 3) {
+            const std::array corner_index = {mesh.indices[i], mesh.indices[i + 1], mesh.indices[i + 2]};
+            const auto& a = vertices[corner_index[0]];
+            const auto& b = vertices[corner_index[1]];
+            const auto& c = vertices[corner_index[2]];
+            const auto denominator = (b.v - c.v) * (a.u - c.u) + (c.u - b.u) * (a.v - c.v);
+            if (std::abs(denominator) < 1e-12f) continue;
+            const auto low_u = std::floor(std::min({a.u, b.u, c.u})), high_u = std::max({a.u, b.u, c.u});
+            const auto low_v = std::floor(std::min({a.v, b.v, c.v})), high_v = std::max({a.v, b.v, c.v});
+            for (const auto& spot : map.spots) {
+                for (auto tile_u = low_u; tile_u <= high_u; tile_u += 1.f) {
+                    for (auto tile_v = low_v; tile_v <= high_v; tile_v += 1.f) {
+                        const auto u = spot.u + tile_u, v = spot.v + tile_v;
+                        const auto wa = ((b.v - c.v) * (u - c.u) + (c.u - b.u) * (v - c.v)) / denominator;
+                        const auto wb = ((c.v - a.v) * (u - c.u) + (a.u - c.u) * (v - c.v)) / denominator;
+                        const auto wc = 1.f - wa - wb;
+                        if (wa < 0.f || wb < 0.f || wc < 0.f) continue;
+                        LampAnchor anchor;
+                        anchor.submesh = static_cast<uint32_t>(record);
+                        anchor.submodel = command->submodel;
+                        anchor.posed = posed;
+                        anchor.color = spot.color;
+                        anchor.strength = spot.strength;
+                        anchor.weights = {wa, wb, wc};
+                        for (auto k = 0; k < 3; ++k) {
+                            const auto& vertex = vertices[corner_index[k]];
+                            anchor.corners[k] = {vertex.x, vertex.y, vertex.z};
+                            anchor.groups[k] = groups.empty() ? 0 : groups[corner_index[k]];
+                        }
+                        geometry.lamps.push_back(anchor);
+                    }
+                }
+            }
+        }
+        if (!had_lamps && !geometry.lamps.empty()) lamp_geometries.push_back(geometry_index);
     }
 } // namespace
 
@@ -1222,6 +1336,54 @@ namespace GwForever::MapModels {
         return model && model->layer == GW::GrModelLayer::AgentMarker;
     }
 
+    void BeginDraw(IDirect3DDevice9* device)
+    {
+        drawing_map_part = drawn_part_known = false;
+        if (check_due || device != draw_device) LoadModels(device);
+        const auto command = CurrentCommand(GW::GrDrawCommandType::Geoset);
+        if (!command) return;
+        const auto id = command->geoset_id;
+        if (id >= geoset_ids.size() || !geoset_ids[id]) return;
+        CapturePose(command);
+        drawing_map_part = true;
+        const auto owner = owners.find(id);
+        if (owner == owners.end()) return;
+        drawn_part = owner->second;
+        drawn_part_known = true;
+    }
+
+    bool CurrentDrawIsMapPart()
+    {
+        return drawing_map_part;
+    }
+
+    bool CurrentDrawHasLamps(IDirect3DDevice9* device, IDirect3DPixelShader9* shader)
+    {
+        const auto submesh = DrawnSubmesh();
+        if (!submesh) return false;
+        if (submesh->lamps_known) return submesh->has_lamps;
+        DWORD operation = D3DTOP_DISABLE, argument = 0;
+        device->GetTextureStageState(0, D3DTSS_COLOROP, &operation);
+        device->GetTextureStageState(0, D3DTSS_COLORARG1, &argument);
+        // The game draws lamps unlit, its texture's colour alone, which is also how it draws snow and frost.
+        if (shader || operation != D3DTOP_SELECTARG1 || (argument & D3DTA_SELECTMASK) != D3DTA_TEXTURE) {
+            submesh->lamps_known = true;
+            return false;
+        }
+        auto& geometry = geometries[drawn_part.geometry];
+        if (!geometry.source || Identity(*geometry.source) != geometry.identity) return false;
+        std::shared_ptr<const LightingMap> map;
+        if (!LightingMaps::Find(SubmeshTextureFile(geometry, drawn_part.submesh), &map)) return false;
+        submesh->lamps_known = true;
+        submesh->has_lamps = map->lamps;
+        if (!map->lamps) return false;
+        if (!submesh->lamps_bound) {
+            submesh->lamps_bound = true;
+            BindLamps(CurrentCommand(GW::GrDrawCommandType::Geoset), drawn_part.geometry, drawn_part.submesh, *map);
+        }
+        return true;
+    }
+
     bool CurrentDrawIsSky(const Vector3& scene_eye)
     {
         const auto command = CurrentCommand(GW::GrDrawCommandType::Geoset);
@@ -1234,10 +1396,10 @@ namespace GwForever::MapModels {
         return Dot(offset, offset) > kSkyCameraDistance * kSkyCameraDistance;
     }
 
-    bool CurrentEffectPart(IDirect3DDevice9* device, EffectPart* part)
+    bool CurrentEffectPart(EffectPart* part)
     {
         const auto command = CurrentCommand(GW::GrDrawCommandType::Geoset);
-        if (!command || IsMapModelDraw(device)) return false;
+        if (!command || drawing_map_part) return false;
         *part = {command->model_id, command->submodel, command->geoset_id};
         return true;
     }
@@ -1277,26 +1439,26 @@ namespace GwForever::MapModels {
 
     bool ObserveDraw(IDirect3DDevice9* device, const DrawSetup& state)
     {
-        if (!IsMapModelDraw(device)) return !IsParticleDraw() && CaptureAgentPose(device);
+        if (!drawing_map_part) return !IsParticleDraw() && CaptureAgentPose(device, state);
         // Some map parts, such as the star over resurrection shrines, have a blended material but are drawn additively.
-        if (!state.Additive()) return false;
+        if (!state.Additive() || !DrawnSubmesh()) return false;
         const auto command = CurrentCommand(GW::GrDrawCommandType::Geoset);
-        const auto owner = owners.find(command->geoset_id);
-        if (owner == owners.end()) return false;
-        auto& geometry = geometries[owner->second.geometry];
-        auto& submesh = geometry.submeshes[owner->second.submesh];
+        if (!command) return false;
+        auto& geometry = geometries[drawn_part.geometry];
+        auto& submesh = geometry.submeshes[drawn_part.submesh];
         if (submesh.glows || !geometry.source) return false;
+        const auto& source = *geometry.source;
+        if (!source.geosets || Identity(source) != geometry.identity) return false;
         submesh.glows = true;
         ++generation;
-        const auto& source = *geometry.source;
-        const auto record = owner->second.submesh;
-        const auto geoset = GeosetAt(source, 0, record);
+        const auto record = drawn_part.submesh;
+        const auto geoset = LiveObject<GW::GrGeoset>(geoset_registry, command->geoset_id, GW::GrObjectType::Geoset);
         uint32_t stage = 0;
         GlowPart glow;
         glow.submesh = record;
         if (!geoset || !geoset->data || !source.render_records || !FirstStage(source, source.render_records[record]->material, &stage)) return false;
-        glow.texture = StageTexture(source, stage);
-        if (!glow.texture || !MeasureGlow(*geoset->data, &glow, nullptr)) return false;
+        glow.texture_file = StageTextureFile(source, stage);
+        if (!glow.texture_file || !MeasureGlow(*geoset->data, &glow, nullptr)) return false;
         // A billboard's corners share one point until the game's vertex shader spreads them, so its drawn bound gives the size.
         uint32_t color = 0;
         Vector3 center;
@@ -1307,35 +1469,77 @@ namespace GwForever::MapModels {
         }
         glow.uses_alpha = state.UsesTextureAlpha();
         geometry.glows.push_back(glow);
-        for (const auto i : instances_of_geometry[owner->second.geometry]) {
-            if (record < instances[i].hidden_submeshes.size() && instances[i].hidden_submeshes[record]) continue;
-            const auto& p = instances[i].placement;
-            const auto scale = std::sqrt(p[0] * p[0] + p[4] * p[4] + p[8] * p[8]);
-            map_glows.push_back({Transform(p.data(), glow.local), glow.size * scale, glow.texture, glow.uses_alpha, instances[i].render_model, glow.billboard});
-        }
+        for (const auto i : instances_of_geometry[drawn_part.geometry]) PlaceGlow(glow, instances[i]);
         return false;
     }
 
     void CollectGlows(const Vector3& eye, const float reach, std::vector<Glow>* out)
     {
-        const auto add = [&](const Vector3& position, const float size, IDirect3DTexture9** texture, const bool uses_alpha, const GlowColor* measured, const bool fixed, const uint64_t source, const bool billboard) {
+        const auto add = [&](const Vector3& position, const float size, const GlowColor& color, const bool fixed, const uint64_t source, const bool billboard) {
             const auto offset = position - eye;
-            GlowColor color;
-            if (measured) color = *measured;
-            if (Dot(offset, offset) > reach * reach || (!measured && !TextureGlow(texture, uses_alpha, &color))) return;
+            if (Dot(offset, offset) > reach * reach || color.strength < kMinGlowStrength) return;
             // A billboard's light reaches as far as a disc with the area of its sprite's bright core, not its whole quad.
             const auto lit_size = billboard ? size * 2.f * std::sqrt(color.core_share / std::numbers::pi_v<float>) : size;
             out->push_back({position, lit_size, color.color, color.strength, fixed, source});
         };
-        for (const auto& glow : map_glows) add(glow.position, glow.size, glow.texture, glow.uses_alpha, nullptr, true, glow.model, glow.billboard);
+        for (auto& glow : map_glows) {
+            if (!glow.color_known) glow.color_known = FileGlow(glow.texture_file, glow.uses_alpha, &glow.color);
+            if (glow.color_known) add(glow.position, glow.size, glow.color, true, glow.model, glow.billboard);
+        }
         for (const auto& seen : agent_glows | std::views::values) {
             if (frame - seen.frame > kGlowSeenFrames) continue;
             const auto mesh = agent_meshes.find(seen.geoset_id);
             LiveBones bones;
             if (mesh == agent_meshes.end() || !mesh->second.glows || !ModelBones(seen.model_id, seen.submodel, &bones)) continue;
-            const auto& glow = mesh->second.glow;
-            const GlowColor measured = {glow.color, glow.strength};
-            if (glow.group < bones.count) add(Transform(bones.first[glow.group].rows, glow.local), glow.size, glow.texture, false, glow.colored ? &measured : nullptr, false, static_cast<uint64_t>(seen.model_id) << 32 | seen.submodel, false);
+            auto& glow = mesh->second.glow;
+            if (GlowColor color; !glow.colored && FileGlow(glow.texture_file, false, &color)) {
+                glow.colored = true;
+                glow.color = color.color;
+                glow.strength = color.strength;
+            }
+            if (glow.colored && glow.group < bones.count) add(Transform(bones.first[glow.group].rows, glow.local), glow.size, {glow.color, glow.strength}, false, static_cast<uint64_t>(seen.model_id) << 32 | seen.submodel, false);
+        }
+    }
+
+    void CollectLamps(const CameraBasis& camera, const float reach, const float z_near, std::vector<Glow>* out)
+    {
+        const auto& eye = camera.eye;
+        for (const auto geometry_index : lamp_geometries) {
+            const auto& lamps = geometries[geometry_index].lamps;
+            for (const auto i : instances_of_geometry[geometry_index]) {
+                const auto& instance = instances[i];
+                const auto to_instance = instance.center - eye;
+                if (std::sqrt(Dot(to_instance, to_instance)) > reach + instance.radius || !SphereInView(camera, ZUp(to_instance), instance.radius, z_near)) continue;
+                const auto& p = instance.placement;
+                const auto scale = std::sqrt(p[0] * p[0] + p[4] * p[4] + p[8] * p[8]);
+                const auto model = LiveObject<GW::GrModel>(IdManager(GW::GrObjectType::Model), instance.render_model, GW::GrObjectType::Model);
+                if (!model || !model->submodels) continue;
+                LiveBones bones;
+                auto bones_submodel = UINT32_MAX;
+                for (size_t k = 0; k < lamps.size(); ++k) {
+                    const auto& lamp = lamps[k];
+                    if (lamp.submesh < instance.hidden_submeshes.size() && instance.hidden_submeshes[lamp.submesh]) continue;
+                    // A string blinks by showing one set of its bulbs, a submodel of their own, at a time.
+                    if (lamp.submodel >= model->submodel_count || !model->submodels[lamp.submodel].visible) continue;
+                    std::array<Vector3, 3> world;
+                    auto world_scale = scale;
+                    if (lamp.posed) {
+                        if (bones_submodel != lamp.submodel && !ModelBones(instance.render_model, lamp.submodel, &bones)) bones = {};
+                        bones_submodel = lamp.submodel;
+                        if (std::ranges::any_of(lamp.groups, [&bones](const uint32_t group) { return group >= bones.count; })) continue;
+                        for (auto c = 0; c < 3; ++c) world[c] = Transform(bones.first[lamp.groups[c]].rows, lamp.corners[c]);
+                        const auto& rows = bones.first[lamp.groups[0]].rows;
+                        world_scale = std::sqrt(rows[0] * rows[0] + rows[4] * rows[4] + rows[8] * rows[8]);
+                    }
+                    else {
+                        for (auto c = 0; c < 3; ++c) world[c] = Transform(p.data(), lamp.corners[c]);
+                    }
+                    const auto position = world[0] * lamp.weights[0] + world[1] * lamp.weights[1] + world[2] * lamp.weights[2];
+                    const auto offset = position - eye;
+                    if (Dot(offset, offset) > reach * reach || !SphereInView(camera, ZUp(offset), kBulbReach * world_scale, z_near)) continue;
+                    out->push_back({position, kBulbSize * world_scale, lamp.color, lamp.strength, false, static_cast<uint64_t>(k + 1) << 32 | instance.render_model});
+                }
+            }
         }
     }
 
@@ -1347,7 +1551,7 @@ namespace GwForever::MapModels {
 
     size_t GetInstanceCount() { return instances.size(); }
 
-    void Draw(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted, const CasterFilter& animated_elsewhere, const uint64_t light_source)
+    void Draw(IDirect3DDevice9* device, const std::array<float, 16>& clip, const CasterFilter& wanted, const CasterFilter& animated_elsewhere, const uint64_t light_source, const bool solid_only)
     {
         auto bound_page = SIZE_MAX;
         for (const auto& instance : instances) {
@@ -1364,7 +1568,7 @@ namespace GwForever::MapModels {
             for (size_t i = 0; i < submeshes.size(); ++i) {
                 const auto& submesh = submeshes[i];
                 const auto hidden = i < instance.hidden_submeshes.size() && instance.hidden_submeshes[i];
-                if (submesh.primitives && !hidden && !(skip_animated && submesh.groups)) DrawSubmesh(device, submesh, &bound_page);
+                if (submesh.primitives && !hidden && !(skip_animated && submesh.groups) && !(solid_only && submesh.cutout)) DrawSubmesh(device, submesh, &bound_page);
             }
         }
     }

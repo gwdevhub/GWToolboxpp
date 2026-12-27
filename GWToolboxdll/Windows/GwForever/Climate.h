@@ -16,12 +16,6 @@ namespace GwForever {
         Region air = Region::Automatic;
         Region weather_front = Region::Automatic;
         float cloud_coverage = 1.f, cloud_scale = 1.f, wind = 1.f, mist = 0.f, rays = 0.f;
-        Rgb zenith;
-    };
-
-    struct SkyPalette {
-        uint32_t daylight, sunset, nocturne, night_rim, cloud_base;
-        float azimuth, stretch, cirrus, stars, low_glow;
     };
 
     struct AirPalette {
@@ -38,7 +32,6 @@ namespace GwForever {
     Biome GetDefaultBiome(Region region);
     const char* GetRegionName(Region region);
     const Climate& GetClimate(const MapProfile& profile, GW::Constants::MapID map_id);
-    const SkyPalette& GetSkyPalette(const MapProfile& profile, GW::Constants::MapID map_id);
     const AirPalette& GetAirPalette(Region region);
     uint32_t GetAuroraChance(GW::Constants::MapID map_id);
 } // namespace GwForever

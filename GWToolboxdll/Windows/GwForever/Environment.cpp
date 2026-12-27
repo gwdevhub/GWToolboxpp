@@ -1,5 +1,7 @@
 #include "stdafx.h"
 
+#include <GWCA/Context/MapContext.h>
+
 #include <Windows/GwForever/Environment.h>
 #include <Windows/GwForever/SkyTextures.h>
 
@@ -9,7 +11,7 @@ namespace {
     constexpr float kPi = 3.14159265f;
     constexpr float kDegrees = kPi / 180.f;
     // The game casts character shadows from one fixed light on every map, 40 degrees up towards -x, whatever the map's lighting.
-    constexpr float kGameShadowSunHeight = 40.f * kDegrees;
+    constexpr float kGameShadowSunHeight = 40.f;
     constexpr double kCloudCellSeconds = 900.;
     constexpr double kCloudOrbitSeconds = 3600.;
 
@@ -57,8 +59,49 @@ namespace {
         return now * 24. / (60. * std::max(1.f, settings.cycle_minutes)) + settings.cycle_offset_hours;
     }
 
+    void SetSun(EnvironmentState& state, const float azimuth, const float elevation)
+    {
+        const auto horizontal = std::cos(elevation * kDegrees);
+        state.light_direction = {std::cos(azimuth * kDegrees) * horizontal, std::sin(azimuth * kDegrees) * horizontal, std::sin(elevation * kDegrees)};
+        state.light_visibility = Smoothstep(-1.6f, -.55f, elevation);
+    }
+
+    bool FollowsMapSun(const EnvironmentSettings& settings) { return !settings.change_time || static_cast<ClockMode>(settings.clock_mode) == ClockMode::Map; }
+
+    float SunElevation(const float progress, const bool is_night)
+    {
+        const auto arc = std::max(0.f, std::sin(kPi * progress));
+        return 12.f + (is_night ? 33.f : 52.f) * arc - 13.6f * (1.f - Smoothstep(0.f, .44f, arc));
+    }
+
+    bool MapSunHeight(float* degrees)
+    {
+        const auto map = GW::GetMapContext();
+        const auto environment = map ? map->environment : nullptr;
+        if (!environment) return false;
+        *degrees = environment->current.sun_height / kDegrees;
+        return true;
+    }
+
+    // The game's sun always lies towards -x, which our sun path only crosses in the afternoon, so the map's sun height picks an afternoon hour.
+    float MapHour()
+    {
+        auto height = 0.f;
+        if (!MapSunHeight(&height)) return 13.f;
+        const auto day_hour = [](const float progress) { return 6.f + 14.f * progress; };
+        auto high = .5f, low = 1.f;
+        if (height >= SunElevation(high, false)) return day_hour(high);
+        if (height <= SunElevation(low, false)) return day_hour(low);
+        for (auto i = 0; i < 24; ++i) {
+            const auto middle = (high + low) * .5f;
+            (SunElevation(middle, false) > height ? high : low) = middle;
+        }
+        return day_hour((high + low) * .5f);
+    }
+
     float CurrentHour(const EnvironmentSettings& settings, const double now)
     {
+        if (FollowsMapSun(settings)) return MapHour();
         switch (static_cast<ClockMode>(settings.clock_mode)) {
             case ClockMode::Cycle: return static_cast<float>(WrapHours(CycleHours(settings, now)));
             case ClockMode::Fixed: return settings.fixed_hour;
@@ -101,12 +144,7 @@ namespace {
         state.dusk = Smoothstep(16.1f, 19.1f, hour) * (1.f - evening);
 
         const auto progress = is_night ? (hour < 6.f ? hour + 4.f : hour - 20.f) / 10.f : (hour - 6.f) / 14.f;
-        const auto arc = std::max(0.f, std::sin(kPi * progress));
-        const auto azimuth = (83.f + 160.f * progress) * kDegrees;
-        const auto elevation = 12.f + (is_night ? 33.f : 52.f) * arc - 13.6f * (1.f - Smoothstep(0.f, .44f, arc));
-        state.light_visibility = Smoothstep(-1.6f, -.55f, elevation);
-        const auto horizontal = std::cos(elevation * kDegrees);
-        state.light_direction = {std::cos(azimuth) * horizontal, std::sin(azimuth) * horizontal, std::sin(elevation * kDegrees)};
+        SetSun(state, 83.f + 160.f * progress, SunElevation(progress, is_night));
     }
 
     void EvaluateClouds(const EnvironmentSettings& settings, const Climate& climate, const double now, EnvironmentState& state)
@@ -233,16 +271,12 @@ namespace GwForever {
         state.profile = GetMapProfile(map_id);
         state.active = true;
         const auto place_sun = [&] {
-            if (!settings.place_sun) return;
-            const auto azimuth = settings.sun_azimuth * kDegrees, elevation = settings.sun_elevation * kDegrees;
-            state.light_direction = {std::cos(azimuth) * std::cos(elevation), std::sin(azimuth) * std::cos(elevation), std::sin(elevation)};
-            state.light_visibility = Smoothstep(-1.6f, -.55f, settings.sun_elevation);
+            if (settings.place_sun) SetSun(state, settings.sun_azimuth, settings.sun_elevation);
         };
-        if (!settings.change_time || state.profile.biome == Biome::Native || state.profile.biome == Biome::Indoor) {
+        if (!settings.change_time && !settings.clouds && !settings.sun_and_moon) {
             state.hour = 13.f;
             EvaluateSun(state);
-            state.light_direction = {-std::cos(kGameShadowSunHeight), 0.f, std::sin(kGameShadowSunHeight)};
-            state.light_visibility = 1.f;
+            SetSun(state, 180.f, kGameShadowSunHeight);
             place_sun();
             state.sun_gain = state.light_visibility;
             return state;
@@ -254,17 +288,15 @@ namespace GwForever {
         state.cycle = true;
         state.seconds = static_cast<float>(std::fmod(now, 3600.));
         state.climate_mix = Saturate(settings.ambience);
-        state.sky_style = Saturate(settings.sky_style) * Smoothstep(0.f, .5f, state.climate_mix);
 
         const auto& climate = GetClimate(state.profile, map_id);
-        const auto& palette = GetSkyPalette(state.profile, map_id);
-        const auto turn = palette.azimuth * state.sky_style;
-        const auto stretch = std::lerp(1.f, palette.stretch, state.sky_style);
-        state.cloud_frame = {std::cos(turn), -std::sin(turn), std::sin(turn) * stretch, std::cos(turn) * stretch};
 
         EvaluateSun(state);
+        if (FollowsMapSun(settings)) SetSun(state, 180.f, kGameShadowSunHeight);
         place_sun();
         EvaluateClouds(settings, climate, now, state);
+        // Without our clouds drawn, no cloud of ours greys the scene.
+        if (!settings.clouds) state.cloud_cover = 0.f;
         EvaluateLight(settings, climate, state);
         EvaluateAurora(settings, now, state);
         return state;

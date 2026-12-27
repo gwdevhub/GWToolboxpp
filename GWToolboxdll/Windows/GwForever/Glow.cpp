@@ -5,6 +5,7 @@
 #include <Windows/GwForever/Glow.h>
 
 #include "Shaders/glow_ps.h"
+#include "Shaders/lamp_ps.h"
 
 namespace GwForever::Glow {
     namespace {
@@ -12,6 +13,7 @@ namespace GwForever::Glow {
         bool active = false, blooms = false, captured = false, failed = false;
         RenderTexture radiance, blur_a, blur_b;
         IDirect3DPixelShader9* shader = nullptr;
+        IDirect3DPixelShader9* lamp_shader = nullptr;
 
         bool CreateTarget(IDirect3DDevice9* device, const UINT width, const UINT height, RenderTexture* target)
         {
@@ -24,7 +26,7 @@ namespace GwForever::Glow {
             const auto quarter_width = std::max(width / 4, 1u), quarter_height = std::max(height / 4, 1u);
             const auto ready = CreateTarget(device, width, height, &radiance) &&
                                CreateTarget(device, quarter_width, quarter_height, &blur_a) && CreateTarget(device, quarter_width, quarter_height, &blur_b) &&
-                               EnsurePixelShader(device, glow_ps, &shader);
+                               EnsurePixelShader(device, glow_ps, &shader) && EnsurePixelShader(device, lamp_ps, &lamp_shader);
             if (!ready) {
                 ReleaseDeviceResources();
                 failed = true;
@@ -54,14 +56,14 @@ namespace GwForever::Glow {
 
     bool Prepare(IDirect3DDevice9* device, const UINT width, const UINT height) { return !active || EnsureResources(device, width, height); }
 
-    bool Wants(IDirect3DDevice9* device, const DrawSetup& state, const UINT width, const UINT height, const bool emissive, const bool marker)
+    bool Wants(IDirect3DDevice9* device, const DrawSetup& state, const UINT width, const UINT height, const bool emissive, const bool marker, const bool lamps)
     {
         // A footprint in the marker layer multiplies the ground, so the game's own pixel under it is the daytime ground.
         const auto multiplies = state.source == D3DBLEND_DESTCOLOR;
-        return active && !failed && (emissive || (marker && !multiplies) || (blooms && FlameLights::IsAdditiveParticle(state))) && CoversScreen(device, width, height);
+        return active && !failed && (emissive || lamps || (marker && !multiplies) || (blooms && FlameLights::IsAdditiveParticle(state))) && CoversScreen(device, width, height);
     }
 
-    void Capture(IDirect3DDevice9* device, const UINT width, const UINT height, const std::function<void()>& draw, const bool marker)
+    void Capture(IDirect3DDevice9* device, const UINT width, const UINT height, const std::function<void()>& draw, const bool marker, const bool lamps)
     {
         if (!EnsureResources(device, width, height)) return;
         IDirect3DSurface9* game_target = nullptr;
@@ -85,7 +87,16 @@ namespace GwForever::Glow {
             device->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
         }
         device->SetRenderState(D3DRS_COLORWRITEENABLE, marker ? D3DCOLORWRITEENABLE_ALPHA : D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
+        IDirect3DPixelShader9* game_shader = nullptr;
+        if (lamps) {
+            device->GetPixelShader(&game_shader);
+            device->SetPixelShader(lamp_shader);
+        }
         draw();
+        if (lamps) {
+            device->SetPixelShader(game_shader);
+            ReleaseObject(game_shader);
+        }
         device->SetRenderState(D3DRS_ALPHABLENDENABLE, blends);
         device->SetRenderState(D3DRS_ZFUNC, depth_test);
         device->SetRenderState(D3DRS_COLORWRITEENABLE, color_write);
@@ -122,6 +133,7 @@ namespace GwForever::Glow {
     {
         for (auto* target : {&radiance, &blur_a, &blur_b}) target->Release();
         ReleaseObject(shader);
+        ReleaseObject(lamp_shader);
         captured = false;
         failed = false;
     }

@@ -5,6 +5,7 @@
 #include <ImGuiAddons.h>
 #include <Utils/SettingsRegistry.h>
 #include <Windows/GwForever/FlameLights.h>
+#include <Windows/GwForever/GameSky.h>
 #include <Windows/GwForever/MapModels.h>
 #include <Windows/GwForever/SceneRenderer.h>
 #include <Windows/GwForever/SkyTextures.h>
@@ -33,8 +34,10 @@ namespace {
     {
         add("effects_enabled", effects_enabled);
         add("advanced", advanced);
-        add("sky", environment.sky);
         add("clouds", environment.clouds);
+        add("sun_and_moon", environment.sun_and_moon);
+        add("map_canopy", environment.map_canopy);
+        add("map_clouds", environment.map_clouds);
         add("stars", environment.stars);
         add("milky_way", environment.milky_way);
         add("moonlight", environment.moonlight);
@@ -51,7 +54,6 @@ namespace {
         add("cloud_kind", environment.cloud_kind);
         add("aurora_mode", environment.aurora_mode);
         add("cloud_speed", environment.cloud_speed);
-        add("sky_style", environment.sky_style);
         add("style_strength", environment.style_strength);
         add("ambience", environment.ambience);
         add("sun_rays", environment.sun_rays);
@@ -95,6 +97,7 @@ namespace {
         add("contrast", image.contrast);
         add("saturation", image.saturation);
         add("warmth", image.warmth);
+        add("eye_adaptation", image.eye_adaptation);
     }
 
     void RegisterSettings(ToolboxModule* module)
@@ -137,8 +140,7 @@ namespace {
             case RendererStatus::Off: return "Effects are off.";
             case RendererStatus::WaitingForWorld: return "Waiting for a map to load.";
             case RendererStatus::OwnSky:
-                if (!environment.change_time) return "The game keeps its own sky and time of day. Lighting and shadows follow the game's sun.";
-                return "This map keeps its own sky and time of day (indoors or a special sky). Lighting and shadows follow the game's sun.";
+                return "The game keeps its own sky and time of day. Lighting and shadows follow the game's sun.";
             case RendererStatus::Multisampled: return "Turn off the game's anti-aliasing to use the effects.";
             case RendererStatus::DepthUnavailable: return "This graphics device has no readable depth buffer.";
             case RendererStatus::DeviceError: return "The graphics device refused a resource the effects need.";
@@ -206,7 +208,7 @@ namespace {
         ImGui::SetCursorScreenPos({origin.x + card_width - toggle_width, origin.y + (card_height - ImGui::GetFrameHeight()) * .5f});
         if (ImGui::Checkbox(label, &default_cycle)) {
             if (default_cycle) environment.cycle_minutes = kEnvironmentDefaults.cycle_minutes;
-            SetClock(environment, default_cycle ? ClockMode::Cycle : ClockMode::Fixed, state.hour);
+            SetClock(environment, default_cycle ? ClockMode::Cycle : ClockMode::Map, state.hour);
         }
         ImGui::SetCursorScreenPos({origin.x, origin.y + card_height});
         ImGui::Dummy({card_width, 0.f});
@@ -264,9 +266,9 @@ namespace {
     {
         DrawClock();
         DrawHeading("SKY");
-        ImGui::Checkbox("Replace the sky", &environment.sky);
+        ImGui::Checkbox("Custom clouds", &environment.clouds);
         ImGui::SameLine();
-        ImGui::Checkbox("Clouds", &environment.clouds);
+        ImGui::Checkbox("Sun and moon", &environment.sun_and_moon);
         DrawHeading("ATMOSPHERE");
         ImGui::SliderPercentWithDefault("Regional ambience", &environment.ambience, 0.f, 1.f, kEnvironmentDefaults.ambience);
         ImGui::SliderPercentWithDefault("Night brightness", &environment.night_light, 0.f, 1.f, kEnvironmentDefaults.night_light);
@@ -281,13 +283,12 @@ namespace {
 
     void DrawTimePage()
     {
-        constexpr const char* modes[] = {"System time", "Accelerated cycle", "Fixed time"};
+        constexpr const char* modes[] = {"System time", "Accelerated cycle", "Fixed time", "The map's own time"};
         auto hour = SceneRenderer::GetEnvironment().hour;
         auto mode = environment.clock_mode;
-        ImGui::Checkbox("Change the time of day", &environment.change_time);
-        ImGui::ShowHelp("Replaces the game's sky and time of day with a day and night cycle. Turn it off to keep the game's own sky; lighting and shadows then follow the game's sun.");
-        const auto own_sky = SceneRenderer::GetStatus() == RendererStatus::OwnSky;
-        ImGui::BeginDisabled(own_sky || !environment.change_time);
+        if (ImGui::Checkbox("Change the time of day", &environment.change_time) && environment.change_time) SetClock(environment, ClockMode::Map, hour);
+        ImGui::ShowHelp("Replaces the game's time of day with a day and night cycle, starting from the time the map's own sun shows. The game's own sky is tinted by the hour. Turn it off to hold the map's own time: the sun then sits where the game's own shadows put it, so shadows fall where the game's would.");
+        ImGui::BeginDisabled(!environment.change_time);
         if (ImGui::Combo("Clock", &mode, modes, std::size(modes))) SetClock(environment, static_cast<ClockMode>(mode), hour);
         if (mode == static_cast<int>(ClockMode::Cycle)) {
             auto minutes = environment.cycle_minutes;
@@ -296,9 +297,8 @@ namespace {
                 SetClock(environment, ClockMode::Cycle, hour);
             }
         }
-        if (mode != static_cast<int>(ClockMode::System) && ImGui::SliderFloat("Time of day", &hour, 0.f, 23.99f, "%.2f h", ImGuiSliderFlags_AlwaysClamp)) SetClock(environment, static_cast<ClockMode>(mode), hour);
+        if (mode != static_cast<int>(ClockMode::System) && mode != static_cast<int>(ClockMode::Map) && ImGui::SliderFloat("Time of day", &hour, 0.f, 23.99f, "%.2f h", ImGuiSliderFlags_AlwaysClamp)) SetClock(environment, static_cast<ClockMode>(mode), hour);
         ImGui::EndDisabled();
-        if (own_sky && environment.change_time) ImGui::TextColored(kMuted, "This map keeps its own time of day.");
         DrawHeading("SUN");
         ImGui::Checkbox("Place the sun yourself", &environment.place_sun);
         ImGui::ShowHelp("Fixes the sun (or the moon at night) at a direction and height of your choosing instead of following the time of day.");
@@ -322,10 +322,24 @@ namespace {
     void DrawSkyPage()
     {
         constexpr const char* aurora_modes[] = {"In the far north", "Every night", "Never"};
-        ImGui::Checkbox("Replace the sky", &environment.sky);
-        ImGui::SliderPercentWithDefault("Regional sky colours", &environment.sky_style, 0.f, 1.f, kEnvironmentDefaults.sky_style);
+        ImGui::Checkbox("Sun and moon", &environment.sun_and_moon);
+        ImGui::ShowHelp("Draws the sun, or the moon at night, where the time of day puts it, in place of the sun the game paints on its sky.");
+        const auto has_canopy = GwForever::GameSky::MapHasCanopy();
+        ImGui::BeginDisabled(!has_canopy);
+        ImGui::Checkbox("Map's canopy", &environment.map_canopy);
+        ImGui::EndDisabled();
+        if (!has_canopy && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("This map draws no canopy across its sky.");
+        if (has_canopy) ImGui::ShowHelp("Some maps, such as Arborstone, draw a canopy of branches across the sky. Turn this off to see open sky through it.");
+        ImGui::SameLine();
+        auto map_clouds = environment.map_clouds && !environment.clouds;
+        ImGui::BeginDisabled(environment.clouds);
+        if (ImGui::Checkbox("Map's clouds", &map_clouds)) environment.map_clouds = map_clouds;
+        ImGui::EndDisabled();
+        if (environment.clouds && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Custom clouds take the place of the map's own.");
+        if (!environment.clouds) ImGui::ShowHelp("Shows the clouds the game draws on this map. Turn it off for a clear sky.");
         DrawHeading("CLOUDS");
-        ImGui::Checkbox("Clouds", &environment.clouds);
+        ImGui::Checkbox("Custom clouds", &environment.clouds);
+        ImGui::ShowHelp("Draws drifting clouds, lit by the time of day, in place of the map's own. Turn it off to bring back Map's clouds.");
         DrawChoice("Cloud type", environment.cloud_kind, CloudKind::Count, GetCloudKindName);
         ImGui::SliderPercentWithDefault("Cloud speed", &environment.cloud_speed, 0.f, 3.f, kEnvironmentDefaults.cloud_speed);
         DrawHeading("NIGHT SKY");
@@ -417,6 +431,8 @@ namespace {
         ImGui::SliderFloatWithDefault("Vibrance", &image.saturation, 0.f, 10.f, kImageDefaults.saturation, "%.2f", ImGuiSliderFlags_AlwaysClamp);
         ImGui::SliderFloatWithDefault("Warmth", &image.warmth, 0.f, 10.f, kImageDefaults.warmth, "%.2f", ImGuiSliderFlags_AlwaysClamp);
         ImGui::EndDisabled();
+        ImGui::Checkbox("Eye adaptation", &image.eye_adaptation);
+        ImGui::ShowHelp("Walking under a roof, such as into a cave, the view starts dark and brightens over a few seconds as the eye gets used to it. Stepping back out, daylight dazzles for a moment.");
     }
 
     void DrawAdvancedPages()

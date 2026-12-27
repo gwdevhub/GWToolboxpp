@@ -14,6 +14,7 @@ namespace GW {
         GrTexture = 0x67727478,   // 'grtx': a GrTexture
         GrModel = 0x67726d64,     // 'grmd': a GrModel
         GrLight = 0x67726c74,     // 'grlt': a GrLight, made only for the map's lights
+        GrObject = 0x6772676d,    // 'mgrg': a Gr object kept by GrIdManager, such as a GrCloud or a GrGeoset
     };
 
     // A row of the game's handle table; the agent, prop and zone model handles point at one.
@@ -27,6 +28,7 @@ namespace GW {
 
     // Gr objects of every type are kept by id in one manager per type; ids overlap across types.
     enum class GrObjectType : uint32_t {
+        Cloud = 2, // GrCloud.cpp's particle systems
         Camera = 3,
         Geoset = 4,
         Model = 5,
@@ -78,6 +80,45 @@ namespace GW {
     };
     static_assert(sizeof(GrGeoset) == 0x14, "struct GrGeoset has incorrect size");
 
+    namespace GrCloudFlags {
+        constexpr uint32_t QuadGeometry = 0x1; // GR_CLOUD_QUAD_GEOMETRY: 4 vertices and 6 indices a particle, else 3 vertices and no indices
+    }
+
+    struct GrCloudEmitter { // total: 0x9C
+        /* +h0000 */ uint32_t shape; // 2: spawns on a mesh's triangles
+        /* +h0004 */ float spawn_timer; // seconds gathered towards the next particle
+        /* +h0008 */ float spawn_interval; // seconds between particles; the emitter spawns nothing while spawn_timer + dt stays below it
+        /* +h000C */ uint32_t h000C[0x24];
+    };
+    static_assert(sizeof(GrCloudEmitter) == 0x9C, "struct GrCloudEmitter has incorrect size");
+
+    // A particle system (GrCloud.cpp), behind GrObjectType::Cloud handles; a model's clouds are listed at Model::particle_clouds.
+    // The renderer pulls its geometry through the vtable: [0] destructor, [2] vertex format (0x109), [3] fill the vertices and indices, [4] index count, [5] vertex count.
+    // Emission and movement are not virtual: UpdateParticleCloud (FUN_00911900) moves the particles, then runs each emitter whose flag the model passes is set.
+    struct GrCloud {
+        /* +h0000 */ void* vtable;
+        /* +h0004 */ uint32_t h0004;
+        /* +h0008 */ uint32_t id;
+        /* +h000C */ GrObjectType type;
+        /* +h0010 */ uint32_t h0010[0x17];
+        /* +h006C */ float particle_life[2]; // their sum is the longest a particle lives, in seconds
+        /* +h0074 */ uint32_t h0074[2];
+        /* +h007C */ uint32_t flags; // GrCloudFlags
+        /* +h0080 */ uint32_t h0080;
+        /* +h0084 */ GrCloudEmitter* emitters; // the destructor tears them down by emitter_count; an emitter runs only below that count
+        /* +h0088 */ uint32_t emitter_capacity;
+        /* +h008C */ uint32_t emitter_count;
+        /* +h0090 */ uint32_t h0090;
+        /* +h0094 */ void* particles; // 0x34 bytes each
+        /* +h0098 */ uint32_t particle_capacity;
+        /* +h009C */ uint32_t particle_count;
+        /* +h00A0 */ uint32_t h00A0[0xC];
+    };
+    static_assert(offsetof(GrCloud, particle_life) == 0x6C, "struct GrCloud has incorrect layout");
+    static_assert(offsetof(GrCloud, flags) == 0x7C, "struct GrCloud has incorrect layout");
+    static_assert(offsetof(GrCloud, particle_count) == 0x9C, "struct GrCloud has incorrect layout");
+    static_assert(sizeof(GrCloud) == 0xD0, "struct GrCloud has incorrect size");
+
     namespace GrCameraFlags {
         constexpr uint32_t Orthographic = 0x10;
     }
@@ -112,7 +153,7 @@ namespace GW {
         /* +h0038 */ Vec3f center; // world space
         /* +h0044 */ float radius;
         /* +h0048 */ uint32_t h0048[12];
-        /* +h0078 */ uint32_t visible;
+        /* +h0078 */ uint32_t visible; // toggled while the model plays: a string of festive lights blinks by alternating two bulb submodels
     };
     static_assert(offsetof(GrSubmodel, center) == 0x38, "struct GrSubmodel has incorrect layout");
     static_assert(sizeof(GrSubmodel) == 0x7C, "struct GrSubmodel has incorrect size");
@@ -206,27 +247,85 @@ namespace GW {
         constexpr uint32_t BlendedLayer = 7;  // blended and tested at 1
     }
 
-    // Shared by every model built from the same file.
+    // A material of the second set (MdlLoad.cpp 0x00795600), used by newer models drawn with pixel shaders.
+    struct ModelShaderMaterial {
+        /* +h0000 */ uint32_t blend_flags;
+        /* +h0004 */ uint32_t flags;
+        /* +h0008 */ uint32_t pixel_shader; // the file's id, unconverted; it does not say whether the material is cut out
+        /* +h000C */ uint32_t stage_count; // its stages follow those of the materials before it
+        /* +h0010 */ uint32_t h0010[2];
+        /* +h0018 */ uint32_t first_constant;
+        /* +h001C */ uint32_t end_constant;
+        /* +h0020 */ uint32_t h0020;
+    };
+    static_assert(sizeof(ModelShaderMaterial) == 0x24, "struct ModelShaderMaterial has incorrect size");
+
+    // No per-stage op: a cut-out stage is one whose texture has a cut-out alpha.
+    struct ModelShaderStage {
+        /* +h0000 */ uint32_t flags;
+        /* +h0004 */ uint32_t texture; // index into ModelGeometry::texture_files
+        /* +h0008 */ uint32_t blit; // ModelStageField::Blit's meaning, NoBlit for none
+    };
+    static_assert(sizeof(ModelShaderStage) == 0xC, "struct ModelShaderStage has incorrect size");
+
+    // Shared by every model built from the same file. A file fills one of two material sets, loaded by
+    // MdlLoad.cpp 0x00795b70: the stage table (material_count..stage_fields) or the shader materials.
+    struct ModelParticleCloudDef { // total: 0x58
+        /* +h0000 */ uint32_t h0000[0x14];
+        /* +h0050 */ uint32_t emitter_count;
+        /* +h0054 */ uint32_t h0054;
+    };
+    static_assert(sizeof(ModelParticleCloudDef) == 0x58, "struct ModelParticleCloudDef has incorrect size");
+
+    struct ModelParticleEmitterDef { // total: 0x50
+        /* +h0000 */ uint32_t h0000[4];
+        /* +h0010 */ uint32_t submodel; // which Model::submodel_states entry switches the emitter on
+        /* +h0014 */ uint32_t h0014[0xF];
+    };
+    static_assert(sizeof(ModelParticleEmitterDef) == 0x50, "struct ModelParticleEmitterDef has incorrect size");
+
     struct ModelGeometry {
-        /* +h0000 */ uint32_t h0000[0x28];
+        /* +h0000 */ uint32_t h0000[0x18];
+        /* +h0060 */ uint32_t particle_emitter_count; // over all clouds
+        /* +h0064 */ uint32_t h0064;
+        /* +h0068 */ ModelParticleCloudDef* particle_clouds; // one per Model::particle_clouds entry, until their emitters add up to particle_emitter_count
+        /* +h006C */ ModelParticleEmitterDef* particle_emitters;
+        /* +h0070 */ uint32_t h0070[0xC];
         /* +h00A0 */ ModelRenderRecord** render_records; // empty on composed character models: use the geosets' data
         /* +h00A4 */ uint32_t record_count;
         /* +h00A8 */ ObjectHandle** geosets; // 3 * record_count GrGeoset handles, at lod * record_count + record
         /* +h00AC */ uint32_t h00AC[5];
         /* +h00C0 */ uint32_t texture_count;
-        /* +h00C4 */ wchar_t** texture_files; // 3-wchar file references, empty for textures built at runtime
+        /* +h00C4 */ wchar_t** texture_files; // file references, empty for textures built at runtime; models from different files can share one
+        // A file reference is two wchars and a terminator: file id = (ref[0] - 0xff00ff) + ref[1] * 0xff00.
         /* +h00C8 */ uint32_t h00C8[15];
         /* +h0104 */ uint32_t material_count;
         /* +h0108 */ uint32_t stage_count;
         /* +h010C */ uint32_t h010C[2];
         /* +h0114 */ uint32_t** stage_fields; // ModelStageField::Count arrays
+        /* +h0118 */ uint32_t shader_material_count;
+        /* +h011C */ uint32_t shader_stage_count;
+        /* +h0120 */ uint32_t shader_constant_count;
+        /* +h0124 */ uint32_t h0124;
+        /* +h0128 */ uint32_t h0128;
+        // shader_material_count ModelShaderMaterial, then shader_stage_count ModelShaderStage, in one block.
+        /* +h012C */ ModelShaderMaterial* shader_materials;
     };
+    static_assert(offsetof(ModelGeometry, particle_clouds) == 0x68, "struct ModelGeometry has incorrect layout");
     static_assert(offsetof(ModelGeometry, geosets) == 0xA8, "struct ModelGeometry has incorrect layout");
     static_assert(offsetof(ModelGeometry, stage_fields) == 0x114, "struct ModelGeometry has incorrect layout");
+    static_assert(offsetof(ModelGeometry, shader_materials) == 0x12C, "struct ModelGeometry has incorrect layout");
 
     namespace ModelFlags {
+        constexpr uint32_t DebugTint = 0x1000; // set while display_mode is 2
         constexpr uint32_t Rotated = 0x20000; // axis_a and axis_b hold a rotation
     }
+
+    struct ModelParticleCloud {
+        /* +h0000 */ uint32_t emitters_enabled; // 1 when built; the cloud's emitters run only while it is non-zero
+        /* +h0004 */ ObjectHandle* cloud; // a GrCloud; UpdateModelParticles (FUN_007805e0) steps each one
+    };
+    static_assert(sizeof(ModelParticleCloud) == 0x8, "struct ModelParticleCloud has incorrect size");
 
     // The game's placed model (MdlApi), behind 'mdl ' handles: props, zone models, agents and their equipment.
     struct Model {
@@ -238,12 +337,23 @@ namespace GW {
         /* +h0028 */ Vec3f axis_b;
         /* +h0034 */ float scale;
         /* +h0038 */ ObjectHandle* gr_model; // 'grmd'
-        /* +h003C */ uint32_t h003C[0x1E];
+        /* +h003C */ uint32_t h003C[0x10];
+        /* +h007C */ ModelParticleCloud* particle_clouds; // built once with the model (MdlBuild FUN_0077ad40) and freed with it; a map prop's model lives until the map unloads
+        /* +h0080 */ uint32_t h0080[5];
+        /* +h0094 */ uint32_t particle_elapsed; // time gathered since the particle clouds were last stepped
+        /* +h0098 */ uint32_t h0098[2];
+        /* +h00A0 */ uint8_t* submodel_states; // 0x24 bytes per submodel; a submodel's particle emitters run only while its +0x18 is non-zero
+        /* +h00A4 */ uint32_t h00A4[4];
         /* +h00B4 */ ObjectHandle* blit_textures[6]; // 'grtx', built at runtime
-        /* +h00CC */ uint32_t h00CC[6];
+        /* +h00CC */ uint32_t h00CC;
+        /* +h00D0 */ uint32_t display_mode; // FUN_0078c790: 0 normal, 1 and 2 debug views; 2 tints the model by its part counts and sets ModelFlags::DebugTint
+        /* +h00D4 */ uint32_t h00D4[4];
         /* +h00E4 */ uint32_t flags; // ModelFlags
     };
     static_assert(offsetof(Model, gr_model) == 0x38, "struct Model has incorrect layout");
+    static_assert(offsetof(Model, particle_clouds) == 0x7C, "struct Model has incorrect layout");
+    static_assert(offsetof(Model, submodel_states) == 0xA0, "struct Model has incorrect layout");
+    static_assert(offsetof(Model, display_mode) == 0xD0, "struct Model has incorrect layout");
     static_assert(offsetof(Model, blit_textures) == 0xB4, "struct Model has incorrect layout");
     static_assert(sizeof(Model) == 0xE8, "struct Model has incorrect size");
 

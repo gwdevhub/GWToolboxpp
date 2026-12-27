@@ -48,10 +48,13 @@ namespace GwForever {
     };
 
     constexpr size_t kMaxPointLights = 32;
+    // Small lights, such as festive bulbs, candles and glowing gear, have their own budget and are drawn together without shadows.
+    constexpr size_t kMaxSmallLights = 1024;
 
     namespace Lights {
         void BeginFrame(const LightSettings& settings, const EnvironmentState& environment, const CameraBasis* camera);
-        void Collect(std::vector<PointLight>* out);
+        // Small lights come back brightest first and uncapped: the renderer keeps the first kMaxSmallLights it can see.
+        void Collect(std::vector<PointLight>* out, std::vector<PointLight>* small);
         void Release();
     } // namespace Lights
 } // namespace GwForever

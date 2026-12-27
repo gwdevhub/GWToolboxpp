@@ -48,6 +48,22 @@ namespace {
 
     UINT textures_read = 0;
 
+    template <typename Read>
+    void SampleGrid(const UINT columns, const UINT rows, Read&& read, TextureSample* alpha_weighted, TextureSample* opaque)
+    {
+        SampleSums weighted, plain;
+        for (UINT y = 0; y < 8; ++y) {
+            for (UINT x = 0; x < 8; ++x) {
+                float rgb[3], alpha = 1.f;
+                read((2 * x + 1) * columns / 16, (2 * y + 1) * rows / 16, rgb, &alpha);
+                weighted.Add(rgb, alpha);
+                plain.Add(rgb, 1.f);
+            }
+        }
+        weighted.Finish(alpha_weighted);
+        plain.Finish(opaque);
+    }
+
     bool SampleTexture(IDirect3DTexture9* texture, CachedSample* out)
     {
         D3DSURFACE_DESC desc{};
@@ -61,43 +77,34 @@ namespace {
         const auto columns = is_block ? desc.Width / 4 : desc.Width;
         const auto rows = is_block ? desc.Height / 4 : desc.Height;
         const auto bytes = static_cast<const uint8_t*>(lock.pBits);
-        SampleSums alpha_weighted, opaque;
-        for (UINT y = 0; y < 8; ++y) {
-            for (UINT x = 0; x < 8; ++x) {
-                const auto column = (2 * x + 1) * columns / 16, row = (2 * y + 1) * rows / 16;
-                float rgb[3], alpha = 1.f;
-                if (is_block) {
-                    const auto block = bytes + row * lock.Pitch + column * (is_dxt1 ? 8 : 16);
-                    const auto colors = block + (is_dxt1 ? 0 : 8);
-                    uint16_t ends[2];
-                    memcpy(ends, colors, sizeof(ends));
-                    for (auto c = 0; c < 3; ++c) rgb[c] = 0.f;
-                    for (const auto e : ends) {
-                        rgb[0] += ((e >> 11) & 31) / 62.f;
-                        rgb[1] += ((e >> 5) & 63) / 126.f;
-                        rgb[2] += (e & 31) / 62.f;
-                    }
-                    if (desc.Format == D3DFMT_DXT5) alpha = (block[0] + block[1]) / 510.f;
-                    if (desc.Format == D3DFMT_DXT3) {
-                        auto total = 0;
-                        for (auto i = 0; i < 8; ++i) total += (block[i] & 15) + (block[i] >> 4);
-                        alpha = total / 240.f;
-                    }
+        SampleGrid(columns, rows, [&](const UINT column, const UINT row, float* rgb, float* alpha) {
+            if (is_block) {
+                const auto block = bytes + row * lock.Pitch + column * (is_dxt1 ? 8 : 16);
+                const auto colors = block + (is_dxt1 ? 0 : 8);
+                uint16_t ends[2];
+                memcpy(ends, colors, sizeof(ends));
+                for (auto c = 0; c < 3; ++c) rgb[c] = 0.f;
+                for (const auto e : ends) {
+                    rgb[0] += ((e >> 11) & 31) / 62.f;
+                    rgb[1] += ((e >> 5) & 63) / 126.f;
+                    rgb[2] += (e & 31) / 62.f;
                 }
-                else {
-                    const auto texel = bytes + row * lock.Pitch + column * 4;
-                    rgb[0] = texel[2] / 255.f;
-                    rgb[1] = texel[1] / 255.f;
-                    rgb[2] = texel[0] / 255.f;
-                    if (desc.Format == D3DFMT_A8R8G8B8) alpha = texel[3] / 255.f;
+                if (desc.Format == D3DFMT_DXT5) *alpha = (block[0] + block[1]) / 510.f;
+                if (desc.Format == D3DFMT_DXT3) {
+                    auto total = 0;
+                    for (auto i = 0; i < 8; ++i) total += (block[i] & 15) + (block[i] >> 4);
+                    *alpha = total / 240.f;
                 }
-                alpha_weighted.Add(rgb, alpha);
-                opaque.Add(rgb, 1.f);
             }
-        }
+            else {
+                const auto texel = bytes + row * lock.Pitch + column * 4;
+                rgb[0] = texel[2] / 255.f;
+                rgb[1] = texel[1] / 255.f;
+                rgb[2] = texel[0] / 255.f;
+                if (desc.Format == D3DFMT_A8R8G8B8) *alpha = texel[3] / 255.f;
+            }
+        }, &out->alpha_weighted, &out->opaque);
         texture->UnlockRect(0);
-        alpha_weighted.Finish(&out->alpha_weighted);
-        opaque.Finish(&out->opaque);
         return true;
     }
 } // namespace
@@ -118,6 +125,17 @@ namespace GwForever::TextureEmission {
         }
         *out = uses_alpha ? cached.alpha_weighted : cached.opaque;
         return cached.measured;
+    }
+
+    void MeasureArgb(const std::vector<uint32_t>& argb, const uint32_t width, const uint32_t height, TextureSample* alpha_weighted, TextureSample* opaque)
+    {
+        SampleGrid(width, height, [&](const UINT column, const UINT row, float* rgb, float* alpha) {
+            const auto texel = argb[row * width + column];
+            rgb[0] = ((texel >> 16) & 255) / 255.f;
+            rgb[1] = ((texel >> 8) & 255) / 255.f;
+            rgb[2] = (texel & 255) / 255.f;
+            *alpha = (texel >> 24) / 255.f;
+        }, alpha_weighted, opaque);
     }
 
     bool MeasureBound(IDirect3DDevice9* device, const bool uses_alpha, TextureSample* out)

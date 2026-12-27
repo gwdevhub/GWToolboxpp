@@ -449,6 +449,15 @@ IDirect3DTexture9** GwDatModule::LoadGreyscaleTextureFromFileId(uint32_t file_id
     return &img->m_tex;
 }
 
+bool GwDatModule::DecodeTexture(const uint32_t file_id, std::vector<uint32_t>* argb, uint32_t* width, uint32_t* height)
+{
+    Vec2i dims;
+    if (!file_id || !DecodeTextureToArgb(file_id, *argb, dims) || dims.x <= 0 || dims.y <= 0) return false;
+    *width = static_cast<uint32_t>(dims.x);
+    *height = static_cast<uint32_t>(dims.y);
+    return true;
+}
+
 IDirect3DTexture9** GwDatModule::LoadTextureFromFileId(uint32_t file_id, uint32_t stream_id)
 {
     const auto& img = GetOrCreate(textures_by_file_id, TextureKey(file_id, stream_id));

@@ -14,7 +14,7 @@ namespace GwForever {
 
     namespace WaterMaterial {
         void BeginFrame(const WaterSettings& settings, const EnvironmentState& environment);
-        bool Bind(IDirect3DDevice9* device);
+        bool Bind(IDirect3DDevice9* device, IDirect3DPixelShader9* shader);
         void Unbind(IDirect3DDevice9* device);
         void Release();
 

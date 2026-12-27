@@ -63,6 +63,15 @@ namespace GwForever {
         float scale_x = 1.f, scale_y = 1.f;
     };
 
+    // center is relative to the eye, z up; false only when the sphere is wholly behind the near plane or past a side of the view.
+    inline bool SphereInView(const CameraBasis& camera, const Vector3& center, const float radius, const float z_near)
+    {
+        const auto w = Dot(center, camera.ahead);
+        if (w + radius < z_near) return false;
+        const auto outside = [&](const float a, const float scale) { return (std::abs(a) * scale - w) / std::sqrt(scale * scale + 1.f) > radius; };
+        return !outside(Dot(center, camera.right), camera.scale_x) && !outside(Dot(center, camera.up), camera.scale_y);
+    }
+
     inline bool ReadCamera(const UINT width, const UINT height, CameraBasis* out)
     {
         const auto camera = GW::CameraMgr::GetCamera();
@@ -80,6 +89,23 @@ namespace GwForever {
         out->scale_y = 1.f / std::tan(fov * .5f);
         out->scale_x = out->scale_y * static_cast<float>(height) / static_cast<float>(width);
         return true;
+    }
+
+    inline std::array<float, 16> PerspectiveClip(const Vector3& eye, const Vector3& right, const Vector3& up, const Vector3& forward, const float spread, const float near_plane, const float far_plane)
+    {
+        const auto scale = far_plane / (far_plane - near_plane);
+        std::array<float, 16> clip{};
+        const auto row = [&](const int index, const Vector3& axis, const float factor, const float add) {
+            clip[index * 4 + 0] = axis.x * factor;
+            clip[index * 4 + 1] = axis.y * factor;
+            clip[index * 4 + 2] = axis.z * factor;
+            clip[index * 4 + 3] = -Dot(axis, eye) * factor + add;
+        };
+        row(0, right, spread, 0.f);
+        row(1, up, spread, 0.f);
+        row(2, forward, scale, -near_plane * scale);
+        row(3, forward, 1.f, 0.f);
+        return clip;
     }
 
     inline Vector3 FromClip(const CameraBasis& camera, const float x, const float y, const float w)

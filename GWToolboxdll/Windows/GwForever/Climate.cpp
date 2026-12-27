@@ -1,16 +1,13 @@
 #include "stdafx.h"
 
+#include <GWCA/GameEntities/Map.h>
+#include <GWCA/Managers/MapMgr.h>
+
 #include <Windows/GwForever/Climate.h>
 
 namespace {
     using namespace GwForever;
 
-    constexpr uint16_t kIndoorsIndoor[] = {
-        27, 120, 132, 145, 190, 197, 226, 232, 241, 266, 271, 274, 307, 327, 377, 387, 393, 413, 434, 436, 475, 520, 560, 567, 568, 570, 571, 573,
-        574, 575, 576, 577, 578, 579, 580, 581, 582, 583, 584, 585, 604, 605, 606, 607, 608, 609, 612, 613, 614, 615, 616, 617, 618, 619, 620, 621,
-        622, 623, 625, 626, 627, 628, 629, 630, 631, 632, 633, 634, 635, 636, 637, 642, 646, 652, 655, 656, 657, 658, 659, 660, 661, 662, 663, 666,
-        667, 668, 670, 671, 672, 673, 676, 677, 691, 692, 693, 701, 704, 726, 781, 782, 791, 821, 845, 860, 869, 876,
-    };
     constexpr uint16_t kAscalonMeadow[] = {
         146, 147, 148, 160, 161, 163, 164, 165, 166, 779, 859, 875,
     };
@@ -89,7 +86,6 @@ namespace {
         const auto assign = [&profiles](const Region region, const Biome biome, const auto& ids) {
             for (const auto id : ids) profiles[id] = {region, biome};
         };
-        assign(Region::Indoors, Biome::Indoor, kIndoorsIndoor);
         assign(Region::Ascalon, Biome::Meadow, kAscalonMeadow);
         assign(Region::Ascalon, Biome::Forest, kAscalonForest);
         assign(Region::RuinedAscalon, Biome::Ash, kRuinedAscalonAsh);
@@ -126,49 +122,26 @@ namespace {
     static_assert(std::size(kRegionNames) == static_cast<size_t>(Region::Count));
 
     constexpr Climate kClimates[] = {
-        {Region::Automatic, Region::Indoors, 1.f, 1.f, 1.f, 0.f, 0.f, {.21f, .46f, .74f}},
-        {Region::Ascalon, Region::Ascalon, 1.f, 1.f, .91f, .65f, 1.f, {.21f, .49f, .78f}},
-        {Region::Kryta, Region::Kryta, 1.02f, .90f, 1.25f, 1.f, 1.08f, {.105f, .49f, .78f}},
-        {Region::Shiverpeaks, Region::Shiverpeaks, 1.13f, 1.17f, 1.14f, .73f, .92f, {.235f, .455f, .745f}},
-        {Region::CrystalDesert, Region::CrystalDesert, .65f, .80f, 1.08f, .11f, .74f, {.155f, .415f, .67f}},
-        {Region::Maguuma, Region::Cantha, 1.03f, 1.11f, .62f, 1.20f, 1.36f, {.15f, .405f, .585f}},
-        {Region::Maguuma, Region::Maguuma, 1.14f, 1.24f, .75f, 1.32f, 1.21f, {.135f, .425f, .62f}},
-        {Region::RuinedAscalon, Region::RuinedAscalon, .86f, 1.07f, 1.15f, .22f, .82f, {.375f, .406f, .515f}},
-        {Region::RingOfFire, Region::RingOfFire, 1.16f, 1.31f, 1.06f, .23f, .89f, {.315f, .305f, .426f}},
-        {Region::Elona, Region::Elona, .80f, .92f, 1.2f, .25f, .89f, {.20f, .455f, .68f}},
-        {Region::Cantha, Region::Kryta, .97f, .92f, .75f, .91f, 1.07f, {.222f, .438f, .645f}},
-        {Region::Indoors, Region::Indoors, 1.f, 1.f, 1.f, 0.f, 0.f, {.21f, .46f, .74f}},
+        {Region::Automatic, Region::Indoors, 1.f, 1.f, 1.f, 0.f, 0.f},
+        {Region::Ascalon, Region::Ascalon, 1.f, 1.f, .91f, .65f, 1.f},
+        {Region::Kryta, Region::Kryta, 1.02f, .90f, 1.25f, 1.f, 1.08f},
+        {Region::Shiverpeaks, Region::Shiverpeaks, 1.13f, 1.17f, 1.14f, .73f, .92f},
+        {Region::CrystalDesert, Region::CrystalDesert, .65f, .80f, 1.08f, .11f, .74f},
+        {Region::Maguuma, Region::Cantha, 1.03f, 1.11f, .62f, 1.20f, 1.36f},
+        {Region::Maguuma, Region::Maguuma, 1.14f, 1.24f, .75f, 1.32f, 1.21f},
+        {Region::RuinedAscalon, Region::RuinedAscalon, .86f, 1.07f, 1.15f, .22f, .82f},
+        {Region::RingOfFire, Region::RingOfFire, 1.16f, 1.31f, 1.06f, .23f, .89f},
+        {Region::Elona, Region::Elona, .80f, .92f, 1.2f, .25f, .89f},
+        {Region::Cantha, Region::Kryta, .97f, .92f, .75f, .91f, 1.07f},
+        {Region::Indoors, Region::Indoors, 1.f, 1.f, 1.f, 0.f, 0.f},
     };
     static_assert(std::size(kClimates) == static_cast<size_t>(Biome::Count));
 
-    constexpr Climate kEchovaldClimate = {Region::Maguuma, Region::Cantha, 1.10f, 1.23f, .58f, 1.34f, 1.48f, {.119f, .332f, .438f}};
-    constexpr Climate kJadeSeaClimate = {Region::Kryta, Region::Kryta, .81f, .81f, 1.12f, .72f, 1.02f, {.068f, .532f, .628f}};
-    constexpr Climate kShingJeaClimate = {Region::Cantha, Region::Ascalon, .89f, .98f, .79f, .91f, 1.12f, {.166f, .519f, .758f}};
-    constexpr Climate kIstanClimate = {Region::Elona, Region::Kryta, .76f, .89f, 1.19f, .78f, 1.f, {.084f, .51f, .713f}};
-    constexpr Climate kDesolationClimate = {Region::RingOfFire, Region::CrystalDesert, .72f, .91f, 1.25f, .19f, .63f, {.427f, .426f, .348f}};
-
-    constexpr SkyPalette kSkies[] = {
-        {0xc3d9eb, 0xffac79, 0x02040c, 0x101f38, 0x748eb6, 0.f, 1.f, 1.f, 1.f, 0.f},
-        {0xffebcc, 0xff9274, 0x0b102b, 0x2d4376, 0x8e92c0, .14f, 1.08f, .9f, 1.05f, .09f},
-        {0xa2f4f8, 0xff967d, 0x03132b, 0x175581, 0x6698c2, -.44f, .83f, 1.22f, 1.12f, .09f},
-        {0xd4eaff, 0xffbb9a, 0x050b28, 0x284278, 0x7087b1, .77f, .79f, 1.8f, 1.24f, .07f},
-        {0xffdc9e, 0xff7025, 0x10082d, 0x633750, 0xaa7c83, -.25f, .40f, 2.4f, 1.63f, .19f},
-        {0xbfeae0, 0xf2959e, 0x031728, 0x104660, 0x638d9a, .45f, 1.28f, .68f, .84f, .06f},
-        {0x9fe0d4, 0xff9276, 0x05171e, 0x125049, 0x527383, -.81f, 1.53f, .65f, .73f, .12f},
-        {0xf2bc8e, 0xe85232, 0x1b0c1e, 0x673438, 0x7d5964, .30f, .58f, 1.55f, .71f, .34f},
-        {0xff9063, 0xff431d, 0x19061b, 0xa5261b, 0x593849, -.61f, .72f, 1.28f, .42f, .66f},
-        {0xf7dfb0, 0xff8741, 0x120e2d, 0x573357, 0x9d8187, .32f, .69f, 1.4f, 1.33f, .15f},
-        {0xbed0e5, 0xe08c7a, 0x0c1027, 0x6e4845, 0x777794, -.12f, .66f, 1.72f, .42f, .45f},
-        {0xc3d9eb, 0xffac79, 0x02040c, 0x101f38, 0x748eb6, 0.f, 1.f, 1.f, 1.f, 0.f},
-    };
-    static_assert(std::size(kSkies) == static_cast<size_t>(Biome::Count));
-
-    constexpr SkyPalette kFarNorthSky = {0xc5efff, 0xf7a2a3, 0x030b21, 0x18567c, 0x6985ab, .52f, .78f, 1.65f, 1.42f, .09f};
-    constexpr SkyPalette kJadeSeaSky = {0x91f5da, 0xffaba0, 0x011a28, 0x10726e, 0x558d97, -.63f, .60f, 1.41f, 1.14f, .22f};
-    constexpr SkyPalette kEchovaldSky = {0xa9d2cd, 0xd78eb7, 0x061124, 0x164653, 0x51637e, 1.23f, 1.19f, .81f, .73f, .12f};
-    constexpr SkyPalette kShingJeaSky = {0xddeee2, 0xff9897, 0x0e1233, 0x383e77, 0x8e92be, -.45f, .79f, 1.65f, 1.18f, .15f};
-    constexpr SkyPalette kIstanSky = {0xb4f4ed, 0xff9958, 0x031332, 0x255184, 0x7183b1, .38f, .76f, 1.18f, 1.29f, .10f};
-    constexpr SkyPalette kDesolationSky = {0xe7d881, 0xe57d29, 0x1b1514, 0x82712c, 0x857051, .08f, .52f, 1.82f, .47f, .31f};
+    constexpr Climate kEchovaldClimate = {Region::Maguuma, Region::Cantha, 1.10f, 1.23f, .58f, 1.34f, 1.48f};
+    constexpr Climate kJadeSeaClimate = {Region::Kryta, Region::Kryta, .81f, .81f, 1.12f, .72f, 1.02f};
+    constexpr Climate kShingJeaClimate = {Region::Cantha, Region::Ascalon, .89f, .98f, .79f, .91f, 1.12f};
+    constexpr Climate kIstanClimate = {Region::Elona, Region::Kryta, .76f, .89f, 1.19f, .78f, 1.f};
+    constexpr Climate kDesolationClimate = {Region::RingOfFire, Region::CrystalDesert, .72f, .91f, 1.25f, .19f, .63f};
 
     constexpr AirPalette kAir[] = {
         {{.73f, .84f, .97f}, {.078f, .215f, .410f}, .84f, 1.00f},
@@ -184,13 +157,46 @@ namespace {
         {{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, 0.f, 0.f},
     };
     static_assert(std::size(kAir) == static_cast<size_t>(Region::Count));
+
+    constexpr MapProfile kGameRegions[] = {
+        {Region::Kryta, Biome::Meadow},           {Region::Maguuma, Biome::Jungle},       {Region::RuinedAscalon, Biome::Ash},   {Region::Shiverpeaks, Biome::Snow},
+        {Region::CrystalDesert, Biome::Desert},   {Region::CrystalDesert, Biome::Desert}, {Region::RingOfFire, Biome::Volcanic}, {Region::Ascalon, Biome::Meadow},
+        {Region::Cantha, Biome::Urban},           {Region::Cantha, Biome::Forest},        {Region::Cantha, Biome::Coast},        {Region::Cantha, Biome::Meadow},
+        {Region::Elona, Biome::Steppe},           {Region::Elona, Biome::Steppe},         {Region::Elona, Biome::Desert},        {Region::Elona, Biome::Coast},
+        {Region::RingOfFire, Biome::Volcanic},    {Region::Maguuma, Biome::Jungle},       {Region::Indoors, Biome::Indoor},      {Region::Shiverpeaks, Biome::Snow},
+        {Region::RuinedAscalon, Biome::Ash},      {Region::Kryta, Biome::Coast},          {Region::Elona, Biome::Desert},        {Region::Shiverpeaks, Biome::Snow},
+        {Region::Kryta, Biome::Meadow},           {Region::Kryta, Biome::Meadow},         {Region::Kryta, Biome::Meadow},        {Region::Kryta, Biome::Meadow},
+    };
+    static_assert(std::size(kGameRegions) == GW::Region_DevRegion + 1);
 } // namespace
 
 namespace GwForever {
-    MapProfile GetMapProfile(const GW::Constants::MapID map_id)
+    MapProfile GetMapProfile(GW::Constants::MapID map_id)
     {
+        using enum GW::Constants::MapID;
+        constexpr std::pair<GW::Constants::MapID, GW::Constants::MapID> kSeasonal[] = {
+            {Lions_Arch_Halloween_outpost, Lions_Arch_outpost},
+            {Lions_Arch_Wintersday_outpost, Lions_Arch_outpost},
+            {Lions_Arch_Canthan_New_Year_outpost, Lions_Arch_outpost},
+            {Ascalon_City_Wintersday_outpost, Ascalon_City_outpost},
+            {Droknars_Forge_Halloween_outpost, Droknars_Forge_outpost},
+            {Droknars_Forge_Wintersday_outpost, Droknars_Forge_outpost},
+            {Tomb_of_the_Primeval_Kings_Halloween_outpost, Tomb_of_the_Primeval_Kings},
+            {Shing_Jea_Monastery_Dragon_Festival_outpost, Shing_Jea_Monastery_outpost},
+            {Shing_Jea_Monastery_Canthan_New_Year_outpost, Shing_Jea_Monastery_outpost},
+            {Kaineng_Center_Canthan_New_Year_outpost, Kaineng_Center_outpost},
+            {Kamadan_Jewel_of_Istan_Halloween_outpost, Kamadan_Jewel_of_Istan_outpost},
+            {Kamadan_Jewel_of_Istan_Wintersday_outpost, Kamadan_Jewel_of_Istan_outpost},
+            {Kamadan_Jewel_of_Istan_Canthan_New_Year_outpost, Kamadan_Jewel_of_Istan_outpost},
+            {Eye_of_the_North_outpost_Wintersday_outpost, Eye_of_the_North_outpost},
+        };
+        for (const auto& [seasonal, everyday] : kSeasonal) {
+            if (map_id == seasonal) map_id = everyday;
+        }
         const auto index = static_cast<size_t>(map_id);
-        return index < kMapProfiles.size() ? kMapProfiles[index] : MapProfile{};
+        if (index < kMapProfiles.size() && kMapProfiles[index].biome != Biome::Native) return kMapProfiles[index];
+        const auto info = GW::Map::GetMapInfo(map_id);
+        return info && info->region < std::size(kGameRegions) ? kGameRegions[info->region] : kGameRegions[GW::Region_Kryta];
     }
 
     Biome GetDefaultBiome(const Region region)
@@ -216,21 +222,6 @@ namespace GwForever {
             if (profile.biome == Biome::Desert) return kDesolationClimate;
         }
         return kClimates[static_cast<size_t>(profile.biome)];
-    }
-
-    const SkyPalette& GetSkyPalette(const MapProfile& profile, const GW::Constants::MapID map_id)
-    {
-        if (profile.biome == Biome::Snow && GetAuroraChance(map_id)) return kFarNorthSky;
-        if (profile.region == Region::Cantha) {
-            if (profile.biome == Biome::Forest) return kEchovaldSky;
-            if (profile.biome == Biome::Coast && Contains(kJadeSea, map_id)) return kJadeSeaSky;
-            if (profile.biome == Biome::Meadow || profile.biome == Biome::Coast) return kShingJeaSky;
-        }
-        if (profile.region == Region::Elona) {
-            if (profile.biome == Biome::Coast) return kIstanSky;
-            if (profile.biome == Biome::Desert) return kDesolationSky;
-        }
-        return kSkies[static_cast<size_t>(profile.biome)];
     }
 
     const AirPalette& GetAirPalette(const Region region) { return kAir[static_cast<size_t>(region)]; }
