@@ -5,6 +5,8 @@
 #include <GWCA/GameContainers/GamePos.h>
 #include <GWCA/GameEntities/Camera.h>
 #include <GWCA/GameEntities/Map.h>
+#include <GWCA/GameEntities/Model.h>
+#include <GWCA/GameEntities/Pathing.h>
 #include <GWCA/Managers/CameraMgr.h>
 #include <GWCA/Managers/ChatMgr.h>
 #include <GWCA/Managers/MapMgr.h>
@@ -116,6 +118,154 @@ namespace {
     constexpr uint32_t kRaindropFileId = 0x1997d;
     constexpr uint32_t kSnowflakeFileId = 0xca1a;
     constexpr uint32_t kSplashFileId = 0x1baa1;
+
+    bool hide_game_weather = true;
+    constexpr float kNeverSpawn = 1e30f;
+    constexpr uint32_t kMaxModelClouds = 64;
+    constexpr uint32_t kMaxCloudEmitters = 256;
+    constexpr uint32_t kMaxZoneSlots = 1u << 20;
+    constexpr uint32_t kPropsLevel = 0xffffffff;
+
+    struct MapModelRef {
+        uint32_t level; // a zone level, or kPropsLevel with the prop's index in slot
+        uint32_t slot;
+        uint32_t instance;
+    };
+    struct HiddenEmitter {
+        MapModelRef model;
+        uint32_t cloud;
+        uint32_t emitter;
+        float spawn_interval;
+    };
+    std::vector<HiddenEmitter> hidden_emitters;
+    struct WeatherMapKey {
+        const void* props = nullptr;
+        const void* zones = nullptr;
+        const void* prop_buffer = nullptr;
+        GW::Constants::MapID map_id = GW::Constants::MapID::None;
+        uint32_t instance_time = 0;
+    };
+    WeatherMapKey hidden_emitters_map;
+    clock_t last_game_weather_scan = 0;
+
+    // The game's rain and snow come from map props whose particle emitters use these textures.
+    bool IsGameWeatherModel(const GW::Model* model)
+    {
+        const auto geometry = model ? model->geometry : nullptr;
+        if (!geometry || !geometry->texture_files || geometry->texture_count > 256) return false;
+        for (uint32_t i = 0; i < geometry->texture_count; ++i) {
+            const auto file_id = ArenaNetFileParser::FileHashToFileId(geometry->texture_files[i]);
+            if (file_id == kRaindropFileId || file_id == kSnowflakeFileId) return true;
+        }
+        return false;
+    }
+
+    WeatherMapKey CurrentMapKey(const GW::MapContext* map)
+    {
+        if (!map || !map->props) return {};
+        return {map->props, map->zones, map->props->propArray.begin(), GW::Map::GetMapID(), GW::Map::GetInstanceTime()};
+    }
+
+    bool SameMapInstance(const WeatherMapKey& a, const WeatherMapKey& b)
+    {
+        return a.props && a.props == b.props && a.zones == b.zones && a.prop_buffer == b.prop_buffer && a.map_id == b.map_id && a.instance_time <= b.instance_time;
+    }
+
+    const GW::Model* ModelFromHandle(const void* handle_record)
+    {
+        const auto handle = static_cast<const GW::ObjectHandle*>(handle_record);
+        if (!handle || (static_cast<uint32_t>(handle->key) && handle->key != GW::ObjectHandleKey::Model)) return nullptr;
+        return static_cast<const GW::Model*>(handle->object);
+    }
+
+    const GW::Model* MapModel(const GW::MapContext* map, const MapModelRef& ref)
+    {
+        if (ref.level == kPropsLevel) {
+            const auto& props = map->props->propArray;
+            return ref.slot < props.size() && props[ref.slot] ? ModelFromHandle(props[ref.slot]->interactive_model) : nullptr;
+        }
+        const auto zones = map->zones;
+        if (!zones || ref.level >= _countof(zones->levels)) return nullptr;
+        const auto& level = zones->levels[ref.level];
+        if (!level.slots || ref.slot >= level.count || level.count > kMaxZoneSlots) return nullptr;
+        uint32_t count = 0;
+        const auto instances = zones->GetSlotInstances(level.slots[ref.slot], &count);
+        // Level 0 zones keep a model-info value in this field instead of a model handle.
+        return instances && ref.instance < count && instances[ref.instance].level ? ModelFromHandle(instances[ref.instance].model) : nullptr;
+    }
+
+    // The game's rain and snow are particle emitters on placed models: mostly the map's zone scenery, sometimes props.
+    template <typename Visit>
+    void ForEachMapModel(const GW::MapContext* map, Visit visit)
+    {
+        for (uint32_t i = 0; i < map->props->propArray.size(); ++i)
+            visit(MapModelRef{kPropsLevel, i, 0});
+        const auto zones = map->zones;
+        if (!zones) return;
+        for (uint32_t l = 0; l < _countof(zones->levels); ++l) {
+            const auto& level = zones->levels[l];
+            if (!level.slots || level.count > kMaxZoneSlots) continue;
+            for (uint32_t i = 0; i < level.count; ++i) {
+                uint32_t count = 0;
+                if (!zones->GetSlotInstances(level.slots[i], &count)) continue;
+                for (uint32_t j = 0; j < count; ++j)
+                    visit(MapModelRef{l, i, j});
+            }
+        }
+    }
+
+    uint32_t CloudCount(const GW::Model* model)
+    {
+        const auto geometry = model->geometry;
+        if (!geometry || !geometry->particle_clouds || !model->particle_clouds) return 0;
+        uint32_t clouds = 0;
+        for (uint32_t emitters = 0; emitters < geometry->particle_emitter_count && clouds < kMaxModelClouds; ++clouds)
+            emitters += geometry->particle_clouds[clouds].emitter_count;
+        return clouds;
+    }
+
+    GW::GrCloud* ModelCloud(const GW::Model* model, const uint32_t index)
+    {
+        if (index >= CloudCount(model)) return nullptr;
+        const auto handle = model->particle_clouds[index].cloud;
+        if (!handle || (static_cast<uint32_t>(handle->key) && handle->key != GW::ObjectHandleKey::GrObject)) return nullptr;
+        const auto cloud = static_cast<GW::GrCloud*>(handle->object);
+        return cloud && cloud->type == GW::GrObjectType::Cloud && cloud->emitters && cloud->emitter_count <= kMaxCloudEmitters ? cloud : nullptr;
+    }
+
+    void RestoreGameWeather(const GW::MapContext* map)
+    {
+        for (const auto& hidden : hidden_emitters) {
+            const auto model = MapModel(map, hidden.model);
+            const auto cloud = model ? ModelCloud(model, hidden.cloud) : nullptr;
+            if (!cloud || hidden.emitter >= cloud->emitter_count) continue;
+            cloud->emitters[hidden.emitter].spawn_interval = hidden.spawn_interval;
+            cloud->emitters[hidden.emitter].spawn_timer = 0.f;
+        }
+        hidden_emitters.clear();
+    }
+
+    // Stops each emitter by stretching its spawn interval: the destructor ignores it, and the game builds fresh clouds on each map load.
+    void HideGameWeather(const GW::MapContext* map)
+    {
+        ForEachMapModel(map, [map](const MapModelRef& ref) {
+            const auto model = MapModel(map, ref);
+            if (!model || !IsGameWeatherModel(model)) return;
+            for (uint32_t cloud_index = 0, clouds = CloudCount(model); cloud_index < clouds; ++cloud_index) {
+                const auto cloud = ModelCloud(model, cloud_index);
+                if (!cloud) continue;
+                auto hid_emitter = false;
+                for (uint32_t i = 0; i < cloud->emitter_count; ++i) {
+                    auto& emitter = cloud->emitters[i];
+                    if (emitter.spawn_interval == kNeverSpawn) continue;
+                    hidden_emitters.push_back({ref, cloud_index, i, emitter.spawn_interval});
+                    emitter.spawn_interval = kNeverSpawn;
+                    hid_emitter = true;
+                }
+                if (hid_emitter) cloud->particle_count = 0;
+            }
+        });
+    }
     constexpr int kSplashCols = 4, kSplashRows = 4, kSplashFrames = kSplashCols * kSplashRows;
     constexpr float kZNear = GameWorldCompositor::kZNear, kZFar = GameWorldCompositor::kZFar;
     constexpr float kMaxRadius = GW::Constants::Range::Spirit; // 2500 gwinch; radius of the weather volume
@@ -337,6 +487,22 @@ namespace {
     };
     Particles active_particles;
     int active_condition = -1;
+
+    void SyncGameWeather()
+    {
+        const auto map = GW::GetMapContext();
+        const auto key = CurrentMapKey(map);
+        if (!SameMapInstance(hidden_emitters_map, key)) hidden_emitters.clear();
+        hidden_emitters_map = key;
+        if (!key.props) return;
+        if (!hide_game_weather || active_condition < 0) {
+            RestoreGameWeather(map);
+            return;
+        }
+        if (last_game_weather_scan && TIMER_DIFF(last_game_weather_scan) < 1000) return;
+        last_game_weather_scan = TIMER_INIT();
+        HideGameWeather(map);
+    }
     float active_wind_dir = 0.f; // wind heading (degrees) rolled across the full circle when the condition activated
     float center_z = 0.f;        // last update's focus altitude; the column is shifted by its change each tick so a
                                  // slow-falling condition (which rarely reseeds its top) still tracks the player's height
@@ -1217,6 +1383,7 @@ namespace {
 
 void WeatherModule::DrawInWorld(IDirect3DDevice9* device)
 {
+    SyncGameWeather();
     if (!textures_requested) {
         raindrop_tex_pp = GwDatModule::LoadTextureFromFileId(kRaindropFileId);
         snowflake_tex_pp = GwDatModule::LoadTextureFromFileId(kSnowflakeFileId);
@@ -1318,6 +1485,7 @@ void WeatherModule::RegisterSettings(ToolboxModule* module)
     SettingsRegistry::RegisterField(module, "auto_weather", &auto_weather);
     SettingsRegistry::RegisterField(module, "auto_change_min", &auto_change_min);
     SettingsRegistry::RegisterField(module, "auto_change_max", &auto_change_max);
+    SettingsRegistry::RegisterField(module, "hide_game_weather", &hide_game_weather);
 }
 
 void WeatherModule::OnSettingsLoaded()
@@ -1380,6 +1548,8 @@ void WeatherModule::DrawSettings()
     for (const auto& c : conditions)
         if (c.active) showing += (showing.empty() ? "" : ", ") + c.name;
     ImGui::Text("Showing: %s", showing.empty() ? "Clear" : showing.c_str());
+    ImGui::Checkbox("Hide the game's own rain and snow", &hide_game_weather);
+    ImGui::ShowHelp("While a condition is showing, maps that rain or snow on their own, such as towns during Wintersday, stop their drops and flakes, so only this module's weather falls.");
 #ifdef _DEBUG
     ImGui::Text("Live: %d falling, %d cloud puffs | decals: %d splash, %d settled",
                 static_cast<int>(active_particles.raindrops.size()), static_cast<int>(active_particles.clouds.size()),
@@ -1641,6 +1811,9 @@ void WeatherModule::SignalTerminate()
         compositor_token = 0;
     }
     GW::Chat::DeleteCommand(&chat_hook_entry);
+    const auto map = GW::GetMapContext();
+    if (SameMapInstance(hidden_emitters_map, CurrentMapKey(map))) RestoreGameWeather(map);
+    hidden_emitters.clear();
 }
 
 void WeatherModule::Terminate()
