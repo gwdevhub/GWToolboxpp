@@ -312,7 +312,6 @@ float4 main(float2 pixel : VPOS) : COLOR0
             c += gloss * PointLights.w * (pointSample.a * tint + glint * skyLight);
         }
     }
-    c = lerp(c, unlit, marker);
     // A light brightens its own mesh only as far as the game drew it.
     c = lerp(c, min(c, unlit), own);
     [branch] if (Shaft.z > 0) c = lightShafts(c, uv, ray, dist, sky);
@@ -320,5 +319,6 @@ float4 main(float2 pixel : VPOS) : COLOR0
     // Brighter than adapted rolls off towards white instead of clipping, the glare of stepping out into daylight.
     c = Shelter.y > 1 ? c * Shelter.y / (1 + (Shelter.y - 1) * c) : c * Shelter.y;
     [branch] if (Detail.z > .5) c = grade(c);
-    return float4(saturate(c), 1);
+    // Markers such as the click-to-move arrow keep the game's colour, untouched by exposure and grading too.
+    return float4(saturate(lerp(c, unlit, marker)), 1);
 }

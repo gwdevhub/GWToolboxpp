@@ -6,6 +6,7 @@
 
 #include "Shaders/glow_ps.h"
 #include "Shaders/additive_marker_ps.h"
+#include "Shaders/opaque_marker_ps.h"
 #include "Shaders/lamp_ps.h"
 
 namespace EnvironmentAndLighting::Glow {
@@ -16,6 +17,7 @@ namespace EnvironmentAndLighting::Glow {
         IDirect3DPixelShader9* shader = nullptr;
         IDirect3DPixelShader9* lamp_shader = nullptr;
         IDirect3DPixelShader9* additive_marker_shader = nullptr;
+        IDirect3DPixelShader9* opaque_marker_shader = nullptr;
 
         bool CreateTarget(IDirect3DDevice9* device, const UINT width, const UINT height, RenderTexture* target)
         {
@@ -29,7 +31,7 @@ namespace EnvironmentAndLighting::Glow {
             const auto ready = CreateTarget(device, width, height, &radiance) &&
                                CreateTarget(device, quarter_width, quarter_height, &blur_a) && CreateTarget(device, quarter_width, quarter_height, &blur_b) &&
                                EnsurePixelShader(device, glow_ps, &shader) && EnsurePixelShader(device, lamp_ps, &lamp_shader) &&
-                               EnsurePixelShader(device, additive_marker_ps, &additive_marker_shader);
+                               EnsurePixelShader(device, additive_marker_ps, &additive_marker_shader) && EnsurePixelShader(device, opaque_marker_ps, &opaque_marker_shader);
             if (!ready) {
                 ReleaseDeviceResources();
                 failed = true;
@@ -61,9 +63,9 @@ namespace EnvironmentAndLighting::Glow {
 
     bool Wants(IDirect3DDevice9* device, const DrawSetup& state, const UINT width, const UINT height, const bool emissive, const bool marker, const bool lamps)
     {
-        // A footprint in the marker layer multiplies the ground, so the game's own pixel under it is the daytime ground.
-        const auto multiplies = state.source == D3DBLEND_DESTCOLOR;
-        return active && !failed && (emissive || lamps || (marker && !multiplies) || (blooms && FlameLights::IsAdditiveParticle(state))) && CoversScreen(device, width, height);
+        // A footprint or a blob shadow only darkens the ground, so the game's own pixel under it is the daytime ground.
+        const auto darkens = state.blends && (state.source == D3DBLEND_DESTCOLOR || state.source == D3DBLEND_ZERO);
+        return active && !failed && (emissive || lamps || (marker && !darkens) || (blooms && FlameLights::IsAdditiveParticle(state))) && CoversScreen(device, width, height);
     }
 
     void Capture(IDirect3DDevice9* device, const UINT width, const UINT height, const std::function<void()>& draw, const bool marker, const bool lamps)
@@ -78,13 +80,26 @@ namespace EnvironmentAndLighting::Glow {
             device->SetRenderState(D3DRS_SCISSORTESTENABLE, scissor);
             captured = true;
         }
-        DWORD source = D3DBLEND_ONE;
+        DWORD source = D3DBLEND_ONE, dest = D3DBLEND_ZERO;
         device->GetRenderState(D3DRS_SRCBLEND, &source);
+        device->GetRenderState(D3DRS_DESTBLEND, &dest);
         const auto blends = state.KeepRenderState(D3DRS_ALPHABLENDENABLE);
+        // The click-to-move arrow blends one to zero, so it is opaque however its texture's alpha reads.
+        const auto opaque = !blends || (source == D3DBLEND_ONE && dest == D3DBLEND_ZERO);
         // An additive marker's alpha is its vertex colour's, flat over the whole quad, so it cannot say where the marker is.
-        const auto replaced_shader = lamps ? lamp_shader : marker && blends && source == D3DBLEND_ONE ? additive_marker_shader : nullptr;
+        const auto additive = blends && source == D3DBLEND_ONE && dest == D3DBLEND_ONE;
+        const auto replaced_shader = lamps ? lamp_shader : !marker ? nullptr : opaque ? opaque_marker_shader : additive ? additive_marker_shader : nullptr;
+        if (marker && opaque) {
+            const auto alpha_test = state.KeepRenderState(D3DRS_ALPHATESTENABLE);
+            const auto reference = alpha_test ? static_cast<float>(state.KeepRenderState(D3DRS_ALPHAREF) & 0xff) / 255.f : -1.f;
+            const float constant[4] = {reference, 0, 0, 0};
+            state.PixelConstants(0, constant, 1);
+            state.RenderState(D3DRS_ALPHATESTENABLE, FALSE);
+        }
         if (marker) {
-            state.RenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+            // A marker drawn in layers, such as the target ring, keeps the most any of its layers covers.
+            constexpr std::pair<D3DRENDERSTATETYPE, DWORD> kMostCovered[] = {{D3DRS_ALPHABLENDENABLE, TRUE}, {D3DRS_SEPARATEALPHABLENDENABLE, FALSE}, {D3DRS_BLENDOP, D3DBLENDOP_MAX}};
+            state.RenderStates(kMostCovered);
             // A marker already wrote its depth, so its second pass has to pass at equal depth.
             state.RenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
         }
@@ -124,6 +139,7 @@ namespace EnvironmentAndLighting::Glow {
         ReleaseObject(shader);
         ReleaseObject(lamp_shader);
         ReleaseObject(additive_marker_shader);
+        ReleaseObject(opaque_marker_shader);
         captured = false;
         failed = false;
     }

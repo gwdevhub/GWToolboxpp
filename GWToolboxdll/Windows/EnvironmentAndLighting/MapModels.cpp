@@ -7,6 +7,7 @@
 #include <GWCA/Managers/AgentMgr.h>
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/RenderMgr.h>
+#include <GWCA/Managers/UIMgr.h>
 #include <GWCA/Utilities/Hooker.h>
 
 #include <Modules/GwDatModule.h>
@@ -178,12 +179,14 @@ namespace {
     uint32_t frames_since_agents = kAgentCheckFrames;
     std::unordered_map<uint32_t, uint32_t> agent_render_models, next_agent_render_models;
     std::unordered_map<uint32_t, SkinnedMesh> agent_meshes;
-    std::unordered_map<uint64_t, SkinnedMesh> skinned_by_data;
+    std::unordered_map<const GW::GrGeosetData*, SkinnedMesh> skinned_by_data;
     std::unordered_map<uint64_t, AgentPose> agent_poses;
     std::unordered_map<uint64_t, AgentGlow> agent_glows;
     std::vector<PlacedGlow> map_glows;
     std::vector<size_t> lamp_geometries;
-    std::unordered_map<uint64_t, IDirect3DTexture9*> blit_copies;
+    std::unordered_map<const GW::GrTextureData*, IDirect3DTexture9*> blit_copies;
+    // Submeshes point into a copy's node, so a copy whose texture died is set aside until the casters are cleared.
+    std::vector<decltype(blit_copies)::node_type> retired_blit_copies;
     std::unordered_map<uint32_t, MapModels::FlameSource> flame_shapes;
     std::unordered_map<uint32_t, uint32_t> agent_posed_frame;
     struct PosedPart {
@@ -205,7 +208,7 @@ namespace {
         Vector3 low, high;
         bool built = false;
     };
-    std::unordered_map<uint64_t, BuiltSubmesh> submesh_by_data;
+    std::unordered_map<const GW::GrGeosetData*, BuiltSubmesh> submesh_by_data;
     uint32_t generation = 0;
     bool check_due = true;
     bool drawing_map_part = false;
@@ -235,10 +238,6 @@ namespace {
 
     uint64_t HashMix(const uint64_t hash, const uint64_t value) { return (hash ^ value) * 1099511628211ull; }
 
-    uint64_t MeshDataKey(const GW::GrGeosetData& mesh)
-    {
-        return HashMix(HashMix(HashMix(reinterpret_cast<uintptr_t>(mesh.vertices), mesh.vertex_count), reinterpret_cast<uintptr_t>(mesh.indices)), mesh.index_count);
-    }
 
     template <typename T>
     const T* LiveObject(const GW::GrIdManager* manager, const uint32_t id, const GW::GrObjectType type)
@@ -269,40 +268,96 @@ namespace {
         check_due = true;
     }
 
-    using ModelDestruct_pt = decltype(GW::GrObjectVTable::Destruct);
-    ModelDestruct_pt ModelDestruct_Func = nullptr, ModelDestruct_Ret = nullptr;
-    std::mutex released_models_lock;
+    using Destruct_pt = decltype(GW::GrObjectVTable::Destruct);
+    Destruct_pt ModelDestruct_Func = nullptr, ModelDestruct_Ret = nullptr;
+    Destruct_pt GeosetDestruct_Func = nullptr, GeosetDestruct_Ret = nullptr;
+    Destruct_pt TextureDestruct_Func = nullptr, TextureDestruct_Ret = nullptr;
+    bool destructors_hooked = false;
+    std::mutex released_lock;
     std::vector<uint32_t> released_models;
-    std::atomic<bool> models_released = false;
+    std::vector<const GW::GrGeosetData*> released_meshes;
+    std::vector<const GW::GrTextureData*> released_textures;
+    std::vector<uint32_t> overlay_models;
+    std::atomic<bool> objects_released = false;
 
-    // Models die by the thousand on a map change, so their ids wait here and leave the caches in one pass at the next draw.
-    GW::GrObject* __fastcall OnModelDestruct(GW::GrObject* model, const uint32_t edx, const uint32_t flags)
+    // Models and geosets die by the thousand on a map change, so they wait here and leave the caches in one pass at the next draw.
+    void QueueRelease(const GW::GrObject* object)
+    {
+        {
+            std::lock_guard lock(released_lock);
+            if (object->type == GW::GrObjectType::Model) released_models.push_back(object->id);
+            else if (const auto geoset = object->GetAsGrGeoset(); geoset && geoset->data) released_meshes.push_back(geoset->data);
+            else if (const auto texture = object->GetAsGrTextureData()) released_textures.push_back(texture);
+        }
+        objects_released = true;
+    }
+
+    GW::GrObject* __fastcall OnModelDestruct(GW::GrObject* object, const uint32_t edx, const uint32_t flags)
     {
         GW::Hook::EnterHook();
-        {
-            std::lock_guard lock(released_models_lock);
-            released_models.push_back(model->id);
-        }
-        models_released = true;
-        const auto result = ModelDestruct_Ret(model, edx, flags);
+        QueueRelease(object);
+        const auto result = ModelDestruct_Ret(object, edx, flags);
         GW::Hook::LeaveHook();
         return result;
     }
 
-    void HookModelDestruct()
+    GW::GrObject* __fastcall OnGeosetDestruct(GW::GrObject* object, const uint32_t edx, const uint32_t flags)
     {
-        const auto manager = IdManager(GW::GrObjectType::Model);
-        if (!manager) return;
+        GW::Hook::EnterHook();
+        QueueRelease(object);
+        const auto result = GeosetDestruct_Ret(object, edx, flags);
+        GW::Hook::LeaveHook();
+        return result;
+    }
+
+    GW::GrObject* __fastcall OnTextureDestruct(GW::GrObject* object, const uint32_t edx, const uint32_t flags)
+    {
+        GW::Hook::EnterHook();
+        QueueRelease(object);
+        const auto result = TextureDestruct_Ret(object, edx, flags);
+        GW::Hook::LeaveHook();
+        return result;
+    }
+
+    // Texture data has no id manager to search, so its destructor is found from the first texture copied.
+    void HookTextureDestruct(const GW::GrTextureData& data)
+    {
+        if (TextureDestruct_Func || !data.vtable || !data.vtable->Destruct || data.vtable->Destruct == ModelDestruct_Func || data.vtable->Destruct == GeosetDestruct_Func) return;
+        TextureDestruct_Func = data.vtable->Destruct;
+        GW::Hook::CreateHook((void**)&TextureDestruct_Func, OnTextureDestruct, (void**)&TextureDestruct_Ret);
+        GW::Hook::EnableHooks(TextureDestruct_Func);
+    }
+
+    Destruct_pt FindDestruct(const GW::GrObjectType type)
+    {
+        const auto manager = IdManager(type);
+        if (!manager) return nullptr;
+        Destruct_pt destruct = nullptr;
         auto& lock = const_cast<CRITICAL_SECTION&>(manager->lock);
         EnterCriticalSection(&lock);
-        for (uint32_t id = 1; id < manager->count && !ModelDestruct_Func; ++id) {
-            const auto model = static_cast<const GW::GrModel*>(manager->objects[id]);
-            if (model && model->type == GW::GrObjectType::Model && model->vtable) ModelDestruct_Func = model->vtable->Destruct;
+        for (uint32_t id = 1; id < manager->count && !destruct; ++id) {
+            const auto object = static_cast<const GW::GrObject*>(manager->objects[id]);
+            if (object && object->type == type && object->vtable) destruct = object->vtable->Destruct;
         }
         LeaveCriticalSection(&lock);
-        if (!ModelDestruct_Func) return;
-        GW::Hook::CreateHook((void**)&ModelDestruct_Func, OnModelDestruct, (void**)&ModelDestruct_Ret);
-        GW::Hook::EnableHooks(ModelDestruct_Func);
+        return destruct;
+    }
+
+    bool HookDestructors()
+    {
+        if (!ModelDestruct_Func && (ModelDestruct_Func = FindDestruct(GW::GrObjectType::Model))) {
+            GW::Hook::CreateHook((void**)&ModelDestruct_Func, OnModelDestruct, (void**)&ModelDestruct_Ret);
+            GW::Hook::EnableHooks(ModelDestruct_Func);
+        }
+        const auto geoset_destruct = FindDestruct(GW::GrObjectType::Geoset);
+        if (!ModelDestruct_Func || !geoset_destruct) return false;
+        // Gr objects may share one destructor, and one hook on it serves both.
+        if (geoset_destruct != ModelDestruct_Func && !GeosetDestruct_Func) {
+            GeosetDestruct_Func = geoset_destruct;
+            GW::Hook::CreateHook((void**)&GeosetDestruct_Func, OnGeosetDestruct, (void**)&GeosetDestruct_Ret);
+            GW::Hook::EnableHooks(GeosetDestruct_Func);
+        }
+        return true;
     }
 
     void ClearCasters()
@@ -329,6 +384,8 @@ namespace {
         lamp_geometries.clear();
         for (auto& [key, copy] : blit_copies) ReleaseObject(copy);
         blit_copies.clear();
+        for (auto& retired : retired_blit_copies) ReleaseObject(retired.mapped());
+        retired_blit_copies.clear();
         agent_posed_frame.clear();
         posed_agents.clear();
         posed_agents_frame = 0;
@@ -561,9 +618,9 @@ namespace {
 
     IDirect3DTexture9** CopyBlitTexture(IDirect3DDevice9* device, const GW::GrTextureData& data)
     {
-        const auto key = HashMix(HashMix(HashMix(reinterpret_cast<uintptr_t>(&data), data.width), data.height), reinterpret_cast<uintptr_t>(data.level_bits[0]));
-        if (const auto copied = blit_copies.find(key); copied != blit_copies.end()) return copied->second ? &copied->second : nullptr;
-        auto& copy = blit_copies[key];
+        HookTextureDestruct(data);
+        if (const auto copied = blit_copies.find(&data); copied != blit_copies.end()) return copied->second ? &copied->second : nullptr;
+        auto& copy = blit_copies[&data];
         uint32_t levels = 0;
         while (levels < data.levels && data.level_bits[levels]) ++levels;
         const auto format = data.format == GW::GrTextureFormat::Dxt1 ? D3DFMT_DXT1 : data.format == GW::GrTextureFormat::Dxt3 ? D3DFMT_DXT3 : D3DFMT_DXT5;
@@ -750,7 +807,7 @@ namespace {
                 submesh = {};
                 continue;
             }
-            auto [shared, first_build] = submesh_by_data.try_emplace(MeshDataKey(*mesh));
+            auto [shared, first_build] = submesh_by_data.try_emplace(mesh);
             if (first_build) {
                 auto& built = shared->second;
                 built.low = {FLT_MAX, FLT_MAX, FLT_MAX};
@@ -872,11 +929,11 @@ namespace {
         draw_device = device;
         const auto context = GW::Render::GetDx9DrawContext();
         draw_context = context && context->device == device ? context : nullptr;
-        if (ModelDestruct_Func) return;
+        if (destructors_hooked) return;
         for (const auto type : {GW::GrObjectType::Cloud, GW::GrObjectType::Camera, GW::GrObjectType::Geoset, GW::GrObjectType::Model}) id_managers[static_cast<size_t>(type)] = GW::Render::GetGrIdManager(type);
         geoset_registry = IdManager(GW::GrObjectType::Geoset);
         GW::Render::SetGrObjectReleasedCallback(OnGrObjectReleased);
-        HookModelDestruct();
+        destructors_hooked = HookDestructors();
     }
 
     uint64_t MapSignature()
@@ -1123,8 +1180,7 @@ namespace {
             return &built->second;
         }
         if (full || !source) return nullptr;
-        const auto data_key = MeshDataKey(*source);
-        const auto shared = skinned_by_data.find(data_key);
+        const auto shared = skinned_by_data.find(source);
         auto& mesh = agent_meshes[id];
         mesh = {};
         mesh.source = source;
@@ -1137,7 +1193,7 @@ namespace {
             mesh.bones = shared->second.bones;
         }
         else {
-            auto& built = skinned_by_data[data_key];
+            auto& built = skinned_by_data[source];
             if (!BuildSkinnedMesh(device, *source, &built)) built.parts.clear();
             mesh.parts = built.parts;
             mesh.bones = built.bones;
@@ -1294,6 +1350,14 @@ namespace EnvironmentAndLighting::MapModels {
 
     void BeginFrame(const GW::Constants::MapID next_map)
     {
+        overlay_models.clear();
+        if (const auto map = GW::GetMapContext(); map && GW::Map::GetIsMapLoaded() && !GW::UI::IsLoadingScreenShown()) {
+            for (auto overlay = map->overlays.Get()->Next(); overlay; overlay = overlay->link.Next()) {
+                const auto handle = overlay->model;
+                if (overlay->flags & GW::MapOverlay::Hidden || !handle || handle->key != GW::ObjectHandleKey::GrModel || !handle->object) continue;
+                overlay_models.push_back(static_cast<const GW::GrModel*>(handle->object)->id);
+            }
+        }
         if (next_map != map_id) {
             map_id = next_map;
             geoset_ids.clear();
@@ -1378,16 +1442,27 @@ namespace EnvironmentAndLighting::MapModels {
     {
         if (!draw_context || draw_context->drawing != 1 || !draw_context->current_command) return false;
         const auto model = LiveObject<GW::GrModel>(IdManager(GW::GrObjectType::Model), draw_context->current_command->model_id, GW::GrObjectType::Model);
-        return model && model->layer == GW::GrModelLayer::AgentMarker;
+        return model && (model->layer == GW::GrModelLayer::AgentMarker || std::ranges::find(overlay_models, model->id) != overlay_models.end());
     }
 
-    void ForgetReleasedModels()
+    void ForgetReleasedObjects()
     {
-        if (!models_released.exchange(false)) return;
+        if (!objects_released.exchange(false)) return;
         std::vector<uint32_t> ids;
+        decltype(released_meshes) meshes;
+        decltype(released_textures) textures;
         {
-            std::lock_guard lock(released_models_lock);
+            std::lock_guard lock(released_lock);
             ids.swap(released_models);
+            meshes.swap(released_meshes);
+            textures.swap(released_textures);
+        }
+        for (const auto texture : textures) {
+            if (auto copy = blit_copies.extract(texture)) retired_blit_copies.push_back(std::move(copy));
+        }
+        for (const auto mesh : meshes) {
+            submesh_by_data.erase(mesh);
+            skinned_by_data.erase(mesh);
         }
         std::ranges::sort(ids);
         const auto released = [&ids](const uint64_t key) { return std::ranges::binary_search(ids, static_cast<uint32_t>(key >> 32)); };
@@ -1403,7 +1478,7 @@ namespace EnvironmentAndLighting::MapModels {
     void BeginDraw(IDirect3DDevice9* device)
     {
         drawing_map_part = drawn_part_known = false;
-        ForgetReleasedModels();
+        ForgetReleasedObjects();
         if (check_due || device != draw_device) LoadModels(device);
         const auto command = CurrentCommand(GW::GrDrawCommandType::Geoset);
         if (!command) return;
@@ -1763,12 +1838,15 @@ namespace EnvironmentAndLighting::MapModels {
         draw_context = nullptr;
         draw_device = nullptr;
         if (GW::Render::GetGrObjectReleasedCallback() == OnGrObjectReleased) GW::Render::SetGrObjectReleasedCallback(nullptr);
-        if (ModelDestruct_Func) {
-            GW::Hook::RemoveHook(ModelDestruct_Func);
-            ModelDestruct_Func = nullptr;
-            ModelDestruct_Ret = nullptr;
+        for (auto destruct : {&ModelDestruct_Func, &GeosetDestruct_Func, &TextureDestruct_Func}) {
+            if (*destruct) GW::Hook::RemoveHook(*destruct);
+            *destruct = nullptr;
         }
-        models_released = false;
+        ModelDestruct_Ret = GeosetDestruct_Ret = TextureDestruct_Ret = nullptr;
+        destructors_hooked = false;
+        objects_released = false;
         released_models = {};
+        released_meshes = {};
+        released_textures = {};
     }
 } // namespace EnvironmentAndLighting::MapModels

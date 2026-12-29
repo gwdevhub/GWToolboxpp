@@ -47,7 +47,7 @@ namespace EnvironmentAndLighting::MapModels {
     bool CurrentEffectPart(EffectPart* part);
     // Cloth such as capes and banners is simulated every frame and drawn through the particle command.
     // The game draws its sky dome and cloud layers through cameras thousands of units from the scene's.
-    // A world marker, such as the click-to-move arrow, is drawn in the game's target cursor layer and is not lit.
+    // A world marker is not lit: the click-to-move arrow in the game's target cursor layer, or a ground decal such as the target ring.
     [[nodiscard]] bool CurrentDrawIsMarker();
     // Settled once per map part, from its texture file, and kept for its later draws.
     [[nodiscard]] bool CurrentDrawHasLamps(IDirect3DDevice9* device, IDirect3DPixelShader9* shader);

@@ -6,6 +6,7 @@
 #include <GWCA/GameContainers/Array.h>
 #include <GWCA/GameContainers/ObjectPool.h>
 #include <GWCA/GameContainers/PrioQ.h>
+#include <GWCA/GameEntities/Model.h>
 #include <GWCA/Utilities/Export.h>
 
 namespace GW {
@@ -569,6 +570,53 @@ namespace GW {
     static_assert(offsetof(MapZonesContext, draw_clusters) == 0x2EC, "struct MapZonesContext has incorrect layout");
     static_assert(sizeof(MapZonesContext) == 0x438, "struct MapZonesContext has incorrect size");
 
+    // One texture of a map overlay; FUN_007121b0 animates it at each render of the overlays.
+    struct MapOverlayLayer {
+        enum Flags : uint32_t {
+            PulseAlpha = 0x1, // alpha falls by up to params[0], at the rate params[2]
+            AltBlend = 0x2,   // the layer's material is built with flags 0x99a instead of 0x980 (FUN_00711890)
+            PulseScale = 0x4, // the texture grows by up to params[3], at the rate params[5]
+            Spin = 0x10,      // the texture turns params[6] per unit of the overlays' clock
+        };
+        /* +h0000 */ ObjectHandle* texture;
+        /* +h0004 */ uint32_t flags;
+        /* +h0008 */ float params[7]; // MAP_OVERLAY_PARAMS, set one at a time by FUN_00711ed0
+    };
+    static_assert(sizeof(MapOverlayLayer) == 0x24, "struct MapOverlayLayer has incorrect size");
+
+    // Engine\Map\MapOverlay.cpp: a decal laid over the ground under it, such as the ring at the foot of the target (AvSelect.cpp).
+    struct MapOverlay {
+        enum Flags : uint32_t {
+            Circle = 0x1,  // made with a radius (FUN_00711730); otherwise with a rectangle (FUN_00711290)
+            Rebuild = 0x2, // moved or resized: the ground under it is fetched again at the next render
+            Hidden = 0x4,  // skipped by the render (FUN_00711d90)
+        };
+        /* +h0000 */ void* vtable; // 0x00a72c1c: one entry, the destructor
+        /* +h0004 */ uint32_t h0004;
+        /* +h0008 */ uint32_t h0008; // written with the ground patch by the terrain clip (FUN_00752ad0)
+        /* +h000C */ uint32_t color; // ARGB; the alpha fades the whole overlay (FUN_00711ea0)
+        /* +h0010 */ Vec2f facing; // cosine and sine of its turn
+        /* +h0018 */ uint32_t flags;
+        /* +h001C */ ObjectHandle* ground; // the geoset cut from the terrain or the zone plane under it
+        /* +h0020 */ MapOverlayLayer* layers;
+        /* +h0024 */ uint32_t layers_capacity;
+        /* +h0028 */ uint32_t layer_count;
+        /* +h002C */ ObjectHandle* material; // built from the layers (FUN_00711890)
+        /* +h0030 */ ObjectHandle* model; // the GrModel drawn, the ground geoset with the material; null until the ground is fetched
+        /* +h0034 */ Vec2f position;
+        /* +h003C */ uint32_t plane; // 0: the terrain; otherwise the zone plane it lies on
+        /* +h0040 */ float h0040;
+        /* +h0044 */ float radius;
+        /* +h0048 */ float bounds[4]; // x0, y0, x1, y1 around the position
+        /* +h0058 */ Vec2f inverse_size;
+        /* +h0060 */ float inverse_scale; // 1 / the scale given by FUN_00712000, which is at most 1
+        /* +h0064 */ TLink<MapOverlay> link;
+        /* +h006C */ uint32_t h006C[13];
+    };
+    static_assert(GWCA_OFFSETOF(MapOverlay, model) == 0x30, "struct MapOverlay has incorrect layout");
+    static_assert(GWCA_OFFSETOF(MapOverlay, link) == 0x64, "struct MapOverlay has incorrect layout");
+    static_assert(sizeof(MapOverlay) == 0xA0, "struct MapOverlay has incorrect size");
+
     // The loaded map. The loader runs one stage per chunk of the map file; a stage stores what it builds here.
     struct MapContext {
         /* +h0000 */ uint32_t map_type; // less than 4
@@ -607,7 +655,7 @@ namespace GW {
         /* +h00E8 */ MapEnvironmentContext* environment; // "Environment" map chunk
         /* +h00EC */ MapLightContext* lights; // "Light" map chunk
         /* +h00F0 */ double overlay_time; // the overlays' clock: each render of the world adds its time, back to 0 when there is none
-        /* +h00F8 */ TList<MapOverlay> overlays; // a MapOverlay is 0xA0 bytes, not mapped
+        /* +h00F8 */ TList<MapOverlay> overlays; // linked through MapOverlay::link
         /* +h0104 */ uint32_t overlays_dirty; // set when the view moves: the overlays fetch the terrain under them again
         /* +h0108 */ uint32_t flags; // bit 0: the overlays are drawn; bit 1: the shore and the water are drawn, decided at each update
         /* +h010C */ Array<uint32_t> render_models; // HGrModel handles: scratch list of the map's own renders (the water's reflection, the snapshot)

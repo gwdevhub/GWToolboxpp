@@ -14,6 +14,7 @@ namespace GW {
         Model = 0x6d646c20,       // 'mdl ': a Model
         GrTexture = 0x67727478,   // 'grtx': a GrTexture
         GrModel = 0x67726d64,     // 'grmd': a GrModel
+        GrMaterial = 0x67726d74,  // 'grmt': a GrMaterial
         GrLight = 0x67726c74,     // 'grlt': a GrLight, made only for the map's lights
         GrObject = 0x6772676d,    // 'mgrg': a Gr object kept by GrIdManager, such as a GrCloud or a GrGeoset
     };
@@ -33,6 +34,7 @@ namespace GW {
         Camera = 3,
         Geoset = 4,
         Model = 5,
+        TextureData = 10, // GrTex2d.cpp's texture pixels (FUN_0066c920)
     };
 
     // The managers sit 0x38 apart in .data, ordered by GrObjectType (Render::GetGrIdManager).
@@ -76,6 +78,7 @@ namespace GW {
     struct GrCloud;
     struct GrCamera;
     struct GrModel;
+    struct GrTextureData;
     struct GrObject;
 
     // Every Gr object's vtable starts with its scalar deleting destructor: flags bit 0 also frees the object.
@@ -94,11 +97,13 @@ namespace GW {
         inline GrCloud* GetAsGrCloud();
         inline GrCamera* GetAsGrCamera();
         inline GrModel* GetAsGrModel();
+        inline GrTextureData* GetAsGrTextureData();
 
         inline const GrGeoset* GetAsGrGeoset() const;
         inline const GrCloud* GetAsGrCloud() const;
         inline const GrCamera* GetAsGrCamera() const;
         inline const GrModel* GetAsGrModel() const;
+        inline const GrTextureData* GetAsGrTextureData() const;
     };
     static_assert(sizeof(GrObject) == 0x10, "struct GrObject has incorrect size");
 
@@ -231,24 +236,39 @@ namespace GW {
         Dxt5 = 0x13,
     };
 
-    // A texture's pixels, kept on the CPU.
-    struct GrTextureData {
-        /* +h0000 */ void* vtable;
-        /* +h0004 */ uint32_t h0004[3];
+    struct GrTexture;
+
+    // A texture's pixels, kept on the CPU (GrTexture2dData, vtable 0x00a60e28). Its destructor, FUN_0066d280, frees 0x68 bytes.
+    struct GrTextureData : GrObject {
         /* +h0010 */ uint8_t** level_bits;
         /* +h0014 */ uint32_t width;
         /* +h0018 */ uint32_t height;
-        /* +h001C */ uint32_t h001C[5];
+        /* +h001C */ uint32_t h001C[4];
+        /* +h002C */ void* file; // the texture file's record, deleted with the data
         /* +h0030 */ uint32_t flags;
         /* +h0034 */ GrTextureFormat format;
         /* +h0038 */ uint32_t levels;
+        /* +h003C */ uint32_t h003C;
+        /* +h0040 */ GrTexture* texture; // the wrapper the 'grtx' handles share, made on first use (tb_CreateTexture)
+        /* +h0044 */ uint32_t h0044[9];
     };
-    static_assert(sizeof(GrTextureData) == 0x3C, "struct GrTextureData has incorrect size");
+    static_assert(GWCA_OFFSETOF(GrTextureData, level_bits) == 0x10, "struct GrTextureData has incorrect layout");
+    static_assert(GWCA_OFFSETOF(GrTextureData, format) == 0x34, "struct GrTextureData has incorrect layout");
+    static_assert(GWCA_OFFSETOF(GrTextureData, texture) == 0x40, "struct GrTextureData has incorrect layout");
+    static_assert(sizeof(GrTextureData) == 0x68, "struct GrTextureData has incorrect size");
 
+    // GrTex.cpp: what a 'grtx' handle holds (vtable 0x00a624fc); its destructor, FUN_0067f180, detaches it from the data.
     struct GrTexture {
-        /* +h0000 */ uint32_t h0000[2];
+        /* +h0000 */ void* vtable;
+        /* +h0004 */ uint32_t ref_count;
         /* +h0008 */ GrTextureData* data;
+        /* +h000C */ void* release_callback; // called with the texture and release_context as it is destroyed
+        /* +h0010 */ void* release_context;
     };
+    static_assert(sizeof(GrTexture) == 0x14, "struct GrTexture has incorrect size");
+
+    inline GrTextureData* GrObject::GetAsGrTextureData() { return type == GrObjectType::TextureData ? static_cast<GrTextureData*>(this) : nullptr; }
+    inline const GrTextureData* GrObject::GetAsGrTextureData() const { return type == GrObjectType::TextureData ? static_cast<const GrTextureData*>(this) : nullptr; }
 
     struct ModelRenderRecord {
         /* +h0000 */ uint32_t material;
