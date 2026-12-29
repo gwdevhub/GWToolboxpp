@@ -916,6 +916,9 @@ namespace GW {
             e.agent_id = agent_id;
             memset(&e.buffs, 0, sizeof(e.buffs));
             memset(&e.effects, 0, sizeof(e.effects));
+            // The game grows these arrays by m_param and divides by it, so use its own defaults.
+            e.buffs.m_param = 0x10;
+            e.effects.m_param = 10;
             GW::MemoryMgr::AddToGuildWarsArray(*effects_array, e);
             return GW::Effects::GetAgentEffects(agent_id);
         }
