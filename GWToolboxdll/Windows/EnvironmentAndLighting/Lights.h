@@ -6,7 +6,7 @@
 namespace EnvironmentAndLighting {
     struct LightSettings {
         bool enabled = true;
-        float intensity = 2.5f;
+        float intensity = 1.f;
         float radius = 360.f;
         bool flicker = true;
         int max_lights = 16;

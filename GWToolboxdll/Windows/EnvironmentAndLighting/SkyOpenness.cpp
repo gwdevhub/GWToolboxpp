@@ -22,9 +22,8 @@ namespace {
     constexpr uint64_t kIntervalMs = 250;
     constexpr size_t kSurveyPoints = 48;
     constexpr float kRoofedOpenness = .25f;
-    constexpr float kShelteredLevel = .3f;
-    constexpr float kShareSeconds = .7f, kDarkeningSeconds = 2.5f, kBrighteningSeconds = .6f;
-    constexpr float kMinExposure = .3f, kMaxExposure = 2.5f;
+    constexpr float kShareSeconds = .7f, kAdjustingSeconds = 2.5f, kReadjustingSeconds = .6f;
+    constexpr float kShelteredLift = .15f;
 
     GW::Constants::MapID map_id = static_cast<GW::Constants::MapID>(0);
     bool active = false;
@@ -132,7 +131,7 @@ namespace {
 } // namespace
 
 namespace EnvironmentAndLighting::SkyOpenness {
-    void BeginFrame(const GW::Constants::MapID next_map, const bool wanted, const float outdoor_level, const bool adapt)
+    void BeginFrame(const GW::Constants::MapID next_map, const bool wanted, const bool adapt)
     {
         active = wanted;
         if (next_map != map_id) {
@@ -151,10 +150,9 @@ namespace EnvironmentAndLighting::SkyOpenness {
         if (light_measured) light_share += (ShareOf(light_openness) - light_share) * (1.f - std::exp(-seconds / kShareSeconds));
         if (!measured) return;
         share += (ShareOf(openness) - share) * (1.f - std::exp(-seconds / kShareSeconds));
-        const auto level = [outdoor_level](const float open) { return std::lerp(kShelteredLevel, std::max(outdoor_level, .01f), open); };
-        const auto darkening = level(share) < level(adapted_share);
-        adapted_share += (share - adapted_share) * (1.f - std::exp(-seconds / (darkening ? kDarkeningSeconds : kBrighteningSeconds)));
-        exposure = adapt ? std::clamp(level(share) / level(adapted_share), kMinExposure, kMaxExposure) : 1.f;
+        const auto adjusting = share < adapted_share;
+        adapted_share += (share - adapted_share) * (1.f - std::exp(-seconds / (adjusting ? kAdjustingSeconds : kReadjustingSeconds)));
+        exposure = adapt ? 1.f + kShelteredLift * (1.f - adapted_share) : 1.f;
     }
 
     void Measure(IDirect3DDevice9* device, const Vector3& light)

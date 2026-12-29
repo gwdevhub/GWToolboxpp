@@ -388,7 +388,7 @@ namespace {
         c.shade = Pack(SunShadows::ShadeColor());
         c.detail = {image.sharpen ? image.sharpen_strength : 0.f, s.cycle ? 1.f : 0.f, image.grade ? 1.f : 0.f, Glow::GetRadiance() ? 1.f : 0.f};
         c.moon = {s.moon_gain, s.moon_transmission, s.moon_envelope, moon_fill};
-        c.shelter = {SkyOpenness::GetSkyShare(), SkyOpenness::GetExposure(), 0.f, 0.f};
+        c.shelter = {SkyOpenness::GetExposure(), 0.f, 0.f, 0.f};
         c.shaft.z *= c.shelter.x;
         if (game_sky_tinted) {
             // The game's sky shows the map's own time, so it is tinted by how our sky at this hour differs from ours at that time.
@@ -1072,9 +1072,7 @@ namespace EnvironmentAndLighting::SceneRenderer {
         frame_camera_valid = ReadCamera(width, height, &frame_camera);
         const auto& camera = frame_camera;
         const auto has_camera = frame_camera_valid;
-        const auto warmth = Warmth(environment);
-        const auto outdoor_level = std::lerp(std::lerp(1.f, .7f, warmth), .18f, Saturate(environment.night));
-        SkyOpenness::BeginFrame(environment.map_id, environment.active, outdoor_level, image_settings.eye_adaptation);
+        SkyOpenness::BeginFrame(environment.map_id, environment.active, image_settings.eye_adaptation);
         Lights::BeginFrame(lights, environment, has_camera ? &camera : nullptr);
         Glow::BeginFrame(lights, environment.active && lights.enabled);
         highlight_strength = lights.highlights;

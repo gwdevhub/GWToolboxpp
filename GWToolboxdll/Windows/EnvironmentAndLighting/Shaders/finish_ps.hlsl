@@ -184,7 +184,7 @@ float3 applyHaze(float3 c, float3 ray, float height, float dist, float warmth, f
     float3 moonMist = MistNight.rgb + saturate(1.82 * Moon.x) * float3(.060, .119, .121) * (.35 + .65 * backlight);
     float3 scattered = lerp(lerp(MistDay.rgb, evening, warmth), moonMist, night);
     float veil = lower * (.34 + .24 * night + .19 * warmth) + farAir * lowAir * MistNight.w;
-    float amount = saturate(Night.w * MistDay.w * veil * (.93 + .47 * backlight)) * Shelter.x;
+    float amount = saturate(Night.w * MistDay.w * veil * (.93 + .47 * backlight));
     veiled = amount;
     return lerp(c, scattered, amount * smoothstep(0, .09, luminance(c)));
 }
@@ -241,10 +241,9 @@ float4 main(float2 pixel : VPOS) : COLOR0
 
     float sky = step(SkyDepth, depth);
     float dist = min(60000, length(position));
-    // Under a roof the time of day reaches nothing: the game's own cave lighting is what an eye used to the dark sees.
-    float warmth = saturate(Phase.x + Phase.z) * Shelter.x;
-    float night = Phase.w * Shelter.x;
-    float overcast = Night.y * Shelter.x;
+    float warmth = saturate(Phase.x + Phase.z);
+    float night = Phase.w;
+    float overcast = Night.y;
 
     float3 unlit = readScene(uv);
     float3 c = unlit;
@@ -275,7 +274,7 @@ float4 main(float2 pixel : VPOS) : COLOR0
     [branch] if (sky < .5 && Detail.y > .5)
     {
         float3 original = c;
-        float3 tone = lerp(1, Tone.rgb * Tone.w, Shelter.x);
+        float3 tone = Tone.rgb * Tone.w;
         float3 lit = c * tone;
         lit = lerp(lit, luminance(c) * float3(.90, .958, 1), .29 * overcast) * (1 - .18 * overcast);
         float3 added = pointAdded * tone;
@@ -298,7 +297,7 @@ float4 main(float2 pixel : VPOS) : COLOR0
             float height = saturate(ray.z);
             float3 tint = lerp(lerp(GameSkyHorizon.rgb, GameSkyMiddle.rgb, smoothstep(0, .35, height)), GameSkyZenith.rgb, smoothstep(.35, .8, height));
             // Glows drawn over the sky keep their own brightness.
-            c *= lerp(lerp(1, tint, Shelter.x), 1, saturate(luminance(flame) * 3));
+            c *= lerp(tint, 1, saturate(luminance(flame) * 3));
         }
         c = withPointLight(c, pointAdded);
     }
@@ -308,7 +307,7 @@ float4 main(float2 pixel : VPOS) : COLOR0
             float3 tint = pointLight / max(.001, max(pointLight.r, max(pointLight.g, pointLight.b)));
             float sunlit = smoothstep(.55, .95, luminance(lerp(1, ShadeColor.rgb, shadeOf(mask))));
             float glint = pow(saturate(dot(reflect(ray, normal), Light.xyz)), 16) * sunlit * 1.5;
-            float3 skyLight = lerp(float3(1, .95, .85) * Light.w * (1 - night), float3(.55, .72, 1) * saturate(Moon.x * 2), night) * Shelter.x;
+            float3 skyLight = lerp(float3(1, .95, .85) * Light.w * (1 - night), float3(.55, .72, 1) * saturate(Moon.x * 2), night);
             c += gloss * PointLights.w * (pointSample.a * tint + glint * skyLight);
         }
     }
@@ -316,8 +315,8 @@ float4 main(float2 pixel : VPOS) : COLOR0
     c = lerp(c, min(c, unlit), own);
     [branch] if (Shaft.z > 0) c = lightShafts(c, uv, ray, dist, sky);
     c = saturate(c);
-    // Brighter than adapted rolls off towards white instead of clipping, the glare of stepping out into daylight.
-    c = Shelter.y > 1 ? c * Shelter.y / (1 + (Shelter.y - 1) * c) : c * Shelter.y;
+    // An eye used to the dark lifts a sheltered view a little, rolling off towards white instead of clipping.
+    c = c * Shelter.x / (1 + (Shelter.x - 1) * c);
     [branch] if (Detail.z > .5) c = grade(c);
     // Markers such as the click-to-move arrow keep the game's colour, untouched by exposure and grading too.
     return float4(saturate(lerp(c, unlit, marker)), 1);
