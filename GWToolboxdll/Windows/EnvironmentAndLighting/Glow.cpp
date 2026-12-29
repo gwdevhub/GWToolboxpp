@@ -88,22 +88,24 @@ namespace EnvironmentAndLighting::Glow {
         const auto opaque = !blends || (source == D3DBLEND_ONE && dest == D3DBLEND_ZERO);
         // An additive marker's alpha is its vertex colour's, flat over the whole quad, so it cannot say where the marker is.
         const auto additive = blends && source == D3DBLEND_ONE && dest == D3DBLEND_ONE;
-        const auto replaced_shader = lamps ? lamp_shader : !marker ? nullptr : opaque ? opaque_marker_shader : additive ? additive_marker_shader : nullptr;
-        if (marker && opaque) {
+        const auto brightens = blends && source == D3DBLEND_ONE;
+        const auto mask = marker && !(brightens && !additive);
+        const auto replaced_shader = lamps ? lamp_shader : !mask ? nullptr : opaque ? opaque_marker_shader : additive ? additive_marker_shader : nullptr;
+        if (mask && opaque) {
             const auto alpha_test = state.KeepRenderState(D3DRS_ALPHATESTENABLE);
             const auto reference = alpha_test ? static_cast<float>(state.KeepRenderState(D3DRS_ALPHAREF) & 0xff) / 255.f : -1.f;
             const float constant[4] = {reference, 0, 0, 0};
             state.PixelConstants(0, constant, 1);
             state.RenderState(D3DRS_ALPHATESTENABLE, FALSE);
         }
-        if (marker) {
+        if (mask) {
             // A marker drawn in layers, such as the target ring, keeps the most any of its layers covers.
             constexpr std::pair<D3DRENDERSTATETYPE, DWORD> kMostCovered[] = {{D3DRS_ALPHABLENDENABLE, TRUE}, {D3DRS_SEPARATEALPHABLENDENABLE, FALSE}, {D3DRS_BLENDOP, D3DBLENDOP_MAX}};
             state.RenderStates(kMostCovered);
             // A marker already wrote its depth, so its second pass has to pass at equal depth.
             state.RenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
         }
-        state.RenderState(D3DRS_COLORWRITEENABLE, marker ? D3DCOLORWRITEENABLE_ALPHA : D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
+        state.RenderState(D3DRS_COLORWRITEENABLE, mask ? D3DCOLORWRITEENABLE_ALPHA : D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
         if (replaced_shader) state.PixelShader(replaced_shader);
         draw();
     }

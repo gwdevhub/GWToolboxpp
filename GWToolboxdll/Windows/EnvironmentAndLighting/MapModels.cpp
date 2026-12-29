@@ -1408,13 +1408,16 @@ namespace EnvironmentAndLighting::MapModels {
     bool CurrentFlame(FlameSource* out)
     {
         if (const auto command = CurrentCommand(GW::GrDrawCommandType::Geoset)) {
-            if (!map_render_models.contains(command->model_id)) return false;
+            // A worn costume piece, such as a burning pumpkin head, is drawn as a model of its own, neither the map's nor the character's.
+            const auto worn = !map_render_models.contains(command->model_id);
+            if (worn && agent_render_models.contains(command->model_id)) return false;
             Vector3 low, high;
             if (!GeosetBounds(command, &low, &high)) return false;
             const auto extent = high - low;
-            *out = {{(low.x + high.x) * .5f, (low.y + high.y) * .5f, low.z + (high.z - low.z) * .25f}, std::sqrt(Dot(extent, extent)) * .5f, command->model_id};
+            const auto key = worn ? static_cast<uint64_t>(command->model_id) << 32 | command->submodel : command->model_id;
+            *out = {{(low.x + high.x) * .5f, (low.y + high.y) * .5f, low.z + (high.z - low.z) * .25f}, std::sqrt(Dot(extent, extent)) * .5f, key, worn};
             out->to_middle = (high.z - low.z) * .25f;
-            flame_shapes[command->model_id] = *out;
+            if (!worn) flame_shapes[command->model_id] = *out;
             return true;
         }
         const auto command = CurrentCommand(GW::GrDrawCommandType::Particles);

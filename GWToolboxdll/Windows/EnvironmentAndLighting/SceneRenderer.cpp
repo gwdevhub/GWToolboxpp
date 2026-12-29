@@ -845,8 +845,10 @@ namespace {
                 Compose(device);
             }
             else if (world_drawn && MapModels::CurrentDrawIsMarker()) {
+                const auto state = DrawSetup::Read(device);
                 marker = true;
-                glow = Glow::Wants(device, DrawSetup::Read(device), width, height, false, true);
+                glow = Glow::Wants(device, state, width, height, false, true);
+                FlameLights::Observe(device, state, batch, width, height);
             }
         }
         if (unshadowed) device->SetPixelShader(unshadowed);
