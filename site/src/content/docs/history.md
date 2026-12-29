@@ -8,8 +8,6 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
-* [Minor] Environment and Lighting: under a roof, such as in a cave, the time of day and weather now light the place as they do outside, and **Eye adaptation** only brightens the view a little.
-* [Minor] Environment and Lighting: the default brightness of light from fires and glows is now 100% instead of 250%.
 * [Fix] Effects Monitor: fixed a crash when an effect landed on you after you cast spirits, with **Track nearby spirit timers** on and no other effects on you at the time.
 * [New] [Weather](/docs/weather/): **Hide the game's own rain and snow** hides the rain and snow of maps that have their own, such as towns during Wintersday, while a weather condition is showing.
 * [Minor] FPS Fix, which lifted the game's 90 FPS cap, is now only in debug builds.
