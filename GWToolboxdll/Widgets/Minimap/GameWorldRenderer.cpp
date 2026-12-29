@@ -488,7 +488,6 @@ bool GameWorldRenderer::PrepareRenderables(IDirect3DDevice9* device, std::vector
 void GameWorldRenderer::DrawRenderablesInWorld(IDirect3DDevice9* device, std::vector<GenericPolyRenderable>& renderables)
 {
     if (renderables.empty()) return;
-    const D3DStateGuard state_guard(device);
     if (!GameWorldCompositor::SetupPipeline(device, occlude_behind_terrain, render_max_distance, fog_factor)) return;
 
     const auto drape_timer = TIMER_INIT();
@@ -535,9 +534,6 @@ void GameWorldRenderer::DrawInWorld(IDirect3DDevice9* device)
         return;
     }
 
-    // Snapshot the device state toolbox touches; restored unconditionally on exit (incl. error paths) so GW's later rendering isn't corrupted.
-    const D3DStateGuard state_guard(device);
-
     if (GameWorldCompositor::SetupPipeline(device, occlude_behind_terrain, render_max_distance, fog_factor)) {
         const auto map_id = GW::Map::GetMapID();
         renderables_mutex.lock();
@@ -571,6 +567,7 @@ void GameWorldRenderer::Render(IDirect3DDevice9* device)
     if (render_under_ui && GameWorldCompositor::IsActive()) {
         return;
     }
+    const D3DStateGuard state_guard(device);
     DrawInWorld(device);
 }
 

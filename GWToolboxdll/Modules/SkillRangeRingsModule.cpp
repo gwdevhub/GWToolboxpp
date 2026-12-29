@@ -233,7 +233,6 @@ void SkillRangeRingsModule::DrawInWorld(IDirect3DDevice9* device)
     }
     if (scratch.size() < 3) return;
 
-    const D3DStateGuard state_guard(device);
     // Static depth keeps walls/props occluding overlays; agents draw later in GW's pass.
     if (GameWorldCompositor::SetupPipeline(device, true, render_max_distance, fog_factor)) {
         constexpr BOOL dotted_off[1] = {FALSE};

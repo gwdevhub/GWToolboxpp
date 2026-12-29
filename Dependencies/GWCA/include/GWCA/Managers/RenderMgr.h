@@ -13,6 +13,9 @@ namespace GW {
 
     struct Module;
     extern Module RenderModule;
+    struct Dx9DrawContext;
+    struct GrIdManager;
+    enum class GrObjectType : uint32_t;
 
     namespace Render {
 
@@ -153,6 +156,12 @@ namespace GW {
         void SetFrameCallback(FrameCallback callback);
         FrameCallback GetFrameCallback();
 
+        // A Gr object a draw context held was destroyed and its id is free for reuse; called on the render thread, before any later draw (render command 0x1D).
+        typedef void(__cdecl* GrObjectReleasedCallback)(GrObjectType type, uint32_t id);
+
+        void SetGrObjectReleasedCallback(GrObjectReleasedCallback callback);
+        GrObjectReleasedCallback GetGrObjectReleasedCallback();
+
         // Needs a callback set and called first, does not update while minimized, and returns -1 until known.
         int GetIsFullscreen();
 
@@ -165,6 +174,12 @@ namespace GW {
 
         uint32_t GetViewportWidth();
         uint32_t GetViewportHeight();
+
+        // The context of the scene being drawn; null unless GetBackend() == Backend::D3D9.
+        Dx9DrawContext* GetDx9DrawContext();
+
+        // The game's id manager for one type of Gr object; null where it was not found.
+        GrIdManager* GetGrIdManager(GrObjectType type);
     }
 }
 
@@ -189,12 +204,16 @@ namespace GW::Render {
     extern "C" GWCA_API GlesRenderCallback __cdecl GW_Render_GetGlesResetCallback() noexcept;
     extern "C" GWCA_API void __cdecl GW_Render_SetFrameCallback(FrameCallback callback) noexcept;
     extern "C" GWCA_API FrameCallback __cdecl GW_Render_GetFrameCallback() noexcept;
+    extern "C" GWCA_API void __cdecl GW_Render_SetGrObjectReleasedCallback(GrObjectReleasedCallback callback) noexcept;
+    extern "C" GWCA_API GrObjectReleasedCallback __cdecl GW_Render_GetGrObjectReleasedCallback() noexcept;
     extern "C" GWCA_API int __cdecl GW_Render_GetIsFullscreen() noexcept;
     extern "C" GWCA_API bool __cdecl GW_Render_SetFog(bool enabled) noexcept;
     extern "C" GWCA_API HWND __cdecl GW_Render_GetWindowHandle() noexcept;
     extern "C" GWCA_API IDirect3DDevice9* __cdecl GW_Render_GetDevice() noexcept;
     extern "C" GWCA_API uint32_t __cdecl GW_Render_GetViewportWidth() noexcept;
     extern "C" GWCA_API uint32_t __cdecl GW_Render_GetViewportHeight() noexcept;
+    extern "C" GWCA_API Dx9DrawContext* __cdecl GW_Render_GetDx9DrawContext() noexcept;
+    extern "C" GWCA_API GrIdManager* __cdecl GW_Render_GetGrIdManager(GrObjectType type) noexcept;
 }
 
 #if !defined(GWCA_BUILD_EXPORTS)
@@ -299,6 +318,16 @@ namespace GW::Render {
         return GWCA_CALL_C(GW_Render_GetFrameCallback);
     }
 
+    inline void SetGrObjectReleasedCallback(GrObjectReleasedCallback callback)
+    {
+        return GWCA_CALL_C(GW_Render_SetGrObjectReleasedCallback, callback);
+    }
+
+    inline GrObjectReleasedCallback GetGrObjectReleasedCallback()
+    {
+        return GWCA_CALL_C(GW_Render_GetGrObjectReleasedCallback);
+    }
+
     inline int GetIsFullscreen()
     {
         return GWCA_CALL_C(GW_Render_GetIsFullscreen);
@@ -327,6 +356,16 @@ namespace GW::Render {
     inline uint32_t GetViewportHeight()
     {
         return GWCA_CALL_C(GW_Render_GetViewportHeight);
+    }
+
+    inline Dx9DrawContext* GetDx9DrawContext()
+    {
+        return GWCA_CALL_C(GW_Render_GetDx9DrawContext);
+    }
+
+    inline GrIdManager* GetGrIdManager(GrObjectType type)
+    {
+        return GWCA_CALL_C(GW_Render_GetGrIdManager, type);
     }
 }
 #endif

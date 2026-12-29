@@ -21,5 +21,3 @@ Each can be toggled in its own section of the [Settings](/docs/settings/) panel.
 - **Vendor Fix** — Fixes a base-game bug where collectable items sitting beyond the 56th inventory slot aren't recognised by collectors and crafters, so trade-ins work no matter where the item sits in your bags.
 
 - **Code Optimiser** — Swaps Guild Wars' internal checksum (CRC32) routine for a much faster one, cutting the time the game spends validating large chunks of data and the stutter that can come with it.
-
-- **FPS Fix** — Removes Guild Wars' hard-coded 90 FPS cap so the frame rate can match your monitor's refresh rate. Its **Background frame limit** setting sets the frame rate Guild Wars uses while its window is not focused: the game's own is 60, anything from 15 to 400 replaces it, and 0 keeps your normal frame limit in the background.

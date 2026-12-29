@@ -11,6 +11,7 @@
 #include <GWCA/Managers/ChatMgr.h>
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/RenderMgr.h>
+#include <GWCA/Utilities/Hooker.h>
 
 #include <Color.h>
 #include <Defines.h>
@@ -132,21 +133,45 @@ namespace {
         uint32_t instance;
     };
     struct HiddenEmitter {
-        MapModelRef model;
-        uint32_t cloud;
+        GW::GrCloud* cloud;
         uint32_t emitter;
         float spawn_interval;
     };
     std::vector<HiddenEmitter> hidden_emitters;
-    struct WeatherMapKey {
-        const void* props = nullptr;
-        const void* zones = nullptr;
-        const void* prop_buffer = nullptr;
-        GW::Constants::MapID map_id = GW::Constants::MapID::None;
-        uint32_t instance_time = 0;
-    };
-    WeatherMapKey hidden_emitters_map;
+    std::unordered_set<const GW::GrObject*> hidden_clouds;
     clock_t last_game_weather_scan = 0;
+
+    using CloudDestruct_pt = decltype(GW::GrObjectVTable::Destruct);
+    CloudDestruct_pt CloudDestruct_Func = nullptr, CloudDestruct_Ret = nullptr;
+
+    // A hidden emitter is written to only while its cloud lives; the game destroys clouds with their models, thousands on a map change.
+    GW::GrObject* __fastcall OnCloudDestruct(GW::GrObject* cloud, const uint32_t edx, const uint32_t flags)
+    {
+        GW::Hook::EnterHook();
+        if (hidden_clouds.erase(cloud))
+            std::erase_if(hidden_emitters, [cloud](const HiddenEmitter& hidden) { return hidden.cloud == cloud; });
+        const auto result = CloudDestruct_Ret(cloud, edx, flags);
+        GW::Hook::LeaveHook();
+        return result;
+    }
+
+    bool HookCloudDestruct(const GW::GrCloud* cloud)
+    {
+        if (!CloudDestruct_Func && cloud->vtable && cloud->vtable->Destruct) {
+            CloudDestruct_Func = cloud->vtable->Destruct;
+            GW::Hook::CreateHook((void**)&CloudDestruct_Func, OnCloudDestruct, (void**)&CloudDestruct_Ret);
+            GW::Hook::EnableHooks(CloudDestruct_Func);
+        }
+        return CloudDestruct_Ret != nullptr;
+    }
+
+    void UnhookCloudDestruct()
+    {
+        if (!CloudDestruct_Func) return;
+        GW::Hook::RemoveHook(CloudDestruct_Func);
+        CloudDestruct_Func = nullptr;
+        CloudDestruct_Ret = nullptr;
+    }
 
     // The game's rain and snow come from map props whose particle emitters use these textures.
     bool IsGameWeatherModel(const GW::Model* model)
@@ -158,17 +183,6 @@ namespace {
             if (file_id == kRaindropFileId || file_id == kSnowflakeFileId) return true;
         }
         return false;
-    }
-
-    WeatherMapKey CurrentMapKey(const GW::MapContext* map)
-    {
-        if (!map || !map->props) return {};
-        return {map->props, map->zones, map->props->propArray.begin(), GW::Map::GetMapID(), GW::Map::GetInstanceTime()};
-    }
-
-    bool SameMapInstance(const WeatherMapKey& a, const WeatherMapKey& b)
-    {
-        return a.props && a.props == b.props && a.zones == b.zones && a.prop_buffer == b.prop_buffer && a.map_id == b.map_id && a.instance_time <= b.instance_time;
     }
 
     const GW::Model* ModelFromHandle(const void* handle_record)
@@ -233,16 +247,15 @@ namespace {
         return cloud && cloud->type == GW::GrObjectType::Cloud && cloud->emitters && cloud->emitter_count <= kMaxCloudEmitters ? cloud : nullptr;
     }
 
-    void RestoreGameWeather(const GW::MapContext* map)
+    void RestoreGameWeather()
     {
         for (const auto& hidden : hidden_emitters) {
-            const auto model = MapModel(map, hidden.model);
-            const auto cloud = model ? ModelCloud(model, hidden.cloud) : nullptr;
-            if (!cloud || hidden.emitter >= cloud->emitter_count) continue;
-            cloud->emitters[hidden.emitter].spawn_interval = hidden.spawn_interval;
-            cloud->emitters[hidden.emitter].spawn_timer = 0.f;
+            auto& emitter = hidden.cloud->emitters[hidden.emitter];
+            emitter.spawn_interval = hidden.spawn_interval;
+            emitter.spawn_timer = 0.f;
         }
         hidden_emitters.clear();
+        hidden_clouds.clear();
     }
 
     // Stops each emitter by stretching its spawn interval: the destructor ignores it, and the game builds fresh clouds on each map load.
@@ -253,12 +266,13 @@ namespace {
             if (!model || !IsGameWeatherModel(model)) return;
             for (uint32_t cloud_index = 0, clouds = CloudCount(model); cloud_index < clouds; ++cloud_index) {
                 const auto cloud = ModelCloud(model, cloud_index);
-                if (!cloud) continue;
+                if (!cloud || !HookCloudDestruct(cloud)) continue;
                 auto hid_emitter = false;
                 for (uint32_t i = 0; i < cloud->emitter_count; ++i) {
                     auto& emitter = cloud->emitters[i];
                     if (emitter.spawn_interval == kNeverSpawn) continue;
-                    hidden_emitters.push_back({ref, cloud_index, i, emitter.spawn_interval});
+                    hidden_emitters.push_back({cloud, i, emitter.spawn_interval});
+                    hidden_clouds.insert(cloud);
                     emitter.spawn_interval = kNeverSpawn;
                     hid_emitter = true;
                 }
@@ -490,15 +504,12 @@ namespace {
 
     void SyncGameWeather()
     {
-        const auto map = GW::GetMapContext();
-        const auto key = CurrentMapKey(map);
-        if (!SameMapInstance(hidden_emitters_map, key)) hidden_emitters.clear();
-        hidden_emitters_map = key;
-        if (!key.props) return;
         if (!hide_game_weather || active_condition < 0) {
-            RestoreGameWeather(map);
+            RestoreGameWeather();
             return;
         }
+        const auto map = GW::GetMapContext();
+        if (!map || !map->props) return;
         if (last_game_weather_scan && TIMER_DIFF(last_game_weather_scan) < 1000) return;
         last_game_weather_scan = TIMER_INIT();
         HideGameWeather(map);
@@ -1253,7 +1264,6 @@ namespace {
         };
         const ColVtx q[6] = {corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, -1), corner(1, 1), corner(-1, 1)};
 
-        const D3DStateGuard state_guard(device);
         if (GameWorldCompositor::SetupPipeline(device, false, kZFar, 0.f)) {
             device->SetRenderState(D3DRS_ZENABLE, FALSE);
             device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); // must not touch the depth buffer or it culls the scene/particles
@@ -1416,7 +1426,6 @@ void WeatherModule::DrawInWorld(IDirect3DDevice9* device)
 #endif
     if (!have_any || !EnsureShaders(device)) return;
 
-    const D3DStateGuard state_guard(device); // restored on exit so GW's own rendering isn't corrupted
     if (device->SetPixelShader(weather_ps) == D3D_OK && GameWorldCompositor::SetWorldViewProj(device)) {
         GameWorldCompositor::SetWorldRenderStates(device, GameWorldRenderer::GetOccludeBehindTerrain());
         GameWorldCompositor::SetDistanceFog(device, render_max_distance, fog_factor);
@@ -1811,9 +1820,8 @@ void WeatherModule::SignalTerminate()
         compositor_token = 0;
     }
     GW::Chat::DeleteCommand(&chat_hook_entry);
-    const auto map = GW::GetMapContext();
-    if (SameMapInstance(hidden_emitters_map, CurrentMapKey(map))) RestoreGameWeather(map);
-    hidden_emitters.clear();
+    RestoreGameWeather();
+    UnhookCloudDestruct();
 }
 
 void WeatherModule::Terminate()

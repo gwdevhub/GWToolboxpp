@@ -25,7 +25,7 @@
 #include <Timer.h>
 #include <Utils/AoeEffects.h>
 #include <Utils/GameWorldCompositor.h>
-#include <Windows/GwForeverWindow.h>
+#include <Windows/EnvironmentAndLightingWindow.h>
 #include <Utils/PropSurfaceIndex.h>
 #include <Utils/GuiUtils.h>
 #include <Utils/SkillPlayability.h>
@@ -194,7 +194,7 @@ namespace {
 
         GW::Render::SetResetCallback([](IDirect3DDevice9* reset_device) {
             ImGui_ImplDX9_InvalidateDeviceObjects();
-            GwForeverWindow::Instance().OnDeviceReset(reset_device);
+            EnvironmentAndLightingWindow::Instance().OnDeviceReset(reset_device);
         });
 
         imgui_initialized = true;

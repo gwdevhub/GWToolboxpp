@@ -42,7 +42,7 @@ export const navGroups: NavGroup[] = [
       { slug: 'duping_window', label: 'Duping' },
       { slug: 'account_inventory', label: 'Account Inventory' },
       { slug: 'playbook_window', label: 'Playbooks' },
-      { slug: 'day_and_night', label: 'Day and Night' },
+      { slug: 'environment_and_lighting', label: 'Environment and Lighting' },
     ],
   },
   {

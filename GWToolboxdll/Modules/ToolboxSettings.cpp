@@ -87,7 +87,7 @@
 
 #include <Windows/GWMarketWindow.h>
 #include <Windows/InventorySorting.h>
-#include <Windows/GwForeverWindow.h>
+#include <Windows/EnvironmentAndLightingWindow.h>
 #include <Windows/PerformanceWindow.h>
 #include <Windows/SettingsWindow.h>
 #include <Windows/TargetInfoWindow.h>
@@ -195,7 +195,9 @@ namespace {
         ExtraWeaponSets::Instance(),
 #endif
         {TextToSpeechModule::Instance(), false},
+#ifdef _DEBUG
         FpsFix::Instance(),
+#endif
         GamepadModule::Instance(),
         CameraUnlockModule::Instance(),
         TimerWidget::Instance(),
@@ -266,7 +268,7 @@ namespace {
         FavorTracker::Instance(),
         LoginModule::Instance(),
         {AccountInventoryWindow::Instance(), false},
-        {GwForeverWindow::Instance(), false},
+        {EnvironmentAndLightingWindow::Instance(), false},
         {PerformanceWindow::Instance(), false},
         TexmodModule::Instance(),
         {SplashScreenModule::Instance(), false}

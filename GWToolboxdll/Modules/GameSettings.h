@@ -103,6 +103,7 @@ public:
         bool focus_window_on_trade = false;
         bool flash_window_on_name_ping = true;
         bool set_window_title_as_charname = true;
+        int background_fps_limit = 60;
 
         bool auto_return_on_defeat = false;
         bool auto_accept_invites = false;

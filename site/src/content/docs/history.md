@@ -9,44 +9,31 @@ the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.35
 * [New] [Weather](/docs/weather/): **Hide the game's own rain and snow** hides the rain and snow of maps that have their own, such as towns during Wintersday, while a weather condition is showing.
-* [New] FPS Fix: **Background frame limit** sets the frame rate Guild Wars uses while its window is not focused, from 15 to 400, or 0 for no extra limit. It defaults to the game's own 60.
+* [Minor] FPS Fix, which lifted the game's 90 FPS cap, is now only in debug builds.
 * [Fix] Fixed a crash that could happen when sending a teambuild to chat.
 * [Fix] Lines, circles and polygons on the minimap, mission map, world map and in the game world are never drawn thinner than 1 pixel, however far you zoom out.
-* [Fix] Title Tracker: the game no longer crashes when the toolbox is reloaded or the widget is switched on or off while title progress updates.
+* [Fix] Title Tracker: fixed crashes when the toolbox was reloaded or closed, or the widget was switched on or off, while title progress was updating.
 * [New] [Info](/docs/info/): the Camera section shows the field of view and has a **Copy camera** button that copies the map, camera position, target and field of view as one line.
-* [New] [Day and Night](/docs/day_and_night/): a window that brings the game's sky through the hours and relights the world, with a day and night cycle, clouds, stars, northern lights, haze, sun rays, sun and moon shadows, livelier rivers and lakes, firelight that casts shadows, light from spells, and sharpening. Off by default.
+* [New] [Environment and Lighting](/docs/environment_and_lighting/): a window that brings the game's sky through the hours and relights the world, with a day and night cycle, clouds, stars, northern lights, haze, sun rays, sun and moon shadows, livelier rivers and lakes, firelight that casts shadows, light from spells, and sharpening. Off by default.
 * [Fix] Texture packs: a texture pack file that cannot be reached now shows "File not found" instead of crashing the toolbox.
-* [Fix] Playbooks: instruction entries with Draw on map ticked now show on the minimap, mission map and world map.
+* [New] [Playbooks](/docs/playbook_window/): a window for shareable playbook `.json` files, which show instructions, lines, circles and polygons for the area you are in on the Current Playbook widget, the minimap, the mission and world maps and in the game world. Playbooks and their entries can be limited to professions, builds on your skillbar, party sizes and explorable areas, and lines and polygons can show direction arrows. Create, edit, reorder and enable playbooks from the window.
 * [New] Line widths on the world map, mission map, quest path and navmesh overlay can be set in gwinches (scales with zoom) or pixels (fixed).
-* [New] Playbooks: direction arrows have an adjustable size and spacing.
-* [New] Playbooks: direction arrows show on the minimap and in the world, as well as on the map.
-* [New] Playbook editor: drag a corner handle of a selected line or polygon to move just that corner.
-* [New] Playbooks: each entry has a **Draw on map** option. Instructions are off by default; lines and polygons can show **Direction arrows** along their segments.
 * [New] Game Settings: **Profession icons** chooses between the Guild Wars Wiki icons (the default) and the icons from the Guild Wars Reforged game files.
-* [Minor] Crash dumps are zipped after they are written, so they are much smaller to share. The original dump is removed once the zip is verified; if zipping fails, the dump is kept as before.
+* [Minor] Crash dumps record the Guild Wars and GWToolbox builds and include their code, so crashes can be matched to the exact build, and are zipped so they are much smaller to share. The file name includes the GWToolbox commit.
 * [Fix] Fixed a crash when a blocked in-game sound plays again.
 * [Fix] Audio Settings: the Play and Block buttons in each sound list now act on the sound in their own row.
 * [Fix] Audio Settings: sound previews can be stopped with a Stop Preview button, and clicking Play again stops the previous preview.
-* [Minor] Crash dumps record the Guild Wars and GWToolbox builds and include their code, so crashes can be matched to the exact build. The file name includes the GWToolbox commit.
-* [Minor] Gold widget shows the platinum ingot and gold coin images instead of the words "plat" and "gold".
+* [New] Gold and FPS widgets: show the platinum and gold carried by your character and held in storage, and the game's current frame rate.
 * [Fix] Fixed a crash with "Combine floating numbers above character" when a merged damage number was replaced during a fight.
 * [Fix] Daily Quests: the "Show daily quests for the next N days" setting is remembered after restarting the toolbox.
-* [Fix] Fixed a crash in the title tracker when the toolbox was closed or reloaded while title progress was refreshing.
 * [Fix] The quest path no longer flickers out for a frame or two in the game world when it is recalculated.
 * [New] Quest path: **Line thickness** (in gwinches, at least 1 pixel on screen) and **Quest path color** settings. The path's world map options, quest marker options and colour overlays now sit in the world map's top-left panel.
 * [Fix] Drawings on the minimap no longer disappear while a ping is shown on it.
 * [Fix] Drawing and pinging on the minimap work with Snap to GW compass unticked while the minimap's position is locked.
 * [Minor] Profession names in Agent Appearance, the Hotkeys profession filter and `/addhero` and `/addhench` follow the game's language. The English names still work in the commands.
-* [New] Agent Appearance: rules can be selected together (Ctrl-click to add or remove, Shift-click for a range), then enabled, disabled, bulk edited or exported from the Bulk actions menu. Rules can be exported and imported as JSON, reordered by dragging, and copied with a **Clone** button. Allegiance and Agent type are multi-selects, and the four quest-giver default rules are now one rule.
-* [New] Agent Appearance: **Match name** has a language picker, and rules can match an encoded name as the info window shows it (for example `0x815 0xAE2`). The five spirit defaults match on encoded name, and gadget rules can require the gadget to be targettable or not. The "Gadget (Locked chest)" and "Gadget (Other)" agent types are replaced by this; saved rules that used them are converted on load.
-* [New] Agent Appearance: rules can override Brightness, Scale, Size, Shape and border thickness. Each override has its own checkbox, so a rule can change only the shape, for example. A Circle can be drawn as a ring with **Filled** and **Line thickness** options. Dead agents use a darker shade of their living colour, so the default rules have fewer dead-only entries.
-* [New] Agent Appearance: rules can draw up to five marker layers, so a range circle or aura can sit beside an agent's marker. A rule can be **Selectable** or not; an unselectable rule only affects its own layer, and a layer 1 rule also stops the agent being clicked on the minimap. Spirit range circles are on layer 2 and are unselectable, and Big Circle is replaced by Circle.
-* [Minor] Agent Appearance: rules are saved to their own `agent_appearance_rules.json` file in the settings folder, instead of inside `Game Settings.json`. Existing rules are moved automatically, and rules carried over from 8.34 keep their colours, map and size. The rule editor has Save and Reset buttons, and closing it with unsaved changes asks first.
-* [Perf] Agent Appearance: friend, guild and party relation lookups are recalculated only when those lists change, rather than on every agent update.
+* [New] [Agent Appearance](/docs/agent_appearance/): a window for the rules that colour and shape agents on the minimap, replacing the custom agents settings; existing rules move across automatically. Rules can override brightness, scale, size, shape and border thickness, draw up to five marker layers such as a range circle beside an agent, match names in any language or by encoded name, and be selected together for bulk edits, exported and imported as JSON, reordered and cloned.
 * [Perf] Minimap circles use fewer vertices when they are small and more when they are large.
 * [New] Bonds widget has a **Show weapon spells** setting that adds weapon spells from your skill bar, such as Great Dwarf Weapon, as a column like refrains. They only show on yourself and your heroes.
-* [New] Playbooks: lines, circles and polygons have a Thickness setting, and the Playbooks window can draw them on the minimap, the mission map, the world map and in the game world, each ticked separately.
-* [New] Playbooks: shareable playbook `.json` files show instruction entries, lines, circles and polygons for the area you are in, on the Current Playbook widget, the minimap and in the world. Playbooks and entries can be limited to professions, builds on your skillbar, party sizes, and explorable areas. The Playbooks window lists playbooks with an enable checkbox and lets you create, edit, reorder and delete them. The widget shows < and > buttons when several instructions are in range, and a cog button that opens the Playbooks window.
 * [Fix] Unfilled polygons on the minimap are no longer closed with an extra edge, matching how they appear in the world.
 * [Fix] Launcher: launching into a Guild Wars process that already has GWToolbox loaded replaces the running copy instead of failing. Saved DLL paths that no longer exist are ignored, downloaded DLLs are checked against their SHA-256 before install, and launcher errors appear in a bar at the bottom of the window instead of being dropped.
 * [Fix] Trade Chat: forwarded Kamadan and Ascalon messages and price-check results now use your configured trade chat message colour.
@@ -65,7 +52,6 @@ the latest version, go to the [Home Page](./) instead.
 * [Fix] Text to Speech requests and other HTTPS and websocket connections that ignore certificate errors now use Windows' Schannel TLS stack, fixing failures under Wine where TTS requests failed with a bare "error code: 0". HTTP error responses from TTS are logged with a description.
 * [Fix] Text to Speech: the settings window no longer crashes Guild Wars when the voice log has entries.
 * [Fix] Fixed a crash when drawing some settings sections.
-* [Fix] Title Tracker: fixed a use-after-free that could be hit when titles were sorted after Toolbox shut down.
 * [Minor] Launcher: `/replace` (or `--replace`) with `/quiet` or `/pid` unloads an already-injected GWToolbox before injecting the new one, so a rebuilt DLL can be tested in one command. `/localdll` lists the DLL beside the exe. See [Launch Options](/docs/launch_options/).
 * [Minor] Launcher: removed the `/uninstall`, `/reinstall`, `/noupdate`, `/noinstall` and `/noexecheck` flags, so scripts that use them need updating. `/install`, `/quiet` and `/localdll` remain. See [Launch Options](/docs/launch_options/).
 * [Minor] Launcher windows (character picker, settings and updates) are now drawn as web pages, using WebView2 on Windows.

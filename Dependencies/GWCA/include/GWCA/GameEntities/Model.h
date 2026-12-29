@@ -4,6 +4,7 @@
 
 #include <GWCA/GameContainers/Array.h>
 #include <GWCA/GameContainers/GamePos.h>
+#include <GWCA/Utilities/Macros.h>
 
 struct IDirect3DDevice9;
 
@@ -34,7 +35,7 @@ namespace GW {
         Model = 5,
     };
 
-    // The managers sit 0x38 apart in .data, ordered by GrObjectType.
+    // The managers sit 0x38 apart in .data, ordered by GrObjectType (Render::GetGrIdManager).
     struct GrIdManager {
         /* +h0000 */ void** objects; // by id; read under the lock, a slot is live when its object's id and type (+0x8, +0xC) match
         /* +h0004 */ uint32_t capacity;
@@ -71,11 +72,45 @@ namespace GW {
     };
     static_assert(sizeof(GrGeosetData) == 0x58, "struct GrGeosetData has incorrect size");
 
-    struct GrGeoset {
-        /* +h0000 */ void* vtable;
-        /* +h0004 */ uint32_t h0004;
-        /* +h0008 */ uint32_t id;
+    struct GrGeoset;
+    struct GrCloud;
+    struct GrCamera;
+    struct GrModel;
+    struct GrObject;
+
+    // Every Gr object's vtable starts with its scalar deleting destructor: flags bit 0 also frees the object.
+    struct GrObjectVTable {
+        GrObject*(__fastcall* Destruct)(GrObject* this_ptr, uint32_t edx, uint32_t flags);
+    };
+
+    // The base of every Gr object (grint.h). Its destructor (GrObject_Destruct) releases the id, which the next object of the type may reuse at once.
+    struct GrObject {
+        /* +h0000 */ GrObjectVTable* vtable;
+        /* +h0004 */ uint32_t ref_count; // handles held on the object; 0 once it is destroyed
+        /* +h0008 */ uint32_t id; // index into the type's GrIdManager
         /* +h000C */ GrObjectType type;
+
+        inline GrGeoset* GetAsGrGeoset();
+        inline GrCloud* GetAsGrCloud();
+        inline GrCamera* GetAsGrCamera();
+        inline GrModel* GetAsGrModel();
+
+        inline const GrGeoset* GetAsGrGeoset() const;
+        inline const GrCloud* GetAsGrCloud() const;
+        inline const GrCamera* GetAsGrCamera() const;
+        inline const GrModel* GetAsGrModel() const;
+    };
+    static_assert(sizeof(GrObject) == 0x10, "struct GrObject has incorrect size");
+
+    struct GrCloudVTable : GrObjectVTable {
+        void* h0004; // returns 0
+        void* vertex_format; // 0x109
+        void* fill; // writes the vertices and indices
+        void* index_count;
+        void* vertex_count;
+    };
+
+    struct GrGeoset : GrObject {
         /* +h0010 */ GrGeosetData* data;
     };
     static_assert(sizeof(GrGeoset) == 0x14, "struct GrGeoset has incorrect size");
@@ -93,13 +128,9 @@ namespace GW {
     static_assert(sizeof(GrCloudEmitter) == 0x9C, "struct GrCloudEmitter has incorrect size");
 
     // A particle system (GrCloud.cpp), behind GrObjectType::Cloud handles; a model's clouds are listed at Model::particle_clouds.
-    // The renderer pulls its geometry through the vtable: [0] destructor, [2] vertex format (0x109), [3] fill the vertices and indices, [4] index count, [5] vertex count.
     // Emission and movement are not virtual: UpdateParticleCloud (FUN_00911900) moves the particles, then runs each emitter whose flag the model passes is set.
-    struct GrCloud {
-        /* +h0000 */ void* vtable;
-        /* +h0004 */ uint32_t h0004;
-        /* +h0008 */ uint32_t id;
-        /* +h000C */ GrObjectType type;
+    // Its vtable is a GrCloudVTable: the renderer pulls the particles' geometry through it.
+    struct GrCloud : GrObject {
         /* +h0010 */ uint32_t h0010[0x17];
         /* +h006C */ float particle_life[2]; // their sum is the longest a particle lives, in seconds
         /* +h0074 */ uint32_t h0074[2];
@@ -114,27 +145,23 @@ namespace GW {
         /* +h009C */ uint32_t particle_count;
         /* +h00A0 */ uint32_t h00A0[0xC];
     };
-    static_assert(offsetof(GrCloud, particle_life) == 0x6C, "struct GrCloud has incorrect layout");
-    static_assert(offsetof(GrCloud, flags) == 0x7C, "struct GrCloud has incorrect layout");
-    static_assert(offsetof(GrCloud, particle_count) == 0x9C, "struct GrCloud has incorrect layout");
+    static_assert(GWCA_OFFSETOF(GrCloud, particle_life) == 0x6C, "struct GrCloud has incorrect layout");
+    static_assert(GWCA_OFFSETOF(GrCloud, flags) == 0x7C, "struct GrCloud has incorrect layout");
+    static_assert(GWCA_OFFSETOF(GrCloud, particle_count) == 0x9C, "struct GrCloud has incorrect layout");
     static_assert(sizeof(GrCloud) == 0xD0, "struct GrCloud has incorrect size");
 
     namespace GrCameraFlags {
         constexpr uint32_t Orthographic = 0x10;
     }
 
-    struct GrCamera {
-        /* +h0000 */ void* vtable;
-        /* +h0004 */ uint32_t h0004;
-        /* +h0008 */ uint32_t id;
-        /* +h000C */ GrObjectType type;
+    struct GrCamera : GrObject {
         /* +h0010 */ uint32_t h0010;
         /* +h0014 */ float view[12]; // 3x4 rows
         /* +h0044 */ uint32_t h0044;
         /* +h0048 */ float projection[12]; // rows x, y and w; z is 1024/1023 * (w - 1/1024)
         /* +h0078 */ uint32_t flags; // GrCameraFlags
     };
-    static_assert(offsetof(GrCamera, projection) == 0x48, "struct GrCamera has incorrect layout");
+    static_assert(GWCA_OFFSETOF(GrCamera, projection) == 0x48, "struct GrCamera has incorrect layout");
     static_assert(sizeof(GrCamera) == 0x7C, "struct GrCamera has incorrect size");
 
     // A posed bone: 3x4 world rows, the same values the game uploads as the vertex shader's palette.
@@ -166,11 +193,7 @@ namespace GW {
         ZoneScenery = 8, // ZnZonePop.cpp's zone models and the ground clutter clusters
     };
 
-    struct GrModel {
-        /* +h0000 */ void* vtable;
-        /* +h0004 */ uint32_t h0004;
-        /* +h0008 */ uint32_t id;
-        /* +h000C */ GrObjectType type;
+    struct GrModel : GrObject {
         /* +h0010 */ uint32_t h0010[8];
         /* +h0030 */ uint32_t bone_total;
         /* +h0034 */ uint32_t bones_dirty; // set while the bones below are from an earlier pose
@@ -186,11 +209,21 @@ namespace GW {
         /* +h009C */ GrSubmodel* submodels;
         /* +h00A0 */ uint32_t h00A0;
         /* +h00A4 */ uint32_t submodel_count;
+        /* +h00A8 */ uint32_t h00A8[4]; // an array the destructor frees, then one more word
     };
-    static_assert(offsetof(GrModel, bones) == 0x44, "struct GrModel has incorrect layout");
-    static_assert(offsetof(GrModel, layer) == 0x84, "struct GrModel has incorrect layout");
-    static_assert(offsetof(GrModel, submodels) == 0x9C, "struct GrModel has incorrect layout");
-    static_assert(sizeof(GrModel) == 0xA8, "struct GrModel has incorrect size");
+    static_assert(GWCA_OFFSETOF(GrModel, bones) == 0x44, "struct GrModel has incorrect layout");
+    static_assert(GWCA_OFFSETOF(GrModel, layer) == 0x84, "struct GrModel has incorrect layout");
+    static_assert(GWCA_OFFSETOF(GrModel, submodels) == 0x9C, "struct GrModel has incorrect layout");
+    static_assert(sizeof(GrModel) == 0xB8, "struct GrModel has incorrect size");
+
+    inline GrGeoset* GrObject::GetAsGrGeoset() { return type == GrObjectType::Geoset ? static_cast<GrGeoset*>(this) : nullptr; }
+    inline const GrGeoset* GrObject::GetAsGrGeoset() const { return type == GrObjectType::Geoset ? static_cast<const GrGeoset*>(this) : nullptr; }
+    inline GrCloud* GrObject::GetAsGrCloud() { return type == GrObjectType::Cloud ? static_cast<GrCloud*>(this) : nullptr; }
+    inline const GrCloud* GrObject::GetAsGrCloud() const { return type == GrObjectType::Cloud ? static_cast<const GrCloud*>(this) : nullptr; }
+    inline GrCamera* GrObject::GetAsGrCamera() { return type == GrObjectType::Camera ? static_cast<GrCamera*>(this) : nullptr; }
+    inline const GrCamera* GrObject::GetAsGrCamera() const { return type == GrObjectType::Camera ? static_cast<const GrCamera*>(this) : nullptr; }
+    inline GrModel* GrObject::GetAsGrModel() { return type == GrObjectType::Model ? static_cast<GrModel*>(this) : nullptr; }
+    inline const GrModel* GrObject::GetAsGrModel() const { return type == GrObjectType::Model ? static_cast<const GrModel*>(this) : nullptr; }
 
     enum class GrTextureFormat : uint32_t {
         Dxt1 = 0xF,
@@ -376,17 +409,37 @@ namespace GW {
     };
     static_assert(sizeof(GrDrawCommand) == 0x30, "struct GrDrawCommand has incorrect size");
 
-    // The Dx9 backend's per-device state. Only the fields below are confirmed, so no size assert.
+    // The Dx9 backend's per-device state, handed to each render command (Render::GetDx9DrawContext). Only the fields below are confirmed, so no size assert.
     struct Dx9DrawContext {
-        /* +h0000 */ uint32_t h0000[0x6E];
+        /* +h0000 */ uint32_t h0000[0x5C];
+        /* +h0170 */ wchar_t gpu_name[32];
+        /* +h01B0 */ uint32_t h01B0[2];
         /* +h01B8 */ IDirect3DDevice9* device;
         /* +h01BC */ uint32_t h01BC;
         /* +h01C0 */ uint32_t drawing; // 1 while a recorded command is replayed
-        /* +h01C4 */ uint32_t h01C4[0x31E];
+        /* +h01C4 */ uint32_t h01C4;
+        /* +h01C8 */ uint32_t frame_count;
+        /* +h01CC */ uint32_t h01CC[7];
+        /* +h01E8 */ uint32_t fog_value; // read by the fog calculation
+        /* +h01EC */ uint32_t h01EC[0x2D6];
+        /* +h0D44 */ uint32_t viewport_width;
+        /* +h0D48 */ uint32_t viewport_height;
+        /* +h0D4C */ uint32_t h0D4C[0x25];
+        /* +h0DE0 */ uint32_t window_width;
+        /* +h0DE4 */ uint32_t window_height;
+        /* +h0DE8 */ uint32_t h0DE8[0x15];
         /* +h0E3C */ GrDrawCommand* current_command; // valid while drawing
+        /* +h0E40 */ uint32_t h0E40[0x21];
+        /* +h0EC4 */ uint32_t render_state_flags; // fog and other render state flags
     };
+    static_assert(offsetof(Dx9DrawContext, gpu_name) == 0x170, "struct Dx9DrawContext has incorrect layout");
     static_assert(offsetof(Dx9DrawContext, device) == 0x1B8, "struct Dx9DrawContext has incorrect layout");
+    static_assert(offsetof(Dx9DrawContext, frame_count) == 0x1C8, "struct Dx9DrawContext has incorrect layout");
+    static_assert(offsetof(Dx9DrawContext, fog_value) == 0x1E8, "struct Dx9DrawContext has incorrect layout");
+    static_assert(offsetof(Dx9DrawContext, viewport_width) == 0xD44, "struct Dx9DrawContext has incorrect layout");
+    static_assert(offsetof(Dx9DrawContext, window_width) == 0xDE0, "struct Dx9DrawContext has incorrect layout");
     static_assert(offsetof(Dx9DrawContext, current_command) == 0xE3C, "struct Dx9DrawContext has incorrect layout");
+    static_assert(offsetof(Dx9DrawContext, render_state_flags) == 0xEC4, "struct Dx9DrawContext has incorrect layout");
 
     typedef BaseArray<Dx9DrawContext*> Dx9DrawContextArray;
 }

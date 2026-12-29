@@ -551,7 +551,6 @@ void LootBeaconsModule::DrawInWorld(IDirect3DDevice9* device)
     }
 
     if (!scratch.empty()) {
-        const D3DStateGuard state_guard(device);
         // Static depth keeps walls/props occluding overlays; agents draw later in GW's pass.
         if (GameWorldCompositor::SetupPipeline(device, true, kNoDistanceLimit, 0.f)) {
             constexpr BOOL dotted_off[1] = {FALSE};
@@ -562,7 +561,6 @@ void LootBeaconsModule::DrawInWorld(IDirect3DDevice9* device)
 
     IDirect3DTexture9* ring_tex = ring_tex_pp ? *ring_tex_pp : nullptr;
     if (!ring_scratch.empty() && ring_tex && EnsureRingShaders(device)) {
-        const D3DStateGuard state_guard(device);
         if (device->SetVertexShader(ring_vs) == D3D_OK && device->SetPixelShader(ring_ps) == D3D_OK && device->SetVertexDeclaration(ring_decl) == D3D_OK && GameWorldCompositor::SetWorldViewProj(device)) {
             // Static depth keeps walls/props occluding overlays; agents draw later in GW's pass.
             GameWorldCompositor::SetWorldRenderStates(device, true);

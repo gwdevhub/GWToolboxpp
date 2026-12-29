@@ -65,6 +65,9 @@
 #include <Logger.h>
 #include <Timer.h>
 #include <Utils/TextUtils.h>
+#ifdef _DEBUG
+#include <Modules/FpsFix.h>
+#endif
 
 #pragma warning(disable : 6011)
 
@@ -1727,6 +1730,9 @@ void GameSettings::LoadSettings(SettingsDoc& doc, ToolboxIni* legacy)
 
     GW::PartyMgr::SetTickToggle(settings.tick_is_toggle);
     SetWindowTitle(settings.set_window_title_as_charname);
+#ifdef _DEBUG
+    settings.background_fps_limit = FpsFix::SetBackgroundFrameLimit(settings.background_fps_limit);
+#endif
 
     remove_skill_warmup_duration_patch.TogglePatch(settings.remove_min_skill_warmup_duration);
     gold_confirm_patch.TogglePatch(settings.disable_gold_selling_confirmation);
@@ -1957,6 +1963,13 @@ void GameSettings::DrawSettingsInternal()
     if (ImGui::Checkbox("Set Guild Wars window title as current logged-in character", &settings.set_window_title_as_charname)) {
         SetWindowTitle(settings.set_window_title_as_charname);
     }
+#ifdef _DEBUG
+    ImGui::SetNextItemWidth(120.f * ImGui::FontScale());
+    if (ImGui::InputInt("Background frame limit", &settings.background_fps_limit, 5, 30)) {
+        settings.background_fps_limit = FpsFix::SetBackgroundFrameLimit(settings.background_fps_limit);
+    }
+    ImGui::ShowHelp("The frame limit Guild Wars uses while its window is not focused, from 15 to 400.\nThe game's own is 60. Set 0 to keep your normal frame limit in the background.");
+#endif
 
     ImGui::Checkbox("Show warning when earned faction reaches ", &settings.faction_warn_percent);
     ImGui::SameLine();

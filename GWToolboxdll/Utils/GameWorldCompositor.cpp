@@ -10,6 +10,7 @@
 #include <GWCA/Utilities/Hooker.h>
 #include <GWCA/Utilities/Scanner.h>
 
+#include <D3DContainers.h>
 #include <GWToolbox.h>
 #include <Timer.h>
 #include <Utils/GameWorldCompositor.h>
@@ -63,6 +64,8 @@ namespace {
     void RunCallbacks(IDirect3DDevice9* device)
     {
         const bool profiling = GWToolbox::IsProfilingEnabled(); // [perf-diag] gate on the profiling toggle
+        // One guard for every overlay: each sets the states it draws with, and the game's come back once they are all done.
+        const D3DStateGuard state_guard(device);
         for (auto& entry : callbacks) {
             if (!entry.second) continue;
             if (profiling) {
@@ -336,7 +339,7 @@ void GameWorldCompositor::SetWorldRenderStates(IDirect3DDevice9* device, const b
     if (!device) {
         return;
     }
-    // Fully specify the pipeline: GW's ambient UI state (alpha test/cull/fog/colour-write) would otherwise discard our draw. The caller's state block restores it on exit.
+    // Fully specify the pipeline: whatever the game or an earlier overlay left (alpha test, cull, fog, colour writes, depth bias) would otherwise spoil the draw.
     device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
     device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
     device->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
@@ -353,6 +356,8 @@ void GameWorldCompositor::SetWorldRenderStates(IDirect3DDevice9* device, const b
     device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
     device->SetRenderState(D3DRS_MULTISAMPLEANTIALIAS, TRUE);
     device->SetRenderState(D3DRS_ANTIALIASEDLINEENABLE, TRUE); // MULTISAMPLEANTIALIAS doesn't smooth native D3DPT_LINELIST/LINESTRIP draws (navmesh, in-world path lines)
+    device->SetRenderState(D3DRS_DEPTHBIAS, 0);
+    device->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, 0);
 
     if (occlude) {
         // Depth-test against the scene so geometry occludes the overlay; never write depth (must not disturb GW's values).

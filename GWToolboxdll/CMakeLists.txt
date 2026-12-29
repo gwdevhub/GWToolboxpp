@@ -162,8 +162,8 @@ file(GLOB SOURCES CONFIGURE_DEPENDS
     "Widgets/*.cpp"
     "Widgets/Minimap/*.h"
     "Widgets/Minimap/*.cpp"
-    "Windows/GwForever/*.h"
-    "Windows/GwForever/*.cpp"
+    "Windows/EnvironmentAndLighting/*.h"
+    "Windows/EnvironmentAndLighting/*.cpp"
     "Windows/Playbooks/*.h"
     "Windows/Playbooks/*.cpp"
     "Windows/*.h"
@@ -389,14 +389,14 @@ endif()
 
 file(GLOB HLSL_VERTEX_SHADER_FILES CONFIGURE_DEPENDS
     Widgets/Minimap/Shaders/*_vs.hlsl
-    Windows/GwForever/Shaders/*_vs.hlsl
+    Windows/EnvironmentAndLighting/Shaders/*_vs.hlsl
 )
 file(GLOB HLSL_PIXEL_SHADER_FILES CONFIGURE_DEPENDS
     Widgets/Minimap/Shaders/*_ps.hlsl
-    Windows/GwForever/Shaders/*_ps.hlsl
+    Windows/EnvironmentAndLighting/Shaders/*_ps.hlsl
 )
 file(GLOB HLSL_INCLUDE_FILES CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/Windows/GwForever/Shaders/*.hlsli
+    ${CMAKE_CURRENT_SOURCE_DIR}/Windows/EnvironmentAndLighting/Shaders/*.hlsli
 )
 
 set_source_files_properties(${HLSL_VERTEX_SHADER_FILES} PROPERTIES ShaderType "vs")

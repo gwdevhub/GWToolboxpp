@@ -2,9 +2,9 @@
 #include <cstddef>
 #include <cstdint>
 namespace GW::Runtime {
-inline constexpr size_t ExportCount = 574;
-inline constexpr uint64_t Schema = 0x7898841006dd0033ULL;
-inline constexpr uint32_t AbiVersion = 0x040D0200u;
+inline constexpr size_t ExportCount = 578;
+inline constexpr uint64_t Schema = 0xb6ad5796d191e095ULL;
+inline constexpr uint32_t AbiVersion = 0x040D0500u;
 enum class Export : size_t {
 GW_GetAccountContext,
 GW_GetAgentContext,
@@ -398,12 +398,16 @@ GW_Render_SetGlesResetCallback,
 GW_Render_GetGlesResetCallback,
 GW_Render_SetFrameCallback,
 GW_Render_GetFrameCallback,
+GW_Render_SetGrObjectReleasedCallback,
+GW_Render_GetGrObjectReleasedCallback,
 GW_Render_GetIsFullscreen,
 GW_Render_SetFog,
 GW_Render_GetWindowHandle,
 GW_Render_GetDevice,
 GW_Render_GetViewportWidth,
 GW_Render_GetViewportHeight,
+GW_Render_GetDx9DrawContext,
+GW_Render_GetGrIdManager,
 GW_SkillbarMgr_RegisterDecodeTemplateHeaderCallback,
 GW_SkillbarMgr_RegisterGetAccountTemplateDataCallback,
 GW_SkillbarMgr_RegisterUpdateTemplateDisplayCallback,
@@ -974,12 +978,16 @@ inline constexpr const char* ExportNames[ExportCount] = {
 "GW_Render_GetGlesResetCallback",
 "GW_Render_SetFrameCallback",
 "GW_Render_GetFrameCallback",
+"GW_Render_SetGrObjectReleasedCallback",
+"GW_Render_GetGrObjectReleasedCallback",
 "GW_Render_GetIsFullscreen",
 "GW_Render_SetFog",
 "GW_Render_GetWindowHandle",
 "GW_Render_GetDevice",
 "GW_Render_GetViewportWidth",
 "GW_Render_GetViewportHeight",
+"GW_Render_GetDx9DrawContext",
+"GW_Render_GetGrIdManager",
 "GW_SkillbarMgr_RegisterDecodeTemplateHeaderCallback",
 "GW_SkillbarMgr_RegisterGetAccountTemplateDataCallback",
 "GW_SkillbarMgr_RegisterUpdateTemplateDisplayCallback",

@@ -1,6 +1,6 @@
 {
-  "abi": "0x040D0200u",
-  "schema": "7898841006dd0033",
+  "abi": "0x040D0500u",
+  "schema": "b6ad5796d191e095",
   "validation_export": "GWCA_ValidateApi",
   "exports": [
     {
@@ -2356,6 +2356,18 @@
       "header": "GWCA/Managers/RenderMgr.h"
     },
     {
+      "name": "GW_Render_SetGrObjectReleasedCallback",
+      "signature": "void __cdecl GW_Render_SetGrObjectReleasedCallback(GrObjectReleasedCallback callback) noexcept",
+      "guards": [],
+      "header": "GWCA/Managers/RenderMgr.h"
+    },
+    {
+      "name": "GW_Render_GetGrObjectReleasedCallback",
+      "signature": "GrObjectReleasedCallback __cdecl GW_Render_GetGrObjectReleasedCallback() noexcept",
+      "guards": [],
+      "header": "GWCA/Managers/RenderMgr.h"
+    },
+    {
       "name": "GW_Render_GetIsFullscreen",
       "signature": "int __cdecl GW_Render_GetIsFullscreen() noexcept",
       "guards": [],
@@ -2388,6 +2400,18 @@
     {
       "name": "GW_Render_GetViewportHeight",
       "signature": "uint32_t __cdecl GW_Render_GetViewportHeight() noexcept",
+      "guards": [],
+      "header": "GWCA/Managers/RenderMgr.h"
+    },
+    {
+      "name": "GW_Render_GetDx9DrawContext",
+      "signature": "Dx9DrawContext* __cdecl GW_Render_GetDx9DrawContext() noexcept",
+      "guards": [],
+      "header": "GWCA/Managers/RenderMgr.h"
+    },
+    {
+      "name": "GW_Render_GetGrIdManager",
+      "signature": "GrIdManager* __cdecl GW_Render_GetGrIdManager(GrObjectType type) noexcept",
       "guards": [],
       "header": "GWCA/Managers/RenderMgr.h"
     },

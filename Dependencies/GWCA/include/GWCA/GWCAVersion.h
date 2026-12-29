@@ -2,9 +2,9 @@
 
 #define GWCA_VERSION_MAJOR 4
 #define GWCA_VERSION_MINOR 13
-#define GWCA_VERSION_PATCH 2
+#define GWCA_VERSION_PATCH 5
 #define GWCA_VERSION_BUILD 0
-#define GWCA_VERSION "4.13.2.0"
+#define GWCA_VERSION "4.13.5.0"
 
 namespace GWCA {
     constexpr int VersionMajor = GWCA_VERSION_MAJOR;

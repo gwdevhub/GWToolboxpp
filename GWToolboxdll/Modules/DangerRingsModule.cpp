@@ -170,7 +170,6 @@ void DangerRingsModule::DrawInWorld(IDirect3DDevice9* device)
     }
     if (pending_draws.empty()) return;
 
-    const D3DStateGuard state_guard(device);
     if (!EnsureDottedAlphaPixelShader(device)) return;
     // Static depth keeps walls/props occluding overlays; agents draw later in GW's pass.
     if (GameWorldCompositor::SetupPipeline(device, true, render_max_distance, fog_factor)) {
