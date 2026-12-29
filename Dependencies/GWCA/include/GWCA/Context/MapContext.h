@@ -390,14 +390,14 @@ namespace GW {
         /* +h0020 */ float far_distance; // the dome's radius
         /* +h0024 */ uint32_t haze_scale_constant; // "skyHazeScale"
         /* +h0028 */ uint32_t initialised;
-        /* +h002C */ uint32_t sky_draw; // handle of pass 1
-        /* +h0030 */ uint32_t overlay_draw; // handle of pass 2
+        /* +h002C */ ObjectHandle* sky_draw; // GrModel of pass 1
+        /* +h0030 */ ObjectHandle* overlay_draw; // GrModel of pass 2
         /* +h0034 */ uint32_t pixel_shaders[4];
         /* +h0044 */ uint32_t placeholder_texture;
         /* +h0048 */ uint32_t h0048[9]; // the loaded texture cache
         /* +h006C */ float cloud_scroll[2]; // current offsets, wrapped at 2 pi
         /* +h0074 */ Array<MapSkySelection> selection; // at most two
-        /* +h0084 */ uint32_t sun_sprite_draw;
+        /* +h0084 */ ObjectHandle* sun_sprite_draw; // GrModel of the sun sprite, a billboard opposite the scene light (FUN_0071e320); null when the map has none
         /* +h0088 */ uint32_t use_shaders;
         /* +h008C */ uint32_t vertex_shaders[2];
     };

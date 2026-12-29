@@ -823,14 +823,17 @@ namespace {
                     auto hidden_layer = false;
                     if (drawing_world) {
                         const auto game_sky = !state.writes_depth && !map_part && MapModels::CurrentDrawIsSky(frame_camera.eye);
-                        const auto canopy = game_sky && state.blends && GameSky::ObserveSkyLayer(device);
+                        const auto game_sun = game_sky && MapModels::CurrentDrawIsSkySun();
+                        const auto canopy = game_sky && !game_sun && state.blends && GameSky::ObserveSkyLayer(device);
                         // Custom clouds stand in for the map's own, so they hide them the same way the setting does.
                         const auto hides_map_clouds = !environment_settings.map_clouds || environment_settings.clouds;
-                        const auto kept_sky_layer = game_sky && state.blends && (canopy ? environment_settings.map_canopy : !hides_map_clouds);
-                        hidden_layer = game_sky && state.blends && !kept_sky_layer;
-                        clear_map_clouds = game_sky && !state.blends && hides_map_clouds && EnsureClearTexture(device);
-                        // Our clouds go under the map's kept layers, and otherwise after the last draw of the game's sky.
-                        if (!sky_drawn && (kept_sky_layer || (!game_sky && game_sky_drawn))) DrawSkyAfterGameSky(device);
+                        // The map's sun stays where the map set it, so it gives way to our sun and moon.
+                        const auto hides_game_sun = game_sky_tinted && (environment.night > 0.f || environment_settings.sun_and_moon);
+                        const auto kept_sky_layer = game_sky && state.blends && (game_sun ? !hides_game_sun : canopy ? environment_settings.map_canopy : !hides_map_clouds);
+                        hidden_layer = game_sky && (game_sun ? hides_game_sun : state.blends && !kept_sky_layer);
+                        clear_map_clouds = game_sky && !game_sun && !state.blends && hides_map_clouds && EnsureClearTexture(device);
+                        // Our clouds go under the map's kept cloud layers, and otherwise after the last draw of the game's sky, so over its sun.
+                        if (!sky_drawn && ((kept_sky_layer && !game_sun) || (!game_sky && game_sky_drawn))) DrawSkyAfterGameSky(device);
                         game_sky_drawn = game_sky_drawn || game_sky;
                     }
                     skip = SunShadows::HidesNativeShadow(state) || hidden_layer;

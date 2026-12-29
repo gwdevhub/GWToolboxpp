@@ -194,6 +194,7 @@ namespace GW {
     enum class GrModelLayer : uint32_t {
         AgentMarker = 2, // AvSelect's target cursor and AvChar's ghosts; footprint decals are drawn here too
         Props = 3,       // PrProp.cpp's map props
+        Sky = 4,         // EnvSky.cpp's dome, its overlay and sun sprite, and the tiled cloud layer
         Interface = 6,   // the UI's 3D models, such as item images
         ZoneScenery = 8, // ZnZonePop.cpp's zone models and the ground clutter clusters
     };

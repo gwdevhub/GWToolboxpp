@@ -52,6 +52,8 @@ namespace EnvironmentAndLighting::MapModels {
     // Settled once per map part, from its texture file, and kept for its later draws.
     [[nodiscard]] bool CurrentDrawHasLamps(IDirect3DDevice9* device, IDirect3DPixelShader9* shader);
     [[nodiscard]] bool CurrentDrawIsSky(const Vector3& scene_eye);
+    // The sky's sun sprite, which some maps have among the layers drawn with the sky.
+    [[nodiscard]] bool CurrentDrawIsSkySun();
     [[nodiscard]] bool CurrentCloth(IDirect3DDevice9* device, const DrawSetup& state, const DrawBatch& batch, Vector3* center, bool* worn);
     bool ReadEffectPart(const EffectPart& part, uint32_t* color, Vector3* center, float* radius);
     void CollectGlows(const Vector3& eye, float reach, std::vector<Glow>* out);

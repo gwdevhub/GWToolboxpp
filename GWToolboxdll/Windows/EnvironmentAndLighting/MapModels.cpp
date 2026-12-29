@@ -278,6 +278,7 @@ namespace {
     std::vector<const GW::GrGeosetData*> released_meshes;
     std::vector<const GW::GrTextureData*> released_textures;
     std::vector<uint32_t> overlay_models;
+    uint32_t sky_sun_model = 0;
     std::atomic<bool> objects_released = false;
 
     // Models and geosets die by the thousand on a map change, so they wait here and leave the caches in one pass at the next draw.
@@ -1351,7 +1352,10 @@ namespace EnvironmentAndLighting::MapModels {
     void BeginFrame(const GW::Constants::MapID next_map)
     {
         overlay_models.clear();
+        sky_sun_model = 0;
         if (const auto map = GW::GetMapContext(); map && GW::Map::GetIsMapLoaded() && !GW::UI::IsLoadingScreenShown()) {
+            const auto sun = map->environment ? map->environment->sky.sun_sprite_draw : nullptr;
+            if (sun && sun->key == GW::ObjectHandleKey::GrModel && sun->object) sky_sun_model = static_cast<const GW::GrModel*>(sun->object)->id;
             for (auto overlay = map->overlays.Get()->Next(); overlay; overlay = overlay->link.Next()) {
                 const auto handle = overlay->model;
                 if (overlay->flags & GW::MapOverlay::Hidden || !handle || handle->key != GW::ObjectHandleKey::GrModel || !handle->object) continue;
@@ -1522,6 +1526,12 @@ namespace EnvironmentAndLighting::MapModels {
             BindLamps(CurrentCommand(GW::GrDrawCommandType::Geoset), drawn_part.geometry, drawn_part.submesh, *map);
         }
         return true;
+    }
+
+    bool CurrentDrawIsSkySun()
+    {
+        const auto command = sky_sun_model ? CurrentCommand(GW::GrDrawCommandType::Geoset) : nullptr;
+        return command && command->model_id == sky_sun_model;
     }
 
     bool CurrentDrawIsSky(const Vector3& scene_eye)
