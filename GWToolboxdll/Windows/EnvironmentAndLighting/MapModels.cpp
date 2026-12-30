@@ -150,7 +150,7 @@ namespace {
         const GW::GrGeosetData* source = nullptr;
         std::vector<SkinnedPart> parts;
         uint32_t bones = 0;
-        bool glows = false, texture_pending = false;
+        bool glows = false, texture_pending = false, cutout_released = false;
         float cutout_reference = 0.f;
         GlowPart glow;
         GwTexture cutout;
@@ -187,7 +187,6 @@ namespace {
     std::vector<size_t> lamp_geometries;
     std::unordered_map<const GW::GrTextureData*, IDirect3DTexture9*> blit_copies;
     // Submeshes point into a copy's node, so a copy whose texture died is set aside until the casters are cleared.
-    std::vector<decltype(blit_copies)::node_type> retired_blit_copies;
     std::unordered_map<uint32_t, MapModels::FlameSource> flame_shapes;
     std::unordered_map<uint32_t, uint32_t> agent_posed_frame;
     struct PosedPart {
@@ -386,8 +385,6 @@ namespace {
         lamp_geometries.clear();
         for (auto& [key, copy] : blit_copies) ReleaseObject(copy);
         blit_copies.clear();
-        for (auto& retired : retired_blit_copies) ReleaseObject(retired.mapped());
-        retired_blit_copies.clear();
         agent_posed_frame.clear();
         posed_agents.clear();
         posed_agents_frame = 0;
@@ -1178,7 +1175,8 @@ namespace {
         const auto geoset = LiveObject<GW::GrGeoset>(geoset_registry, id, GW::GrObjectType::Geoset);
         const auto source = geoset ? geoset->data : nullptr;
         if (const auto built = agent_meshes.find(id); built != agent_meshes.end() && built->second.source == source) {
-            if (built->second.texture_pending && frame % kTextureRetryFrames == 0) ResolveAgentTextures(device, agent, id, &built->second);
+            const auto retry = built->second.texture_pending && frame % kTextureRetryFrames == 0;
+            if (std::exchange(built->second.cutout_released, false) || retry) ResolveAgentTextures(device, agent, id, &built->second);
             return &built->second;
         }
         if (full || !source) return nullptr;
@@ -1466,7 +1464,16 @@ namespace EnvironmentAndLighting::MapModels {
             textures.swap(released_textures);
         }
         for (const auto texture : textures) {
-            if (auto copy = blit_copies.extract(texture)) retired_blit_copies.push_back(std::move(copy));
+            const auto copy = blit_copies.find(texture);
+            if (copy == blit_copies.end()) continue;
+            for (auto& mesh : agent_meshes | std::views::values) {
+                if (mesh.cutout.get() != &copy->second) continue;
+                mesh.cutout.reset();
+                mesh.cutout_released = true;
+                for (auto& part : mesh.parts) part.submesh.cutout.reset();
+            }
+            ReleaseObject(copy->second);
+            blit_copies.erase(copy);
         }
         for (const auto mesh : meshes) {
             submesh_by_data.erase(mesh);
