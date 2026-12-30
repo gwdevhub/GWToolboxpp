@@ -7,8 +7,10 @@ section: meta
 Previous releases are available on Github as dll files. There is no support for older releases. If you are looking for
 the latest version, go to the [Home Page](./) instead.
 
-## Version 8.35
+## Version 8.36
 * [Fix] GWToolbox no longer requires a CPU with AVX2: 8.35 failed to start on Parallels on Apple Silicon Macs and on older processors.
+
+## Version 8.35
 * [Fix] Effects Monitor: fixed a crash when an effect landed on you after you cast spirits, with **Track nearby spirit timers** on and no other effects on you at the time.
 * [New] [Weather](/docs/weather/): **Hide the game's own rain and snow** hides the rain and snow of maps that have their own, such as towns during Wintersday, while a weather condition is showing.
 * [Minor] FPS Fix, which lifted the game's 90 FPS cap, is now only in debug builds.
