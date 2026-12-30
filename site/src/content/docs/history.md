@@ -8,6 +8,7 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.36
+* [Fix] Fixed Guild Wars crashing on exit when GWToolbox was running.
 * [Fix] [Environment and Lighting](/docs/environment_and_lighting/): when the effects can't run, the window now says why instead of "Waiting for a map to load", and a **Log** section records error codes you can copy when asking for help.
 * [Minor] Settings that draw in the game world now say when the graphics device refuses something, with a **Compositor log** you can copy.
 * [Perf] Icons and textures the toolbox reads from the game's data are freed once nothing has used them for a while, instead of staying in memory until the toolbox closes.

@@ -1299,8 +1299,6 @@ void GWToolbox::UpdateTerminating(float delta_f, bool panicking)
 
     DetachRenderCallback();
     DetachGameLoopCallback();
-    if (OnUiRoot_UICallback_Func) GW::Hook::RemoveHook(OnUiRoot_UICallback_Func);
-
     GW::DisableHooks();
 
     gwtoolbox_state = GWToolboxState::Terminated;
