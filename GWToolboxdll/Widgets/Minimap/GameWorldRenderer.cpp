@@ -616,12 +616,7 @@ void GameWorldRenderer::DrawSettings()
     ImGui::ShowHelp("Draw overlays beneath the in-game UI (menus, party window, etc.) instead of on top.\n"
                     "Experimental: hooks GW's UI render pass. Turn off to restore the original on-top drawing.");
     if (render_under_ui) {
-        if (GameWorldCompositor::HasFailed())
-            ImGui::TextColored(red, "  under-UI hook FAILED to install - drawing on top.");
-        else if (GameWorldCompositor::IsActive())
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(Colors::Green()), "  under-UI hook active.");
-        else
-            ImGui::TextDisabled("  under-UI hook: not installed yet.");
+        GameWorldCompositor::DrawStatus();
     }
 
     ImGui::Checkbox("Occlude behind terrain", &occlude_behind_terrain);

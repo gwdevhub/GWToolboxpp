@@ -191,9 +191,9 @@ namespace {
         constexpr D3DVERTEXELEMENT9 decl[] = {
             {0, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0}, {0, 12, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0}, {0, 16, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0}, D3DDECL_END()
         };
-        if (!ring_decl && device->CreateVertexDeclaration(decl, &ring_decl) != D3D_OK) return false;
-        if (!ring_vs && device->CreateVertexShader(reinterpret_cast<const DWORD*>(&loot_beacon_ring_vs), &ring_vs) != D3D_OK) return false;
-        if (!ring_ps && device->CreatePixelShader(reinterpret_cast<const DWORD*>(&loot_beacon_ring_ps), &ring_ps) != D3D_OK) return false;
+        if (!ring_decl && !GameWorldCompositor::GetLog().Check(device->CreateVertexDeclaration(decl, &ring_decl), "the loot beacon vertex layout")) return false;
+        if (!ring_vs && !GameWorldCompositor::GetLog().Check(device->CreateVertexShader(reinterpret_cast<const DWORD*>(&loot_beacon_ring_vs), &ring_vs), "the loot beacon vertex shader")) return false;
+        if (!ring_ps && !GameWorldCompositor::GetLog().Check(device->CreatePixelShader(reinterpret_cast<const DWORD*>(&loot_beacon_ring_ps), &ring_ps), "the loot beacon pixel shader")) return false;
         return true;
     }
 
@@ -646,12 +646,7 @@ void LootBeaconsModule::SaveSettings(SettingsDoc& doc)
 void LootBeaconsModule::DrawSettingsInternal()
 {
     const auto red = ImGui::ColorConvertU32ToFloat4(Colors::Red());
-    if (GameWorldCompositor::HasFailed())
-        ImGui::TextColored(red, "In-world compositor FAILED to install.");
-    else if (GameWorldCompositor::IsActive())
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(Colors::Green()), "In-world compositor active.");
-    else
-        ImGui::TextDisabled("In-world compositor: not installed yet.");
+    GameWorldCompositor::DrawStatus();
 
     ImGui::TextUnformatted("Beacon by gold value");
     ImGui::ShowHelp(

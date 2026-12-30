@@ -1045,17 +1045,17 @@ namespace {
         constexpr D3DVERTEXELEMENT9 decl[] = {
             {0, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0}, {0, 12, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0}, {0, 16, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0}, D3DDECL_END()
         };
-        if (!weather_decl && device->CreateVertexDeclaration(decl, &weather_decl) != D3D_OK) return false;
-        if (!weather_vs && device->CreateVertexShader(reinterpret_cast<const DWORD*>(&weather_billboard_vs), &weather_vs) != D3D_OK) return false;
-        if (!weather_ps && device->CreatePixelShader(reinterpret_cast<const DWORD*>(&weather_billboard_ps), &weather_ps) != D3D_OK) return false;
+        if (!weather_decl && !GameWorldCompositor::GetLog().Check(device->CreateVertexDeclaration(decl, &weather_decl), "the weather vertex layout")) return false;
+        if (!weather_vs && !GameWorldCompositor::GetLog().Check(device->CreateVertexShader(reinterpret_cast<const DWORD*>(&weather_billboard_vs), &weather_vs), "the weather vertex shader")) return false;
+        if (!weather_ps && !GameWorldCompositor::GetLog().Check(device->CreatePixelShader(reinterpret_cast<const DWORD*>(&weather_billboard_ps), &weather_ps), "the weather pixel shader")) return false;
 
         constexpr D3DVERTEXELEMENT9 inst_decl[] = {{0, 0, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0}, {0, 8, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0},
                                                    {1, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 1}, {1, 12, D3DDECLTYPE_FLOAT1, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 2}, D3DDECL_END()};
-        if (!weather_inst_decl && device->CreateVertexDeclaration(inst_decl, &weather_inst_decl) != D3D_OK) return false;
-        if (!weather_inst_vs && device->CreateVertexShader(reinterpret_cast<const DWORD*>(&weather_instanced_vs), &weather_inst_vs) != D3D_OK) return false;
+        if (!weather_inst_decl && !GameWorldCompositor::GetLog().Check(device->CreateVertexDeclaration(inst_decl, &weather_inst_decl), "the weather instance layout")) return false;
+        if (!weather_inst_vs && !GameWorldCompositor::GetLog().Check(device->CreateVertexShader(reinterpret_cast<const DWORD*>(&weather_instanced_vs), &weather_inst_vs), "the weather instance shader")) return false;
         if (!quad_geom_vb) {
             constexpr GeomVert quad[4] = {{-1.f, -1.f, 0.f, 1.f}, {1.f, -1.f, 1.f, 1.f}, {1.f, 1.f, 1.f, 0.f}, {-1.f, 1.f, 0.f, 0.f}};
-            if (device->CreateVertexBuffer(sizeof(quad), D3DUSAGE_WRITEONLY, 0, D3DPOOL_MANAGED, &quad_geom_vb, nullptr) != D3D_OK) return false;
+            if (!GameWorldCompositor::GetLog().Check(device->CreateVertexBuffer(sizeof(quad), D3DUSAGE_WRITEONLY, 0, D3DPOOL_MANAGED, &quad_geom_vb, nullptr), "the weather quad")) return false;
             void* mem = nullptr;
             if (quad_geom_vb->Lock(0, 0, &mem, 0) != D3D_OK || !mem) return false;
             memcpy(mem, quad, sizeof(quad));
@@ -1070,7 +1070,7 @@ namespace {
     {
         if (cloud_tex) return true;
         constexpr int N = 64;
-        if (device->CreateTexture(N, N, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &cloud_tex, nullptr) != D3D_OK) {
+        if (!GameWorldCompositor::GetLog().Check(device->CreateTexture(N, N, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &cloud_tex, nullptr), "the weather cloud texture")) {
             cloud_tex = nullptr;
             return false;
         }
@@ -1541,12 +1541,7 @@ void WeatherModule::DrawSettings()
 {
     const auto red = ImGui::ColorConvertU32ToFloat4(Colors::Red());
     const auto green = ImGui::ColorConvertU32ToFloat4(Colors::Green());
-    if (GameWorldCompositor::HasFailed())
-        ImGui::TextColored(red, "  in-world compositor FAILED to install.");
-    else if (GameWorldCompositor::IsActive())
-        ImGui::TextColored(green, "  in-world compositor active.");
-    else
-        ImGui::TextDisabled("  in-world compositor: not installed yet.");
+    GameWorldCompositor::DrawStatus();
 
     // Info: the current map's climate, and which condition(s) are currently being shown.
     if (const GW::AreaInfo* info = GW::Map::GetCurrentMapInfo())

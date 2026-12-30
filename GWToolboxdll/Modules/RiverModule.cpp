@@ -390,7 +390,7 @@ namespace {
                 mesh_vb = nullptr;
             }
             const size_t c = needed + needed / 2; // headroom so small edits don't reallocate every frame
-            if (device->CreateVertexBuffer(static_cast<UINT>(c * sizeof(LavaVertex)), D3DUSAGE_WRITEONLY, 0, D3DPOOL_MANAGED, &mesh_vb, nullptr) != D3D_OK) {
+            if (!GameWorldCompositor::GetLog().Check(device->CreateVertexBuffer(static_cast<UINT>(c * sizeof(LavaVertex)), D3DUSAGE_WRITEONLY, 0, D3DPOOL_MANAGED, &mesh_vb, nullptr), "the river mesh")) {
                 mesh_cap = 0;
                 return false;
             }
@@ -409,9 +409,9 @@ namespace {
         constexpr D3DVERTEXELEMENT9 decl[] = {
             {0, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0}, {0, 12, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0}, {0, 16, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0}, D3DDECL_END()
         };
-        if (!lava_decl && device->CreateVertexDeclaration(decl, &lava_decl) != D3D_OK) return false;
-        if (!lava_vs && device->CreateVertexShader(reinterpret_cast<const DWORD*>(&river_vs), &lava_vs) != D3D_OK) return false;
-        if (!lava_ps && device->CreatePixelShader(reinterpret_cast<const DWORD*>(&river_ps), &lava_ps) != D3D_OK) return false;
+        if (!lava_decl && !GameWorldCompositor::GetLog().Check(device->CreateVertexDeclaration(decl, &lava_decl), "the river vertex layout")) return false;
+        if (!lava_vs && !GameWorldCompositor::GetLog().Check(device->CreateVertexShader(reinterpret_cast<const DWORD*>(&river_vs), &lava_vs), "the river vertex shader")) return false;
+        if (!lava_ps && !GameWorldCompositor::GetLog().Check(device->CreatePixelShader(reinterpret_cast<const DWORD*>(&river_ps), &lava_ps), "the river pixel shader")) return false;
         return true;
     }
 } // namespace
@@ -512,12 +512,7 @@ void RiverModule::DrawSettings()
     const auto red = ImGui::ColorConvertU32ToFloat4(Colors::Red());
     const auto green = ImGui::ColorConvertU32ToFloat4(Colors::Green());
     ImGui::TextColored(red, "Warning: This is a beta feature.");
-    if (GameWorldCompositor::HasFailed())
-        ImGui::TextColored(red, "  in-world compositor FAILED to install.");
-    else if (GameWorldCompositor::IsActive())
-        ImGui::TextColored(green, "  in-world compositor active.");
-    else
-        ImGui::TextDisabled("  in-world compositor: not installed yet.");
+    GameWorldCompositor::DrawStatus();
 
     ImGui::TextUnformatted("Textures");
     ImGui::ShowHelp("The in-game lava textures (plus the water sheet). Pick one for a uniform surface, or several\nto mix them across the map in ~1024-unit patches. Nothing selected = nothing drawn.");

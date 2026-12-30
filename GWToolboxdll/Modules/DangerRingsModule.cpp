@@ -55,7 +55,7 @@ namespace {
     bool EnsureDottedAlphaPixelShader(IDirect3DDevice9* device)
     {
         if (dotted_alpha_ps) return true;
-        return device->CreatePixelShader(reinterpret_cast<const DWORD*>(&game_world_renderer_dotted_alpha_ps), &dotted_alpha_ps) == D3D_OK;
+        return GameWorldCompositor::GetLog().Check(device->CreatePixelShader(reinterpret_cast<const DWORD*>(&game_world_renderer_dotted_alpha_ps), &dotted_alpha_ps), "the danger ring pixel shader");
     }
 
     int RingSegments(const float radius)
@@ -224,13 +224,7 @@ void DangerRingsModule::LoadSettings(SettingsDoc& doc, ToolboxIni* legacy)
 
 void DangerRingsModule::DrawSettingsInternal()
 {
-    const auto red = ImGui::ColorConvertU32ToFloat4(Colors::Red());
-    if (GameWorldCompositor::HasFailed())
-        ImGui::TextColored(red, "In-world compositor FAILED to install.");
-    else if (GameWorldCompositor::IsActive())
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(Colors::Green()), "In-world compositor active.");
-    else
-        ImGui::TextDisabled("In-world compositor: not installed yet.");
+    GameWorldCompositor::DrawStatus();
 
     ImGui::TextDisabled("Occlusion behind terrain follows the \"In-game rendering\" module's setting.");
     ImGui::DragFloat("Maximum render distance", &render_max_distance, 5.f, 10.f, 100000.f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
