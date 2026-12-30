@@ -49,6 +49,7 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
+      actions: write
     env:
       HAS_CERTUM_CREDENTIALS: ${{ secrets.CERTUM_OTP_URI != '' && secrets.CERTUM_USERID != '' && secrets.CERTUM_CERT_SHA1 != '' }}
 
@@ -241,3 +242,8 @@ jobs:
           "$BIN_DIR/GWToolbox.pdb.gz" \
           "$BIN_DIR/GWToolbox.AppImage" \
           "$BIN_DIR/GWToolbox.debug.gz"
+
+        # A release made with GITHUB_TOKEN starts no workflows; a dispatch is the exception, so the site picks up the new download.
+        if [ "$GITHUB_REF" = 'refs/heads/master' ]; then
+          gh workflow run site-deploy.yml --ref master
+        fi
