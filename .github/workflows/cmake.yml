@@ -218,6 +218,7 @@ jobs:
         if [ ! -s release_notes.md ]; then
           printf 'GWToolbox++ %s\n\nSee https://gwtoolbox.com/history for details.\n' "$VERSION" > release_notes.md
         fi
+        sed -i 's#](/#](https://www.gwtoolbox.com/#g' release_notes.md
 
         git config user.name "GitHub Actions"
         git config user.email "actions@github.com"
