@@ -125,10 +125,10 @@ namespace {
 
     ImRect controls_window_rect = {0, 0, 0, 0};
 
-    IDirect3DTexture9** quest_icon_texture = nullptr;
-    IDirect3DTexture9** player_icon_texture = nullptr;
-    IDirect3DTexture9** portal_icon_texture = nullptr;
-    IDirect3DTexture9** zaishen_coin_texture = nullptr;
+    GwTexture quest_icon_texture = nullptr;
+    GwTexture player_icon_texture = nullptr;
+    GwTexture portal_icon_texture = nullptr;
+    GwTexture zaishen_coin_texture = nullptr;
 
     WorldMapWidget::Settings settings;
 
@@ -843,7 +843,7 @@ void WorldMapWidget::Initialize()
     memset(show_elite_capture_locations, true, sizeof(show_elite_capture_locations));
     quest_icon_texture = GwDatModule::LoadTextureFromFileId(0x1b4d5);
     player_icon_texture = GwDatModule::LoadTextureFromFileId(0x5d3b);
-    portal_icon_texture = GwDatModule::LoadTextureFromFileId(0x246c); // IDirect3DTexture9**
+    portal_icon_texture = GwDatModule::LoadTextureFromFileId(0x246c);
     zaishen_coin_texture = GwDatModule::LoadTextureFromFileId(0x55778);
 
     uintptr_t address = GW::Scanner::Find("\x8b\x45\xfc\xf7\x40\x10\x00\x00\x01\x00", "xxxxxxxxxx", 0xa);

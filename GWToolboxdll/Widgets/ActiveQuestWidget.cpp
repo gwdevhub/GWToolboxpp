@@ -36,7 +36,7 @@ namespace {
     GW::Constants::QuestID active_quest_id = GW::Constants::QuestID::None;
     GuiUtils::EncString active_quest_name;
     std::vector<QuestObjective> active_quest_objectives; // (index, objective, completed)
-    IDirect3DTexture9** p_quest_marker_texture;
+    GwTexture p_quest_marker_texture;
     bool force_update = false;
 
     void SetForceUpdate(GW::HookStatus*, GW::UI::UIMessage,void*,void*) {

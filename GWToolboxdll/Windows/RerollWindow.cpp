@@ -42,7 +42,7 @@ namespace {
     RerollWindow::Settings settings;
 
     // GW file 0x5e700: 256x64 sprite sheet with 4x64px icons: none, reforged, dhuum's covenant, melandru's accord
-    IDirect3DTexture9** covenant_sprite = nullptr;
+    GwTexture covenant_sprite = nullptr;
 
     bool check_available_chars = true;
 

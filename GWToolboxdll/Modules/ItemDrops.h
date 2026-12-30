@@ -102,7 +102,7 @@ public:
         const std::wstring toCSV();
         static const wchar_t* GetCSVHeader();
         GuiUtils::EncString* GetItemName();
-        IDirect3DTexture9** GetIcon();
+        GwTexture GetIcon();
     };
 
     std::vector<PendingDrop*>& GetDropHistory();

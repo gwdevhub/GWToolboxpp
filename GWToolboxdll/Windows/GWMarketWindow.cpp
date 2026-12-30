@@ -78,7 +78,7 @@ namespace {
         }
     }
 
-    IDirect3DTexture9** GetCurrencyImage(Currency currency)
+    GwTexture GetCurrencyImage(Currency currency)
     {
         switch (currency) {
             case Currency::Platinum:
@@ -1342,7 +1342,7 @@ namespace {
         ImGui::SameLine(350);
         if (!item.prices.empty()) {
             const auto& price = item.prices[0];
-            if (auto* texture = GetCurrencyImage(price.type)) {
+            if (const auto texture = GetCurrencyImage(price.type)) {
                 ImGui::Image(*texture, ImVec2(16, 16));
                 ImGui::SameLine();
             }

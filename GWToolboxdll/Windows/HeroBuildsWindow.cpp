@@ -85,7 +85,7 @@ namespace {
 
     // GW file 0x268f6: 2x2 sprite sheet (tick/cross overlays)
     // Bottom-left sprite (col 0, row 1) = semi-transparent cross = "disabled" overlay
-    IDirect3DTexture9** skill_toggle_sprite = nullptr;
+    GwTexture skill_toggle_sprite = nullptr;
 
     std::array<std::string, 8> merc_display_names{};
     std::wstring merc_display_names_player_name{};

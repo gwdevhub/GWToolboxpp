@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ToolboxModule.h>
+#include <Utils/GwTexture.h>
 
 namespace GuiUtils {
     class EncString;
@@ -93,20 +94,20 @@ public:
     static void LoadTexture(IDirect3DTexture9** texture, const std::filesystem::path& path_to_file, const std::string& url, AsyncLoadCallback callback = nullptr);
 
     // Guaranteed to return a pointer, but reference will be null until the texture has been loaded
-    static IDirect3DTexture9** GetProfessionIcon(GW::Constants::Profession p);
+    static GwTexture GetProfessionIcon(GW::Constants::Profession p);
     static bool GetTextureSize(IDirect3DTexture9* texture, ImVec2* out);
     // Guaranteed to return a pointer, but reference will be null until the texture has been loaded
     static IDirect3DTexture9** GetDamagetypeImage(std::string dmg_type);
     // Fetches skill image from gw dat via file_id
-    static IDirect3DTexture9** GetSkillImage(GW::Constants::SkillID skill_id);
-    static IDirect3DTexture9** GetSkillHiResImage(GW::Constants::SkillID skill_id);
+    static GwTexture GetSkillImage(GW::Constants::SkillID skill_id);
+    static GwTexture GetSkillHiResImage(GW::Constants::SkillID skill_id);
     static IDirect3DTexture9** GetSkillImageFromGWW(GW::Constants::SkillID skill_id);
 
     static GuiUtils::EncString* GetSkillName(const GW::Constants::SkillID skill_id);
 
-    static IDirect3DTexture9** GetItemImage(GW::Item* item);
-    static IDirect3DTexture9** GetItemImage(uint32_t model_file_id, uint32_t interaction, const GW::DyeInfo& dye, bool is_female, bool* failed_out = nullptr);
-    static IDirect3DTexture9** GetItemImage(const std::wstring& item_name);
+    static GwTexture GetItemImage(GW::Item* item);
+    static GwTexture GetItemImage(uint32_t model_file_id, uint32_t interaction, const GW::DyeInfo& dye, bool is_female, bool* failed_out = nullptr);
+    static GwTexture GetItemImage(const std::wstring& item_name);
     static bool SaveTextureToFile(IDirect3DTexture9* texture, const std::filesystem::path& file_path);
     static bool SaveBackbufferRectToFile(IDirect3DDevice9* device, const RECT* region, const std::filesystem::path& file_path);
     static IDirect3DTexture9** GetGuildWarsWikiImage(const char* filename, size_t width = 0, bool urlencode_filename = true);

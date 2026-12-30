@@ -27,7 +27,7 @@ namespace {
 
     struct DisplayRow {
         time_t system_time = 0;
-        IDirect3DTexture9** icon = nullptr;
+        GwTexture icon = nullptr;
         std::wstring item_name;
         GW::Constants::MapID map_id = GW::Constants::MapID::None;
         uint32_t quantity = 0;

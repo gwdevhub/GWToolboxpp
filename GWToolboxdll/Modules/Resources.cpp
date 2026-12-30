@@ -204,7 +204,7 @@ namespace {
     constexpr uint32_t reforged_profession_icons_file_id = 387039;
     constexpr std::array reforged_profession_icon_cells = {10u, 9u, 7u, 4u, 5u, 3u, 2u, 0u, 8u, 6u, 1u};
     constexpr uint32_t reforged_profession_icon_size = 64;
-    std::map<std::tuple<GameSettings::ProfessionIconSource, uint32_t>, IDirect3DTexture9**> profession_icons;
+    std::map<std::tuple<GameSettings::ProfessionIconSource, uint32_t>, GwTexture> profession_icons;
     std::unordered_map<GW::Constants::SkillID, IDirect3DTexture9**> skill_images;
     std::unordered_map<std::wstring, IDirect3DTexture9**> item_images;
     std::unordered_map<std::string, IDirect3DTexture9**> guild_wars_wiki_images;
@@ -323,11 +323,6 @@ namespace {
     }
 
 } // namespace
-
-extern "C" __declspec(dllexport) IDirect3DTexture9** __cdecl GetSkillImage(GW::Constants::SkillID skill_id)
-{
-    return Resources::GetSkillImage(skill_id);
-}
 
 Resources::Resources()
 {
@@ -997,7 +992,7 @@ void Resources::Update(float)
     func();
 }
 
-IDirect3DTexture9** Resources::GetProfessionIcon(GW::Constants::Profession p)
+GwTexture Resources::GetProfessionIcon(GW::Constants::Profession p)
 {
     const auto prof_id = std::to_underlying(p);
     const auto source = GameSettings::GetProfessionIconSource();
@@ -1006,13 +1001,13 @@ IDirect3DTexture9** Resources::GetProfessionIcon(GW::Constants::Profession p)
         return profession_icons.at(key);
     }
     if (source == GameSettings::ProfessionIconSource::GuildWarsReforged && prof_id) {
-        const auto texture = GwDatModule::LoadTextureCellFromFileId(reforged_profession_icons_file_id, reforged_profession_icon_cells[prof_id], reforged_profession_icon_size);
+        auto texture = GwDatModule::LoadTextureCellFromFileId(reforged_profession_icons_file_id, reforged_profession_icon_cells[prof_id], reforged_profession_icon_size);
         profession_icons[key] = texture;
         return texture;
     }
     const auto texture = new IDirect3DTexture9*;
     *texture = nullptr;
-    profession_icons[key] = texture;
+    profession_icons[key] = UnownedTexture(texture);
     if (profession_icon_urls[prof_id][0]) {
         const auto path = GetPath(PROF_ICONS_PATH);
         EnsureFolderExists(path);
@@ -1026,7 +1021,7 @@ IDirect3DTexture9** Resources::GetProfessionIcon(GW::Constants::Profession p)
             }
         });
     }
-    return texture;
+    return UnownedTexture(texture);
 }
 
 bool Resources::GetTextureSize(IDirect3DTexture9* texture, ImVec2* out)
@@ -1154,15 +1149,15 @@ std::filesystem::path Resources::GetExePath()
     return std::filesystem::path(buffer);
 }
 
-IDirect3DTexture9** Resources::GetSkillImage(GW::Constants::SkillID skill_id)
+GwTexture Resources::GetSkillImage(GW::Constants::SkillID skill_id)
 {
     const auto skill = GW::SkillbarMgr::GetSkillConstantData(skill_id);
-    return skill && skill->icon_file_id ? GwDatModule::LoadTextureFromFileId(skill->icon_file_id) : &empty_texture_ptr;
+    return skill && skill->icon_file_id ? GwDatModule::LoadTextureFromFileId(skill->icon_file_id) : UnownedTexture(&empty_texture_ptr);
 }
-IDirect3DTexture9** Resources::GetSkillHiResImage(GW::Constants::SkillID skill_id)
+GwTexture Resources::GetSkillHiResImage(GW::Constants::SkillID skill_id)
 {
     const auto skill = GW::SkillbarMgr::GetSkillConstantData(skill_id);
-    return skill && skill->icon_file_id_hi_res ? GwDatModule::LoadTextureFromFileId(skill->icon_file_id_hi_res) : &empty_texture_ptr;
+    return skill && skill->icon_file_id_hi_res ? GwDatModule::LoadTextureFromFileId(skill->icon_file_id_hi_res) : UnownedTexture(&empty_texture_ptr);
 }
 
 IDirect3DTexture9** Resources::GetSkillImageFromGWW(GW::Constants::SkillID skill_id)
@@ -1398,7 +1393,7 @@ GuiUtils::EncString* Resources::DecodeStringId(const uint32_t enc_str_id, GW::Co
     return raw;
 }
 
-IDirect3DTexture9** Resources::GetItemImage(uint32_t model_file_id, uint32_t interaction, const GW::DyeInfo& dye, bool is_female, bool* failed_out)
+GwTexture Resources::GetItemImage(uint32_t model_file_id, uint32_t interaction, const GW::DyeInfo& dye, bool is_female, bool* failed_out)
 {
     if (failed_out)
         *failed_out = false;
@@ -1410,7 +1405,7 @@ IDirect3DTexture9** Resources::GetItemImage(uint32_t model_file_id, uint32_t int
         if (model_file_info) {
             const size_t slots_to_try[] = {10u, is_female ? 5u : 0u};
             static IDirect3DTexture9* null_tex = nullptr;
-            IDirect3DTexture9** result = &null_tex;
+            auto result = UnownedTexture(&null_tex);
             for (const size_t i : slots_to_try) {
                 const uint32_t slot_id = model_file_info->file_ids[i];
                 if (!slot_id)
@@ -1429,7 +1424,7 @@ IDirect3DTexture9** Resources::GetItemImage(uint32_t model_file_id, uint32_t int
     return GwDatModule::LoadItemImage(model_file_id, dye, failed_out);
 }
 
-IDirect3DTexture9** Resources::GetItemImage(GW::Item* item)
+GwTexture Resources::GetItemImage(GW::Item* item)
 {
     if (!(item && item->model_file_id))
         return nullptr;
@@ -1438,13 +1433,13 @@ IDirect3DTexture9** Resources::GetItemImage(GW::Item* item)
     return GetItemImage(item->model_file_id, item->interaction, item->dye, is_female);
 }
 
-IDirect3DTexture9** Resources::GetItemImage(const std::wstring& item_name)
+GwTexture Resources::GetItemImage(const std::wstring& item_name)
 {
     if (item_name.empty()) {
         return nullptr;
     }
     if (item_images.contains(item_name)) {
-        return item_images.at(item_name);
+        return UnownedTexture(item_images.at(item_name));
     }
     const auto callback = [item_name](const bool success, const std::wstring& error) {
         if (!success) {
@@ -1464,7 +1459,7 @@ IDirect3DTexture9** Resources::GetItemImage(const std::wstring& item_name)
     swprintf(path_to_file, _countof(path_to_file), L"%ls\\%ls.png", path.c_str(), item_name.c_str());
     if (std::filesystem::exists(path_to_file)) {
         LoadTexture(texture, path_to_file, callback);
-        return texture;
+        return UnownedTexture(texture);
     }
 
     // No local file found; download from wiki via searching by the item name; the wiki will usually return a 302 redirect if its an exact item match
@@ -1513,7 +1508,7 @@ IDirect3DTexture9** Resources::GetItemImage(const std::wstring& item_name)
         }
         LoadTexture(texture, path_to_file, url, callback);
     });
-    return texture;
+    return UnownedTexture(texture);
 }
 
 bool Resources::SaveTextureToFile(IDirect3DTexture9* texture, const std::filesystem::path& file_path)

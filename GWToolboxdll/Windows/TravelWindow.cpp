@@ -236,7 +236,7 @@ namespace {
 
     bool to_minimize = false;
 
-    IDirect3DTexture9** scroll_texture = nullptr;
+    GwTexture scroll_texture = nullptr;
 
     void OnUIMessage(GW::HookStatus* status, const GW::UI::UIMessage message_id, void* wparam, void*)
     {

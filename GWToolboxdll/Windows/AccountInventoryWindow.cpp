@@ -246,7 +246,7 @@ namespace {
         GuiUtils::EncString description{};
         uint32_t item_id{};                    // live-session only; 0 for items loaded from disk
         uint32_t dyes{};                       // packed dye colours; 0 (undyed) for disk items
-        IDirect3DTexture9** texture = nullptr; // GetItemImage cache, fetched lazily on first draw; not serialized
+        GwTexture texture = nullptr;
     };
 
     // Free-slot occupancy, folded out of the old CharacterFreeSlots into the nodes.

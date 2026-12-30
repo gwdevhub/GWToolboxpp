@@ -224,14 +224,13 @@ namespace {
         return true;
     }
 
-    // Uploads a tightly-packed A8R8G8B8 buffer into a fresh managed D3D texture.
-    IDirect3DTexture9* MakeTextureFromArgb(IDirect3DDevice9* device, const std::vector<uint32_t>& argb, const Vec2i& dims)
+    IDirect3DTexture9* MakeTextureFromArgb(IDirect3DDevice9* device, const std::vector<uint32_t>& argb, const Vec2i& dims, const D3DFORMAT format)
     {
         if (!device || dims.x <= 0 || dims.y <= 0 || argb.size() < static_cast<size_t>(dims.x) * dims.y)
             return nullptr;
 
         IDirect3DTexture9* tex = nullptr;
-        if (device->CreateTexture(dims.x, dims.y, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex, 0) != D3D_OK)
+        if (device->CreateTexture(dims.x, dims.y, 1, 0, format, D3DPOOL_MANAGED, &tex, 0) != D3D_OK)
             return nullptr;
 
         D3DLOCKED_RECT rect;
@@ -241,7 +240,11 @@ namespace {
         }
         const uint32_t* srcdata = argb.data();
         for (int y = 0; y < dims.y; y++) {
-            memcpy((uint8_t*)rect.pBits + y * rect.Pitch, srcdata, dims.x * 4);
+            const auto row = static_cast<uint8_t*>(rect.pBits) + y * rect.Pitch;
+            if (format == D3DFMT_A8)
+                std::transform(srcdata, srcdata + dims.x, row, [](const uint32_t pixel) { return static_cast<uint8_t>(pixel >> 24); });
+            else
+                memcpy(row, srcdata, dims.x * 4);
             srcdata += dims.x;
         }
         tex->UnlockRect(0);
@@ -310,7 +313,31 @@ namespace {
         return true;
     }
 
+    void ShrinkAlpha(std::vector<uint32_t>& argb, Vec2i& dims, const int max_size)
+    {
+        if (std::ranges::all_of(argb, [](const uint32_t pixel) { return pixel >> 24 == 0xff; })) {
+            argb = {0xff000000};
+            dims = {1, 1};
+            return;
+        }
+        while (std::max(dims.x, dims.y) > max_size) {
+            const Vec2i half = {std::max(dims.x / 2, 1), std::max(dims.y / 2, 1)};
+            std::vector<uint32_t> shrunk(static_cast<size_t>(half.x) * half.y);
+            for (auto y = 0; y < half.y; ++y) {
+                for (auto x = 0; x < half.x; ++x) {
+                    const auto alpha = [&](const int a, const int b) { return argb[static_cast<size_t>(std::min(b, dims.y - 1)) * dims.x + std::min(a, dims.x - 1)] >> 24; };
+                    const auto sum = alpha(x * 2, y * 2) + alpha(x * 2 + 1, y * 2) + alpha(x * 2, y * 2 + 1) + alpha(x * 2 + 1, y * 2 + 1);
+                    shrunk[static_cast<size_t>(y) * half.x + x] = (sum + 2) / 4 << 24;
+                }
+            }
+            argb = std::move(shrunk);
+            dims = half;
+        }
+    }
+
     struct GwImg {
+        D3DFORMAT m_format = D3DFMT_A8R8G8B8;
+        clock_t m_last_used = 0;
         Vec2i m_dims;
         IDirect3DTexture9* m_tex = nullptr;
         bool m_pending = false;
@@ -364,7 +391,7 @@ namespace {
             if (stopping.load(std::memory_order_acquire))
                 return;
             if (ok)
-                img->m_tex = MakeTextureFromArgb(device, argb, dims);
+                img->m_tex = MakeTextureFromArgb(device, argb, dims, img->m_format);
             img->m_dims = dims;
             img->m_completed = true;
         });
@@ -381,11 +408,37 @@ namespace {
     // Keyed by (stream_id << 32 | file_id) so different streams of one file cache separately.
     uint64_t TextureKey(uint32_t file_id, uint32_t stream_id) { return (static_cast<uint64_t>(stream_id) << 32) | file_id; }
 
-    // Shared-owned so an in-flight DX-upload task never touches a GwImg freed by Terminate().
+    constexpr clock_t texture_idle_ms = 30000;
+    constexpr clock_t texture_sweep_ms = 5000;
+    clock_t last_texture_sweep = 0;
+    std::mutex textures_mutex;
     std::map<uint64_t, std::shared_ptr<GwImg>> textures_by_file_id;
     std::map<uint32_t, std::shared_ptr<GwImg>> greyscale_textures_by_file_id;
     std::map<std::tuple<uint32_t, uint32_t>, std::shared_ptr<GwImg>> item_images_by_file_id;
     std::map<std::tuple<uint32_t, uint32_t, uint32_t>, std::shared_ptr<GwImg>> texture_cells_by_file_id;
+    std::map<std::tuple<uint32_t, uint32_t>, std::shared_ptr<GwImg>> alpha_textures_by_file_id;
+
+    void ForEachTextureMap(auto&& action)
+    {
+        action(textures_by_file_id);
+        action(greyscale_textures_by_file_id);
+        action(item_images_by_file_id);
+        action(texture_cells_by_file_id);
+        action(alpha_textures_by_file_id);
+    }
+
+    void EvictIdleTextures()
+    {
+        const auto lock = std::scoped_lock(textures_mutex);
+        ForEachTextureMap([](auto& map) {
+            std::erase_if(map, [](const auto& entry) {
+                const auto& img = entry.second;
+                if (img.use_count() > 1)
+                    img->m_last_used = TIMER_INIT();
+                return img.use_count() == 1 && TIMER_DIFF(img->m_last_used) > texture_idle_ms;
+            });
+        });
+    }
 
     template <typename Map, typename Key>
     const std::shared_ptr<GwImg>& GetOrCreate(Map& map, Key key)
@@ -393,6 +446,7 @@ namespace {
         std::shared_ptr<GwImg>& slot = map[key];
         if (!slot)
             slot = std::make_shared<GwImg>();
+        slot->m_last_used = TIMER_INIT();
         return slot;
     }
 } // namespace
@@ -439,14 +493,15 @@ GwDatModule::DownloadState GwDatModule::GetDownloadedFile(uint32_t base_file_id,
     return found->second.state;
 }
 
-IDirect3DTexture9** GwDatModule::LoadGreyscaleTextureFromFileId(uint32_t file_id)
+GwTexture GwDatModule::LoadGreyscaleTextureFromFileId(uint32_t file_id)
 {
+    const auto lock = std::scoped_lock(textures_mutex);
     const auto& img = GetOrCreate(greyscale_textures_by_file_id, file_id);
     if (WantsDecode(img.get()))
         QueueDecode(img, [file_id](std::vector<uint32_t>& argb, Vec2i& dims) {
             return DecodeGreyscaleToArgb(file_id, argb, dims);
         }, file_id);
-    return &img->m_tex;
+    return {img, &img->m_tex};
 }
 
 bool GwDatModule::DecodeTexture(const uint32_t file_id, std::vector<uint32_t>* argb, uint32_t* width, uint32_t* height)
@@ -458,19 +513,37 @@ bool GwDatModule::DecodeTexture(const uint32_t file_id, std::vector<uint32_t>* a
     return true;
 }
 
-IDirect3DTexture9** GwDatModule::LoadTextureFromFileId(uint32_t file_id, uint32_t stream_id)
+GwTexture GwDatModule::LoadTextureFromFileId(uint32_t file_id, uint32_t stream_id)
 {
+    const auto lock = std::scoped_lock(textures_mutex);
     const auto& img = GetOrCreate(textures_by_file_id, TextureKey(file_id, stream_id));
     if (WantsDecode(img.get()))
         QueueDecode(img, [file_id, stream_id](std::vector<uint32_t>& argb, Vec2i& dims) {
             return DecodeTextureToArgb(file_id, argb, dims, stream_id);
         }, file_id);
-    return &img->m_tex;
+    return {img, &img->m_tex};
 }
 
-IDirect3DTexture9** GwDatModule::LoadTextureCellFromFileId(uint32_t file_id, uint32_t cell_index, uint32_t cell_size)
+GwTexture GwDatModule::LoadAlphaTextureFromFileId(uint32_t file_id, uint32_t max_size)
+{
+    const auto lock = std::scoped_lock(textures_mutex);
+    const auto& img = GetOrCreate(alpha_textures_by_file_id, std::make_tuple(file_id, max_size));
+    if (WantsDecode(img.get())) {
+        img->m_format = D3DFMT_A8;
+        QueueDecode(img, [file_id, max_size](std::vector<uint32_t>& argb, Vec2i& dims) {
+            if (!DecodeTextureToArgb(file_id, argb, dims))
+                return false;
+            ShrinkAlpha(argb, dims, static_cast<int>(max_size));
+            return true;
+        }, file_id);
+    }
+    return {img, &img->m_tex};
+}
+
+GwTexture GwDatModule::LoadTextureCellFromFileId(uint32_t file_id, uint32_t cell_index, uint32_t cell_size)
 {
     const auto key = std::make_tuple(file_id, cell_index, cell_size);
+    const auto lock = std::scoped_lock(textures_mutex);
     const auto& img = GetOrCreate(texture_cells_by_file_id, key);
     if (WantsDecode(img.get()))
         QueueDecode(img, [file_id, cell_index, cell_size](std::vector<uint32_t>& argb, Vec2i& dims) {
@@ -486,15 +559,16 @@ IDirect3DTexture9** GwDatModule::LoadTextureCellFromFileId(uint32_t file_id, uin
             dims = {size, size};
             return true;
         }, file_id);
-    return &img->m_tex;
+    return {img, &img->m_tex};
 }
 
-IDirect3DTexture9** GwDatModule::LoadItemImage(uint32_t model_file_id, const GW::DyeInfo& dye, bool* failed_out)
+GwTexture GwDatModule::LoadItemImage(uint32_t model_file_id, const GW::DyeInfo& dye, bool* failed_out)
 {
     static_assert(sizeof(GW::DyeInfo) <= sizeof(uint32_t), "DyeInfo must fit one key word");
     uint32_t dye_bits = 0;
     std::memcpy(&dye_bits, &dye, sizeof(dye));
     const auto key = std::make_tuple(model_file_id, dye_bits);
+    const auto lock = std::scoped_lock(textures_mutex);
     const auto& img = GetOrCreate(item_images_by_file_id, key);
     if (WantsDecode(img.get()))
         QueueDecode(img, [model_file_id, dye](std::vector<uint32_t>& argb, Vec2i& dims) {
@@ -504,7 +578,7 @@ IDirect3DTexture9** GwDatModule::LoadItemImage(uint32_t model_file_id, const GW:
         }, model_file_id);
     if (failed_out)
         *failed_out = HasFailed(img.get());
-    return &img->m_tex;
+    return {img, &img->m_tex};
 }
 
 
@@ -607,10 +681,17 @@ void GwDatModule::Terminate()
     }
     submit_files = nullptr;
     downloads_disabled = nullptr;
-    textures_by_file_id.clear();
-    greyscale_textures_by_file_id.clear();
-    item_images_by_file_id.clear();
-    texture_cells_by_file_id.clear();
+    {
+        const auto lock = std::scoped_lock(textures_mutex);
+        ForEachTextureMap([](auto& map) {
+            for (const auto& img : map | std::views::values) {
+                if (img->m_tex)
+                    img->m_tex->Release();
+                img->m_tex = nullptr;
+            }
+            map.clear();
+        });
+    }
     ToolboxModule::Terminate();
 }
 
@@ -743,6 +824,10 @@ bool GwDatModule::IsLoaded()
 
 void GwDatModule::Update(float)
 {
+    if (TIMER_DIFF(last_texture_sweep) > texture_sweep_ms) {
+        last_texture_sweep = TIMER_INIT();
+        Resources::Instance().EnqueueDxTask([](IDirect3DDevice9*) { EvictIdleTextures(); });
+    }
     {
         using namespace Downloads;
         std::deque<Completion> ready;

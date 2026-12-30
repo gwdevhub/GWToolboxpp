@@ -46,6 +46,7 @@ namespace {
     constexpr UINT kPageIndices = 1u << 20;
     constexpr size_t kMaxPages = 8;
     constexpr UINT kMaxMeshVertices = 0xffff;
+    constexpr uint32_t kMaxCutoutSize = 256;
     constexpr float kCutoutReference = .5f;
     // Characters' blended materials are alpha tested at ref 1, so only fully clear texels drop out.
     constexpr float kCharacterCutoutReference = 1.f / 255.f;
@@ -67,7 +68,7 @@ namespace {
     struct Submesh {
         size_t page = 0;
         UINT base_vertex = 0, vertex_count = 0, start_index = 0, primitives = 0;
-        IDirect3DTexture9** cutout = nullptr;
+        GwTexture cutout;
         float cutout_reference = kCutoutReference;
         uint32_t groups = 0, anchor_group = 0;
         Vector3 anchor;
@@ -152,7 +153,7 @@ namespace {
         bool glows = false, texture_pending = false;
         float cutout_reference = 0.f;
         GlowPart glow;
-        IDirect3DTexture9** cutout = nullptr;
+        GwTexture cutout;
     };
 
     struct AgentGlow {
@@ -227,7 +228,7 @@ namespace {
     std::vector<Geometry> geometries;
     std::unordered_map<const GW::ModelGeometry*, size_t> geometry_index;
     std::vector<Instance> instances, next_instances;
-    std::vector<IDirect3DTexture9**> pending_cutouts;
+    std::vector<GwTexture> pending_cutouts;
     std::unordered_map<uint32_t, Owner> owners, next_owners;
     std::vector<std::vector<size_t>> instances_of_geometry;
     std::vector<size_t> animated_instances;
@@ -450,15 +451,15 @@ namespace {
         return false;
     }
 
-    IDirect3DTexture9** TextureFile(const GW::ModelGeometry& geometry, const uint32_t texture)
+    GwTexture TextureFile(const GW::ModelGeometry& geometry, const uint32_t texture)
     {
         if (texture >= geometry.texture_count || !geometry.texture_files) return nullptr;
         const auto file = geometry.texture_files[texture];
         const auto file_id = file ? ArenaNetFileParser::FileHashToFileId(file) : 0;
-        return file_id ? GwDatModule::LoadTextureFromFileId(file_id) : nullptr;
+        return file_id ? GwDatModule::LoadAlphaTextureFromFileId(file_id, kMaxCutoutSize) : nullptr;
     }
 
-    IDirect3DTexture9** StageTexture(const GW::ModelGeometry& geometry, const uint32_t stage) { return TextureFile(geometry, geometry.stage_fields[GW::ModelStageField::Texture][stage]); }
+    GwTexture StageTexture(const GW::ModelGeometry& geometry, const uint32_t stage) { return TextureFile(geometry, geometry.stage_fields[GW::ModelStageField::Texture][stage]); }
 
     uint32_t StageTextureFile(const GW::ModelGeometry& geometry, const uint32_t stage)
     {
@@ -467,7 +468,7 @@ namespace {
         return ArenaNetFileParser::FileHashToFileId(geometry.texture_files[texture]);
     }
 
-    IDirect3DTexture9** ShaderMaterialTexture(const GW::ModelGeometry& geometry, const uint32_t material)
+    GwTexture ShaderMaterialTexture(const GW::ModelGeometry& geometry, const uint32_t material)
     {
         const auto materials = geometry.shader_materials;
         if (!materials || material >= geometry.shader_material_count || geometry.shader_stage_count > kMaxStages) return nullptr;
@@ -478,7 +479,7 @@ namespace {
         return TextureFile(geometry, stages[first].texture);
     }
 
-    IDirect3DTexture9** FindCutout(const GW::ModelGeometry& geometry, const uint32_t material)
+    GwTexture FindCutout(const GW::ModelGeometry& geometry, const uint32_t material)
     {
         if (!geometry.stage_count) return ShaderMaterialTexture(geometry, material);
         uint32_t stage = 0;
@@ -1137,7 +1138,7 @@ namespace {
     void ResolveAgentTextures(IDirect3DDevice9* device, const GW::Agent& agent, const uint32_t id, SkinnedMesh* mesh)
     {
         auto found = false, named = false;
-        IDirect3DTexture9** file_texture = nullptr;
+        GwTexture file_texture;
         uint32_t texture_file = 0;
         const GW::GrTextureData* blit = nullptr;
         ForEachAgentGeometry(agent, [&](const GW::Model& model, const GW::ModelGeometry& geometry) {
@@ -1165,7 +1166,7 @@ namespace {
             mesh->glows = MeasureGlow(*mesh->source, &mesh->glow, blit) && (mesh->glow.colored || texture_file);
             return;
         }
-        mesh->cutout = mesh->cutout_reference > 0.f && (mesh->source->fvf >> 8) & 0xf ? (blit ? CopyBlitTexture(device, *blit) : file_texture) : nullptr;
+        mesh->cutout = mesh->cutout_reference > 0.f && (mesh->source->fvf >> 8) & 0xf ? (blit ? UnownedTexture(CopyBlitTexture(device, *blit)) : file_texture) : nullptr;
         for (auto& part : mesh->parts) {
             part.submesh.cutout = mesh->cutout;
             part.submesh.cutout_reference = mesh->cutout_reference;
@@ -1376,7 +1377,7 @@ namespace EnvironmentAndLighting::MapModels {
             frames_since_agents = 0;
             RefreshAgents();
         }
-        if (std::erase_if(pending_cutouts, [](IDirect3DTexture9** texture) { return *texture != nullptr; })) ++generation;
+        if (std::erase_if(pending_cutouts, [](const GwTexture& texture) { return *texture != nullptr; })) ++generation;
         ++frames_since_refresh;
         if (++frames_since_check < kCheckFrames) return;
         frames_since_check = 0;

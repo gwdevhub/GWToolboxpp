@@ -17,7 +17,7 @@ namespace {
     constexpr ImVec2 kCoinsUv0 = {0.5f, 0.f};
     constexpr ImVec2 kCoinsUv1 = {1.f, 1.f};
 
-    void DrawCurrencyAmount(IDirect3DTexture9** sprite, const ImVec2 uv0, const ImVec2 uv1, const uint32_t amount)
+    void DrawCurrencyAmount(const GwTexture& sprite, const ImVec2 uv0, const ImVec2 uv1, const uint32_t amount)
     {
         const float icon_size = ImGui::GetTextLineHeight();
         if (sprite && *sprite) {
@@ -27,7 +27,7 @@ namespace {
         ImGui::TextShadowed(std::to_string(amount).c_str());
     }
 
-    void DrawCurrencyRow(const char* label, IDirect3DTexture9** sprite, const uint32_t amount)
+    void DrawCurrencyRow(const char* label, const GwTexture& sprite, const uint32_t amount)
     {
         ImGui::TextShadowed(label);
         ImGui::SameLine(0, 8.f);
@@ -62,7 +62,7 @@ void GoldWidget::Draw(IDirect3DDevice9*)
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
     ImGui::SetNextWindowSize(ImVec2(360.f, 90.f), ImGuiCond_FirstUseEver);
     if (ImGui::Begin(Name(), nullptr, GetWinFlags())) {
-        IDirect3DTexture9** sprite = GwDatModule::LoadTextureFromFileId(kCurrencySpritesFileId);
+        GwTexture sprite = GwDatModule::LoadTextureFromFileId(kCurrencySpritesFileId);
         ImGui::PushStyleColor(ImGuiCol_Text, settings.text_color);
         ImGui::PushFont(FontLoader::GetFont(), settings.text_size);
         DrawCurrencyRow("Carried:", sprite, GW::Items::GetGoldAmountOnCharacter());

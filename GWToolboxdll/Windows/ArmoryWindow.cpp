@@ -689,8 +689,8 @@ namespace GWArmory {
     // Draw() each frame to decide whether to show the missing-data warning at the top of the window.
     bool armor_icon_missing = false;
 
-    IDirect3DTexture9** GetArmorPieceImage(uint32_t model_file_id, uint32_t interaction, uint32_t dyes = 0, bool* failed_out = nullptr) {
-        IDirect3DTexture9** result = Resources::GetItemImage(model_file_id, interaction, ItemDye::FromPacked(dyes), GetIsFemale(), failed_out);
+    GwTexture GetArmorPieceImage(uint32_t model_file_id, uint32_t interaction, uint32_t dyes = 0, bool* failed_out = nullptr) {
+        GwTexture result = Resources::GetItemImage(model_file_id, interaction, ItemDye::FromPacked(dyes), GetIsFemale(), failed_out);
         if (!*result)
             armor_icon_missing = true; // a shown piece has no icon (yet) - flag for the warning
         return result;

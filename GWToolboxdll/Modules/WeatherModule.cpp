@@ -544,7 +544,7 @@ namespace {
     IDirect3DPixelShader9* weather_ps = nullptr;
     IDirect3DVertexDeclaration9* weather_decl = nullptr;
     IDirect3DVertexDeclaration9* weather_inst_decl = nullptr;
-    IDirect3DTexture9 **raindrop_tex_pp = nullptr, **snowflake_tex_pp = nullptr, **splash_tex_pp = nullptr; // stable slots from the texture cache
+    GwTexture raindrop_tex_pp, snowflake_tex_pp, splash_tex_pp;
     bool textures_requested = false;
     IDirect3DTexture9* cloud_tex = nullptr;       // runtime-generated soft radial puff (no .dat asset); built lazily on first use
     bool active_has_cloud = false;                // the active condition has a cloud-cover layer to draw this frame
@@ -1864,7 +1864,7 @@ void WeatherModule::Terminate()
     rain_inst_cap = snow_inst_cap = cloud_inst_cap = splash_cap = quad_ib_quads = 0;
     active_particles = {};
     active_condition = -1;
-    raindrop_tex_pp = snowflake_tex_pp = splash_tex_pp = nullptr; // owned by GwDatModule's cache
+    raindrop_tex_pp = snowflake_tex_pp = splash_tex_pp = nullptr;
     textures_requested = false;
     last_update = 0;
     auto_climate = Climate::Temperate;

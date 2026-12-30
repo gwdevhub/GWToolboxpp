@@ -61,7 +61,7 @@ namespace {
     struct AgentInfo {
         GuiUtils::EncString name;
         std::string image_url;
-        IDirect3DTexture9** image = nullptr;
+        GwTexture image = nullptr;
         std::string wiki_content;
         std::string wiki_search_term;
         std::vector<GW::Constants::SkillID> wiki_skills;
@@ -122,7 +122,7 @@ namespace {
             }
             if (page.infobox_image) {
                 image_url = std::string(*page.infobox_image);
-                image = Resources::GetGuildWarsWikiImage(image_url.c_str(), 0, false);
+                image = UnownedTexture(Resources::GetGuildWarsWikiImage(image_url.c_str(), 0, false));
             }
             add_pairs(page.infobox_rows, infobox_deets);
 

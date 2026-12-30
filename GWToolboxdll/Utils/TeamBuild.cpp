@@ -34,7 +34,7 @@
 
 namespace {
 
-    IDirect3DTexture9** skill_toggle_sprite = nullptr;
+    GwTexture skill_toggle_sprite = nullptr;
 
     const Color build_edit_pcon_enabled_color = Colors::ARGB(102, 0, 255, 0);
 
@@ -576,7 +576,7 @@ TeamBuild& TeamBuild::operator=(const TeamBuild& other)
     return *this;
 }
 
-void TeamBuild::SetSkillToggleSprite(IDirect3DTexture9** sprite)
+void TeamBuild::SetSkillToggleSprite(GwTexture sprite)
 {
     skill_toggle_sprite = sprite;
 }

@@ -589,9 +589,9 @@ namespace {
         GW::Hook::LeaveHook();
     }
 
-    std::unordered_map<uint32_t, IDirect3DTexture9**> textures_created_by_file_id;
-    std::unordered_map<IDirect3DTexture9**, uint32_t> texture_file_ids;
-    std::vector<IDirect3DTexture9**> textures_created;
+    std::unordered_map<uint32_t, GwTexture> textures_created_by_file_id;
+    std::unordered_map<GwTexture, uint32_t> texture_file_ids;
+    std::vector<GwTexture> textures_created;
 
     bool OnGWCASendUIMessage(GW::UI::UIMessage msgid, void* wParam, void* lParam, bool skip_hooks)
     {

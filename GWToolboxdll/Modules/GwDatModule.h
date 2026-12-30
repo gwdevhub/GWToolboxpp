@@ -3,6 +3,7 @@
 #include <ToolboxModule.h>
 #include <GWCA/GameEntities/Item.h>
 #include <Utils/GuildWarsFileServer.h>
+#include <Utils/GwTexture.h>
 
 #include <atomic>
 #include <cstdint>
@@ -50,16 +51,16 @@ public:
     static bool IsLoaded();
 
     // --- Texture decoding ---
-    static IDirect3DTexture9** LoadGreyscaleTextureFromFileId(uint32_t file_id);
+    static GwTexture LoadGreyscaleTextureFromFileId(uint32_t file_id);
     static bool ReadDatFile(const wchar_t* fileHash, std::vector<uint8_t>* bytes_out, uint32_t stream_id = 0);
 
-    // stream_id picks a stream within the file; item/armor UI icons live at stream 1 of the model file.
-    static IDirect3DTexture9** LoadTextureFromFileId(uint32_t file_id, uint32_t stream_id = 0);
+    static GwTexture LoadTextureFromFileId(uint32_t file_id, uint32_t stream_id = 0);
 
-    // Crops one square cell out of a horizontal sprite sheet; cells run left to right, each cell_size pixels wide.
-    static IDirect3DTexture9** LoadTextureCellFromFileId(uint32_t file_id, uint32_t cell_index, uint32_t cell_size);
+    static GwTexture LoadAlphaTextureFromFileId(uint32_t file_id, uint32_t max_size);
 
-    static IDirect3DTexture9** LoadItemImage(uint32_t model_file_id, const GW::DyeInfo& dye = {}, bool* failed_out = nullptr);
+    static GwTexture LoadTextureCellFromFileId(uint32_t file_id, uint32_t cell_index, uint32_t cell_size);
+
+    static GwTexture LoadItemImage(uint32_t model_file_id, const GW::DyeInfo& dye = {}, bool* failed_out = nullptr);
 
     // Decodes the texture for file_id to A8R8G8B8 rows, top to bottom; blocks on the dat read, so call it off the render thread.
     static bool DecodeTexture(uint32_t file_id, std::vector<uint32_t>* argb, uint32_t* width, uint32_t* height);

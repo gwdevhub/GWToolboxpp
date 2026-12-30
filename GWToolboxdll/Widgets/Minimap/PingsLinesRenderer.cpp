@@ -291,7 +291,7 @@ void PingsLinesRenderer::DrawPings(IDirect3DDevice9* device)
         const auto translate = DirectX::XMMatrixTranslation(px, py, 0.0f);
 
         if (ping->ShowInner()) {
-            static IDirect3DTexture9** inner_texture_ptr = nullptr;
+            static GwTexture inner_texture_ptr;
 
             if (inner_texture_ptr == nullptr) {
                 inner_texture_ptr = GwDatModule::LoadGreyscaleTextureFromFileId(PING_INNER_FILE_ID);
@@ -333,7 +333,7 @@ void PingsLinesRenderer::DrawPings(IDirect3DDevice9* device)
             }
         }
 
-        static IDirect3DTexture9** outer_texture_ptr = nullptr;
+        static GwTexture outer_texture_ptr;
 
         if (outer_texture_ptr == nullptr) {
             outer_texture_ptr = GwDatModule::LoadGreyscaleTextureFromFileId(PING_OUTER_FILE_ID);

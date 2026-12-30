@@ -150,7 +150,7 @@ namespace GuiUtils {
     bool IconButton(const char* label, GwButtonIcon icon, const ImVec2& size, const ImGuiButtonFlags flags)
     {
         if (icon == GwButtonIcon::ChatIcon) {
-            IDirect3DTexture9** tex = GwDatModule::LoadTextureFromFileId(GW_BUTTON_ICONS_FILE_ID);
+            GwTexture tex = GwDatModule::LoadTextureFromFileId(GW_BUTTON_ICONS_FILE_ID);
             if (!tex || !*tex) return false;
 
             static constexpr float SPRITE_W = 64.f;
@@ -165,7 +165,7 @@ namespace GuiUtils {
             return ImGui::CompositeIconButton(label, &tex_id, 1, size, flags, ICON_SIZE, uv0, uv1);
         }
 
-        IDirect3DTexture9** tex = GwDatModule::LoadTextureFromFileId(TEMPLATE_ICONS_FILE_ID);
+        GwTexture tex = GwDatModule::LoadTextureFromFileId(TEMPLATE_ICONS_FILE_ID);
         if (!tex || !*tex) return false;
 
         static constexpr float SPRITE_W = 128.f;

@@ -175,7 +175,7 @@ namespace {
     IDirect3DVertexShader9* ring_vs = nullptr;
     IDirect3DPixelShader9* ring_ps = nullptr;
     IDirect3DVertexDeclaration9* ring_decl = nullptr;
-    IDirect3DTexture9** ring_tex_pp = nullptr;
+    GwTexture ring_tex_pp = nullptr;
     bool ring_texture_requested = false;
 
     DWORD WithAlpha(const Color color, const float alpha_factor)

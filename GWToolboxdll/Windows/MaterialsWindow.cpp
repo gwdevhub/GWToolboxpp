@@ -21,11 +21,11 @@
 
 namespace {
 
-    IDirect3DTexture9** tex_essence = nullptr;
-    IDirect3DTexture9** tex_grail = nullptr;
-    IDirect3DTexture9** tex_armor = nullptr;
-    IDirect3DTexture9** tex_powerstone = nullptr;
-    IDirect3DTexture9** tex_resscroll = nullptr;
+    GwTexture tex_essence = nullptr;
+    GwTexture tex_grail = nullptr;
+    GwTexture tex_armor = nullptr;
+    GwTexture tex_powerstone = nullptr;
+    GwTexture tex_resscroll = nullptr;
 
     // Negative values have special meanings:
     static constexpr auto PRICE_DEFAULT = -1;

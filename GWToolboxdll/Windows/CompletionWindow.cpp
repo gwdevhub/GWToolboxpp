@@ -108,9 +108,9 @@ namespace {
 
     std::wstring last_player_name;
 
-    void GetOutpostIcons(MapID map_id, IDirect3DTexture9** icons_out[4], uint8_t mission_state, bool is_hard_mode = false)
+    void GetOutpostIcons(MapID map_id, GwTexture icons_out[4], uint8_t mission_state, bool is_hard_mode = false)
     {
-        memset(icons_out, 0, sizeof(icons_out) * sizeof(*icons_out));
+        std::fill_n(icons_out, 4, GwTexture());
 
         WorldMapIcon icon_file_ids[4] = {WorldMapIcon::None};
         uint32_t icon_idx = 0;
@@ -1058,14 +1058,15 @@ const char* HeroUnlock::Name()
 size_t HeroUnlock::GetLoadedIcons(IDirect3DTexture9* icons_out[4])
 {
     if (!icons_loaded) {
-        *icons = new IDirect3DTexture9*();
+        const auto slot = new IDirect3DTexture9*();
+        *icons = UnownedTexture(slot);
         const auto path = Resources::GetPath(L"img/heros");
         Resources::EnsureFolderExists(path);
         wchar_t local_image[MAX_PATH];
         swprintf(local_image, _countof(local_image), L"%ls/hero_%d.jpg", path.c_str(), skill_id);
         char remote_image[128];
         snprintf(remote_image, _countof(remote_image), "https://github.com/gwdevhub/GWToolboxpp/raw/master/resources/heros/hero_%d.jpg", skill_id);
-        Resources::LoadTexture(*icons, local_image, remote_image);
+        Resources::LoadTexture(slot, local_image, remote_image);
         icons_loaded = true;
     }
     return Mission::GetLoadedIcons(icons_out);
@@ -1073,8 +1074,7 @@ size_t HeroUnlock::GetLoadedIcons(IDirect3DTexture9* icons_out[4])
 
 HeroUnlock::~HeroUnlock()
 {
-    if (*icons)
-        delete*icons;
+    delete icons->get();
 }
 
 void HeroUnlock::OnClick()
@@ -3058,7 +3058,7 @@ void WeaponAchievement::CheckProgress(const std::wstring& player_name)
 size_t AchieventWithWikiFile::GetLoadedIcons(IDirect3DTexture9* icons_out[4])
 {
     if (!icons_loaded && !wiki_file_name.empty()) {
-        *icons = Resources::GetGuildWarsWikiImage(wiki_file_name.c_str(), 64);
+        *icons = UnownedTexture(Resources::GetGuildWarsWikiImage(wiki_file_name.c_str(), 64));
         icons_loaded = true;
     }
     return Mission::GetLoadedIcons(icons_out);
@@ -3127,7 +3127,7 @@ size_t UnlockedPvPItemUpgrade::GetLoadedIcons(IDirect3DTexture9* icons_out[4])
         if (info) {
             const auto found = std::ranges::find_if(item_upgrades_by_file_id, [file_id = info->file_id](auto& check) { return check.file_id == file_id; });
             if (found != item_upgrades_by_file_id.end()) {
-                *icons = Resources::GetGuildWarsWikiImage(found->wiki_filename);
+                *icons = UnownedTexture(Resources::GetGuildWarsWikiImage(found->wiki_filename));
             }
         }
         icons_loaded = true;

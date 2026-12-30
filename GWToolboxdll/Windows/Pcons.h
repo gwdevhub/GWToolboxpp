@@ -91,7 +91,7 @@ public:
     static uint32_t MoveItem(const GW::Item* item, GW::Bag* bag, size_t slot,
                              size_t quantity = 0);
     wchar_t* SetPlayerName();
-    IDirect3DTexture9** GetTexture();
+    GwTexture GetTexture();
     // Pass true to start refill, or false to stop.
     void Refill(bool do_refill = true);
     void SetEnabled(bool enabled);
@@ -153,7 +153,7 @@ protected:
 
 private:
     static std::map<GW::Constants::SkillID, clock_t> effect_triggered_at;
-    IDirect3DTexture9** texture = nullptr;
+    GwTexture texture = nullptr;
     // Opaque-content crop of the icon, resolved from the texture alpha on first draw.
     ImVec2 uv0 = {0, 0};
     ImVec2 uv1 = {1, 1};

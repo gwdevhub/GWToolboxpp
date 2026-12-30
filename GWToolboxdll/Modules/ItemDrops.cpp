@@ -986,7 +986,7 @@ GuiUtils::EncString* ItemDrops::PendingDrop::GetItemName()
     return ::GetItemName(item_name_enc);
 }
 
-IDirect3DTexture9** ItemDrops::PendingDrop::GetIcon()
+GwTexture ItemDrops::PendingDrop::GetIcon()
 {
     if (!model_file_id) {
         return nullptr;
