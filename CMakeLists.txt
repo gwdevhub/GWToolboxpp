@@ -186,7 +186,7 @@ add_compile_options(${CLANG_WARNING_DISABLES})
 add_compile_definitions(_WIN32_WINNT=0x0A00 WINVER=0x0A00)
 set(GWTB_SIZE_OPTIMISATION -Oz)
 set(GWTB_SPEED_OPTIMISATION -O2)
-add_compile_options(-mavx2 -mfma -mfpmath=sse -ffunction-sections -fdata-sections)
+add_compile_options(-msse2 -mfpmath=sse -ffunction-sections -fdata-sections)
 # No C++ exceptions: their unwind tables were a third of the dll. The few files that catch one build with
 # GWTB_EXCEPTIONS instead (see GWToolboxdll/CMakeLists.txt).
 add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
