@@ -17,7 +17,7 @@ namespace EnvironmentAndLighting {
         bool eye_adaptation = true;
     };
 
-    enum class RendererStatus : uint8_t { Off, WaitingForWorld, Rendering, OwnSky, Multisampled, DepthUnavailable, DeviceError };
+    enum class RendererStatus : uint8_t { Off, WaitingForWorld, Preparing, NoDepthSurface, NoWorldDraw, Rendering, OwnSky, Multisampled, DepthUnavailable, DeviceError };
 
     namespace SceneRenderer {
         bool Enable(IDirect3DDevice9* device);
@@ -28,6 +28,7 @@ namespace EnvironmentAndLighting {
 
         [[nodiscard]] bool IsEnabled();
         [[nodiscard]] RendererStatus GetStatus();
+    [[nodiscard]] const char* GetFailure();
         [[nodiscard]] const EnvironmentState& GetEnvironment();
     } // namespace SceneRenderer
 } // namespace EnvironmentAndLighting

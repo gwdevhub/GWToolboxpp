@@ -456,6 +456,7 @@ namespace {
                 const DirectX::Image source = {static_cast<size_t>(image.width), static_cast<size_t>(image.height), DXGI_FORMAT_B8G8R8A8_UNORM, 4u * static_cast<size_t>(image.width), image.bgra.size(), image.bgra.data()};
                 DirectX::ScratchImage compressed;
                 if (FAILED(DirectX::Compress(source, recipe.format == D3DFMT_DXT1 ? DXGI_FORMAT_BC1_UNORM : DXGI_FORMAT_BC3_UNORM, DirectX::TEX_COMPRESS_DEFAULT, DirectX::TEX_THRESHOLD_DEFAULT, compressed)) || compressed.GetPixelsSize() != image.blocks.size()) {
+                    EventLog.Add("Could not compress a sky texture.");
                     bake_states[index] = BakeState::Failed;
                     return;
                 }
@@ -484,7 +485,7 @@ namespace {
     bool Upload(IDirect3DDevice9* device, Image& image, const D3DFORMAT format, IDirect3DTexture9** out)
     {
         IDirect3DTexture9* texture = nullptr;
-        if (FAILED(device->CreateTexture(image.width, image.height, 1, 0, format, D3DPOOL_MANAGED, &texture, nullptr))) return false;
+        if (!EventLog.Check(device->CreateTexture(image.width, image.height, 1, 0, format, D3DPOOL_MANAGED, &texture, nullptr), "a %dx%d sky texture", image.width, image.height)) return false;
         D3DLOCKED_RECT locked{};
         if (FAILED(texture->LockRect(0, &locked, nullptr, 0))) {
             texture->Release();

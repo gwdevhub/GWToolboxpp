@@ -409,8 +409,8 @@ namespace {
         }
         Page page;
         constexpr DWORD usage = D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC;
-        if (FAILED(device->CreateVertexBuffer(kPageVertices * sizeof(CasterVertex), usage, 0, D3DPOOL_DEFAULT, &page.vertices, nullptr)) ||
-            FAILED(device->CreateIndexBuffer(kPageIndices * sizeof(uint16_t), usage, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &page.indices, nullptr))) {
+        if (!EventLog.Check(device->CreateVertexBuffer(kPageVertices * sizeof(CasterVertex), usage, 0, D3DPOOL_DEFAULT, &page.vertices, nullptr), "a model shadow vertex page") ||
+            !EventLog.Check(device->CreateIndexBuffer(kPageIndices * sizeof(uint16_t), usage, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &page.indices, nullptr), "a model shadow index page")) {
             ReleaseObject(page.vertices);
             ReleaseObject(page.indices);
             full = true;

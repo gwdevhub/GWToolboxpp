@@ -4,6 +4,7 @@
 
 #include <ImGuiAddons.h>
 #include <Utils/SettingsRegistry.h>
+#include <Windows/EnvironmentAndLighting/EventLog.h>
 #include <Windows/EnvironmentAndLighting/FlameLights.h>
 #include <Windows/EnvironmentAndLighting/GameSky.h>
 #include <Windows/EnvironmentAndLighting/MapModels.h>
@@ -139,11 +140,14 @@ namespace {
         switch (SceneRenderer::GetStatus()) {
             case RendererStatus::Off: return "Effects are off.";
             case RendererStatus::WaitingForWorld: return "Waiting for a map to load.";
+            case RendererStatus::Preparing: return SkyTextures::IsBaking() ? "Preparing the cloud and star textures. This happens once." : "Preparing the effects.";
+            case RendererStatus::NoDepthSurface: return "The game's depth buffer has not been found. Restart the game if this stays.";
+            case RendererStatus::NoWorldDraw: return "Waiting for the game to draw the world.";
             case RendererStatus::OwnSky:
                 return "The game keeps its own sky and time of day. Lighting and shadows follow the game's sun.";
-            case RendererStatus::Multisampled: return "Turn off the game's anti-aliasing to use the effects.";
-            case RendererStatus::DepthUnavailable: return "This graphics device has no readable depth buffer.";
-            case RendererStatus::DeviceError: return "The graphics device refused a resource the effects need.";
+            case RendererStatus::Multisampled:
+            case RendererStatus::DepthUnavailable:
+            case RendererStatus::DeviceError: return SceneRenderer::GetFailure();
             default: return SkyTextures::IsBaking() ? "Preparing the cloud and star textures. This happens once." : nullptr;
         }
     }
@@ -470,6 +474,16 @@ void EnvironmentAndLightingWindow::Update(float)
         else if (!SceneRenderer::Enable(device)) effects_enabled = false;
     }
     SceneRenderer::BeginFrame(environment, image, water, lights, shadows);
+    if (!SceneRenderer::IsEnabled() || SceneRenderer::GetStatus() == RendererStatus::WaitingForWorld) return;
+    static const char* status_text = nullptr;
+    static clock_t status_since = 0;
+    if (const auto text = GetStatusText(); text != status_text) {
+        status_text = text;
+        status_since = TIMER_INIT();
+    }
+    else if (TIMER_DIFF(status_since) > 5000) {
+        EventLog.Add("%s", text ? text : "Effects are running.");
+    }
 }
 
 void EnvironmentAndLightingWindow::OnDeviceReset(IDirect3DDevice9* device) { SceneRenderer::OnDeviceReset(device); }
@@ -494,10 +508,16 @@ void EnvironmentAndLightingWindow::Draw(IDirect3DDevice9*)
             shadows = {};
         });
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Reset every Environment and Lighting setting to its default. Mod effects and Advanced stay as they are.");
-        if (const auto text = GetStatusText()) ImGui::TextColored(kMuted, "%s", text);
+        if (const auto text = GetStatusText()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
+            ImGui::TextWrapped("%s", text);
+            ImGui::PopStyleColor();
+        }
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * .55f);
         advanced ? DrawAdvancedPages() : DrawNormalPage();
         ImGui::PopItemWidth();
+        ImGui::Separator();
+        EventLog.Draw("Log");
     }
     ImGui::End();
 }

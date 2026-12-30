@@ -74,6 +74,7 @@ namespace {
     bool depth_is_ready = false;
     bool game_depth_on_readable = false;
     auto status = RendererStatus::Off;
+    const char* failure = nullptr;
 
     UINT width = 0, height = 0;
     DepthBuffer world_depth;
@@ -142,7 +143,11 @@ namespace {
 
     void Fail(const RendererStatus reason, const char* message)
     {
-        if (status != reason) Log::Warning("Environment and Lighting: %s", message);
+        if (status != reason || failure != message) {
+            Log::Warning("Environment and Lighting: %s", message);
+            EventLog.Add("%s", message);
+        }
+        failure = message;
         status = reason;
     }
 
@@ -155,7 +160,7 @@ namespace {
         back_buffer->GetDesc(&desc);
         ReleaseObject(back_buffer);
         if (desc.MultiSampleType != D3DMULTISAMPLE_NONE) {
-            Fail(RendererStatus::Multisampled, "turn off the game's anti-aliasing to use the effects");
+            Fail(RendererStatus::Multisampled, "Turn off the game's anti-aliasing to use the effects.");
             return false;
         }
         width = desc.Width;
@@ -188,7 +193,7 @@ namespace {
         if (world_depth.surface) return surface;
         DepthBuffer created;
         if (!created.Create(device, width, height, D3DUSAGE_DEPTHSTENCIL, kReadableDepthFormat)) {
-            Fail(RendererStatus::DepthUnavailable, "this graphics device has no readable depth buffer");
+            Fail(RendererStatus::DepthUnavailable, "This graphics device has no readable depth buffer.");
             return surface;
         }
         surface->AddRef();
@@ -410,7 +415,7 @@ namespace {
             !EnsurePixelShader(device, small_light_ps, &small_light_shader)) {
             return false;
         }
-        if (!saved_state && FAILED(device->CreateStateBlock(D3DSBT_ALL, &saved_state))) return false;
+        if (!saved_state && !EventLog.Check(device->CreateStateBlock(D3DSBT_ALL, &saved_state), "a state block")) return false;
         if (unlit.surface) return true;
         IDirect3DSurface9* back_buffer = nullptr;
         if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back_buffer)) || !back_buffer) return false;
@@ -721,7 +726,7 @@ namespace {
         if (!UseDrawnCamera()) return;
         const auto& camera = frame_camera;
         if (!EnsureResources(device) || FAILED(saved_state->Capture())) {
-            Fail(RendererStatus::DeviceError, "the graphics device refused a resource the effects need");
+            Fail(RendererStatus::DeviceError, "The graphics device stopped accepting a resource the effects need. Turn Mod effects off and on to retry.");
             return;
         }
         rendering = true;
@@ -750,7 +755,7 @@ namespace {
         // Shadows on water are soft, so the water's depth is kept at half resolution, drawn without colour.
         const auto half_width = (width + 1) / 2, half_height = (height + 1) / 2;
         if (!water_depth.Create(device, half_width, half_height, D3DUSAGE_DEPTHSTENCIL, kReadableDepthFormat)) return;
-        if (!water_target && FAILED(device->CreateRenderTarget(half_width, half_height, static_cast<D3DFORMAT>(MAKEFOURCC('N', 'U', 'L', 'L')), D3DMULTISAMPLE_NONE, 0, FALSE, &water_target, nullptr))) return;
+        if (!water_target && !EventLog.Check(device->CreateRenderTarget(half_width, half_height, static_cast<D3DFORMAT>(MAKEFOURCC('N', 'U', 'L', 'L')), D3DMULTISAMPLE_NONE, 0, FALSE, &water_target, nullptr), "the water shadow target")) return;
         DeviceState state(device);
         IDirect3DSurface9* scene_depth = nullptr;
         get_depth.original(device, &scene_depth);
@@ -770,7 +775,7 @@ namespace {
     bool EnsureClearTexture(IDirect3DDevice9* device)
     {
         if (clear_texture) return true;
-        if (FAILED(device->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &clear_texture, nullptr))) return false;
+        if (!EventLog.Check(device->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &clear_texture, nullptr), "the blank cloud texture")) return false;
         D3DLOCKED_RECT lock{};
         if (SUCCEEDED(clear_texture->LockRect(0, &lock, nullptr, 0))) {
             *static_cast<uint32_t*>(lock.pBits) = 0;
@@ -1025,9 +1030,10 @@ namespace EnvironmentAndLighting::SceneRenderer {
     {
         if (enabled) return true;
         if (!device || !CreateHooks(device)) {
-            Fail(RendererStatus::DeviceError, "could not attach to the graphics device");
+            Fail(RendererStatus::DeviceError, "Could not attach to the graphics device. Restart the game and try again.");
             return false;
         }
+        EventLog.AddDeviceSummary(device, "Effects on");
         SkyTextures::RequestBake();
         composed = true;
         world_drawn = depth_is_ready = was_in_world = false;
@@ -1082,14 +1088,26 @@ namespace EnvironmentAndLighting::SceneRenderer {
         // Entering a map and turning the effects on load the same way: every target and every caster at once, before the first effect.
         if (environment.active && (!resources_ready || entered_world)) {
             const auto device = GW::Render::GetDevice();
-            resources_ready = resources_ready || (device && world_depth.surface && EnsureResources(device) &&                               point_light.Create(device, (width + 1) / 2, (height + 1) / 2, D3DUSAGE_RENDERTARGET, D3DFMT_A16B16G16R16F) &&
-                              own_light.Create(device, (width + 1) / 2, (height + 1) / 2, D3DUSAGE_RENDERTARGET, D3DFMT_R16F) &&
-                              shadow_half.Create(device, (width + 1) / 2, (height + 1) / 2, D3DUSAGE_RENDERTARGET, D3DFMT_R16F) && Glow::Prepare(device, width, height) &&
-                              Gloss::Prepare(device, width, height) && SunShadows::Prepare(device));
+            if (!resources_ready && device && world_depth.surface) {
+                const auto half_width = (width + 1) / 2, half_height = (height + 1) / 2;
+                const auto failed_part = !EnsureResources(device) ? "Could not create the shaders or the screen copy. Update your graphics driver, or lower the game's resolution, then turn Mod effects off and on."
+                                         : !point_light.Create(device, half_width, half_height, D3DUSAGE_RENDERTARGET, D3DFMT_A16B16G16R16F) ||
+                                                 !own_light.Create(device, half_width, half_height, D3DUSAGE_RENDERTARGET, D3DFMT_R16F) ||
+                                                 !shadow_half.Create(device, half_width, half_height, D3DUSAGE_RENDERTARGET, D3DFMT_R16F)
+                                             ? "Could not create the light buffers. Your graphics card may be out of memory or too old. Lower the game's resolution, then turn Mod effects off and on."
+                                         : !Glow::Prepare(device, width, height)  ? "Could not create the glow buffers. Set Glow around flames and spells to 0 under Advanced > Lights, then turn Mod effects off and on."
+                                         : !Gloss::Prepare(device, width, height) ? "Could not create the highlight buffer. Set Highlights on shiny equipment to 0 under Advanced > Lights, then turn Mod effects off and on."
+                                         : !SunShadows::Prepare(device)           ? "Could not create the shadow maps. Untick High-resolution shadows, or Sun and moon shadows and Lights cast shadows, then turn Mod effects off and on."
+                                                                                  : nullptr;
+                if (failed_part) Fail(RendererStatus::DeviceError, failed_part);
+                resources_ready = !failed_part;
+            }
             resources_ready = resources_ready && device && SkyTextures::UploadReady(device, AuroraPossible(environment_settings, environment.map_id));
             if (resources_ready) MapModels::Load(device);
             else was_in_world = false;
         }
+        const auto waiting = status == RendererStatus::WaitingForWorld || status == RendererStatus::Preparing || status == RendererStatus::NoDepthSurface || status == RendererStatus::NoWorldDraw;
+        if (environment.active && waiting) status = !world_depth.surface ? RendererStatus::NoDepthSurface : resources_ready ? RendererStatus::NoWorldDraw : RendererStatus::Preparing;
         composed = !in_world;
         sky_drawn = game_sky_drawn = false;
     }
@@ -1112,5 +1130,6 @@ namespace EnvironmentAndLighting::SceneRenderer {
 
     bool IsEnabled() { return enabled; }
     RendererStatus GetStatus() { return status; }
+    const char* GetFailure() { return failure; }
     const EnvironmentState& GetEnvironment() { return environment; }
 } // namespace EnvironmentAndLighting::SceneRenderer

@@ -73,6 +73,7 @@ namespace {
         ReleaseObject(vertex_shader);
         ReleaseObject(pixel_shader);
         ReleaseObject(declaration);
+        EventLog.Add("Some shadows are off: the graphics device refused the shadow caster shaders.");
         failed = true;
         return false;
     }
@@ -98,7 +99,7 @@ namespace {
 
         IDirect3DTexture9* staging = nullptr;
         D3DLOCKED_RECT locked{};
-        if (FAILED(device->CreateTexture(width, rows, 1, 0, D3DFMT_A32B32G32R32F, D3DPOOL_SYSTEMMEM, &staging, nullptr))) return;
+        if (!EventLog.Check(device->CreateTexture(width, rows, 1, 0, D3DFMT_A32B32G32R32F, D3DPOOL_SYSTEMMEM, &staging, nullptr), "the terrain height copy")) return;
         if (FAILED(staging->LockRect(0, &locked, nullptr, 0))) {
             staging->Release();
             return;
@@ -118,7 +119,7 @@ namespace {
             }
         }
         staging->UnlockRect(0);
-        if (SUCCEEDED(device->CreateTexture(width, rows, 1, 0, D3DFMT_A32B32G32R32F, D3DPOOL_DEFAULT, &terrain_field.texture, nullptr)) &&
+        if (EventLog.Check(device->CreateTexture(width, rows, 1, 0, D3DFMT_A32B32G32R32F, D3DPOOL_DEFAULT, &terrain_field.texture, nullptr), "the %ux%u terrain height texture", width, rows) &&
             FAILED(device->UpdateTexture(staging, terrain_field.texture))) {
             ReleaseObject(terrain_field.texture);
         }
@@ -187,8 +188,8 @@ namespace {
         const auto vertex_bytes = static_cast<UINT>(vertices.size() * sizeof(CachedVertex));
         const auto index_bytes = static_cast<UINT>(indices.size() * sizeof(uint16_t));
         void* mapped = nullptr;
-        if (FAILED(device->CreateVertexBuffer(vertex_bytes, D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &terrain_vertices, nullptr)) ||
-            FAILED(device->CreateIndexBuffer(index_bytes, D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &terrain_indices, nullptr)) || FAILED(terrain_vertices->Lock(0, 0, &mapped, 0))) {
+        if (!EventLog.Check(device->CreateVertexBuffer(vertex_bytes, D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &terrain_vertices, nullptr), "the terrain shadow vertices") ||
+            !EventLog.Check(device->CreateIndexBuffer(index_bytes, D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &terrain_indices, nullptr), "the terrain shadow indices") || FAILED(terrain_vertices->Lock(0, 0, &mapped, 0))) {
             ReleaseObject(terrain_vertices);
             ReleaseObject(terrain_indices);
             terrain_chunks.clear();

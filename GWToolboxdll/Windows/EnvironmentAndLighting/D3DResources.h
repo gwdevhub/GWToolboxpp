@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Windows/EnvironmentAndLighting/EventLog.h>
+
 namespace EnvironmentAndLighting {
     constexpr auto kReadableDepthFormat = static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z'));
 
@@ -20,7 +22,7 @@ namespace EnvironmentAndLighting {
         {
             if (surface && width == w && height == h) return true;
             Release();
-            if (FAILED(device->CreateTexture(w, h, 1, usage, format, D3DPOOL_DEFAULT, &texture, nullptr)) || FAILED(texture->GetSurfaceLevel(0, &surface))) {
+            if (!EventLog.Check(device->CreateTexture(w, h, 1, usage, format, D3DPOOL_DEFAULT, &texture, nullptr), "%ux%u buffer, format %u", w, h, static_cast<unsigned>(format)) || FAILED(texture->GetSurfaceLevel(0, &surface))) {
                 Release();
                 return false;
             }
@@ -246,12 +248,12 @@ namespace EnvironmentAndLighting {
 
     inline bool EnsurePixelShader(IDirect3DDevice9* device, const BYTE* code, IDirect3DPixelShader9** shader)
     {
-        return *shader || SUCCEEDED(device->CreatePixelShader(reinterpret_cast<const DWORD*>(code), shader));
+        return *shader || EventLog.Check(device->CreatePixelShader(reinterpret_cast<const DWORD*>(code), shader), "a pixel shader");
     }
 
     inline bool EnsureVertexShader(IDirect3DDevice9* device, const BYTE* code, IDirect3DVertexShader9** shader)
     {
-        return *shader || SUCCEEDED(device->CreateVertexShader(reinterpret_cast<const DWORD*>(code), shader));
+        return *shader || EventLog.Check(device->CreateVertexShader(reinterpret_cast<const DWORD*>(code), shader), "a vertex shader");
     }
 
     inline void BindTexture(IDirect3DDevice9* device, const DWORD stage, IDirect3DBaseTexture9* texture, const D3DTEXTUREFILTERTYPE filter, const D3DTEXTUREADDRESS address_u = D3DTADDRESS_CLAMP, const D3DTEXTUREADDRESS address_v = D3DTADDRESS_CLAMP)

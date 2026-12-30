@@ -229,7 +229,7 @@ namespace {
                                     SUCCEEDED(d3d->CheckDeviceFormat(creation.AdapterOrdinal, creation.DeviceType, mode.Format, D3DUSAGE_RENDERTARGET, D3DRTYPE_SURFACE, kNullColor));
         ReleaseObject(d3d);
         if (null_supported && SUCCEEDED(device->CreateRenderTarget(width, height, kNullColor, D3DMULTISAMPLE_NONE, 0, FALSE, &surface, nullptr))) return surface;
-        if (SUCCEEDED(device->CreateRenderTarget(width, height, D3DFMT_R5G6B5, D3DMULTISAMPLE_NONE, 0, FALSE, &surface, nullptr))) return surface;
+        if (EventLog.Check(device->CreateRenderTarget(width, height, D3DFMT_R5G6B5, D3DMULTISAMPLE_NONE, 0, FALSE, &surface, nullptr), "a %ux%u shadow colour target", width, height)) return surface;
         return nullptr;
     }
 

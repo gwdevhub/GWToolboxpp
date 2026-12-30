@@ -54,6 +54,7 @@ namespace {
             return true;
         }
         SkyOpenness::ReleaseDeviceResources();
+        EventLog.Add("Eye adaptation is off: the graphics device refused its resources.");
         failed = true;
         return false;
     }
