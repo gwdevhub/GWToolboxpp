@@ -4,9 +4,9 @@ project(gwtoolbox)
 
 set(GWTOOLBOXEXE_VERSION "4.8")
 set(GWTOOLBOXEXE_MODULE_VERSION "4,8,0,0") # used for exe module info. See GWToolbox/GWToolbox.rc
-set(GWTOOLBOXDLL_VERSION "8.35")
+set(GWTOOLBOXDLL_VERSION "8.36")
 set(GWTOOLBOXDLL_VERSION_BETA "") # can be anything. Marks beta version if not empty.
-set(GWTOOLBOX_MODULE_VERSION "8,35,0,0")
+set(GWTOOLBOX_MODULE_VERSION "8,36,0,0")
 
 find_package(Git QUIET)
 set(GWTOOLBOX_GIT_HASH "unknown")
