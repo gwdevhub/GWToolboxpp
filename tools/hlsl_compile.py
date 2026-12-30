@@ -33,6 +33,8 @@ import subprocess
 import sys
 import tempfile
 
+from d3dbc_legalize import legalize
+
 BYTES_PER_ROW = 12
 D3D_COMPILE_STANDARD_FILE_INCLUDE = ctypes.c_void_p(1)
 VALUELESS_FXC_FLAGS = {"/nologo", "/Od", "/O0", "/O1", "/O2", "/O3", "/Zi", "/Zpr", "/Zpc"}
@@ -122,7 +124,7 @@ def main():
     if options.d3dcompiler:
         bytecode = compile_with_d3dcompiler(entry, profile, source, fxc_argv)
     else:
-        bytecode = compile_with_vkd3d(options.vkd3d_compiler, entry, profile, source)
+        bytecode = legalize(compile_with_vkd3d(options.vkd3d_compiler, entry, profile, source))
     if not bytecode:
         sys.exit(f"hlsl_compile: no bytecode produced for {source}")
 

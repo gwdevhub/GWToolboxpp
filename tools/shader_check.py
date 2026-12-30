@@ -65,17 +65,25 @@ def temporary_count(parameter):
     return (parameter & 0x7FF) + 1 if register_type(parameter) == 0 else 0
 
 
-def constant_registers(opcode, operands):
-    registers, position = set(), 0
+def operand_positions(opcode, operands):
+    position = 0
     if opcode not in NO_DESTINATION and operands:
+        yield 0, True
         position = 2 if operands[0] & RELATIVE_ADDRESSING else 1
     while position < len(operands):
-        parameter = operands[position]
-        relative = bool(parameter & RELATIVE_ADDRESSING) and position + 1 < len(operands)
-        if register_type(parameter) == CONSTANT_FLOAT_REGISTER:
-            registers.add((parameter & 0x7FF, operands[position + 1] if relative else None))
-        position += 2 if relative else 1
-    return registers
+        yield position, False
+        position += 2 if operands[position] & RELATIVE_ADDRESSING and position + 1 < len(operands) else 1
+
+
+def constant_key(operands, position):
+    parameter = operands[position]
+    relative = bool(parameter & RELATIVE_ADDRESSING) and position + 1 < len(operands)
+    return parameter & 0x7FF, operands[position + 1] if relative else None
+
+
+def constant_registers(opcode, operands):
+    return {constant_key(operands, position) for position, is_destination in operand_positions(opcode, operands)
+            if not is_destination and register_type(operands[position]) == CONSTANT_FLOAT_REGISTER}
 
 
 def read_constant_table(table):
