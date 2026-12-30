@@ -8,11 +8,13 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.36
+* [Fix] [Environment and Lighting](/docs/environment_and_lighting/): when the effects can't run, the window now says why instead of "Waiting for a map to load", and a **Log** section records error codes you can copy when asking for help.
+* [Minor] Settings that draw in the game world now say when the graphics device refuses something, with a **Compositor log** you can copy.
+* [Perf] Icons and textures the toolbox reads from the game's data are freed once nothing has used them for a while, instead of staying in memory until the toolbox closes.
 * [Fix] GWToolbox no longer requires a CPU with AVX2: 8.35 failed to start on Parallels on Apple Silicon Macs and on older processors.
+* [Developers] GWToolboxdll no longer exports `GetSkillImage`.
 
 ## Version 8.35
-* [Perf] Icons and textures the toolbox reads from the game's data are freed once nothing has used them for a while, instead of staying in memory until the toolbox closes.
-* [Developers] GWToolboxdll no longer exports `GetSkillImage`.
 * [Fix] Effects Monitor: fixed a crash when an effect landed on you after you cast spirits, with **Track nearby spirit timers** on and no other effects on you at the time.
 * [New] [Weather](/docs/weather/): **Hide the game's own rain and snow** hides the rain and snow of maps that have their own, such as towns during Wintersday, while a weather condition is showing.
 * [Minor] FPS Fix, which lifted the game's 90 FPS cap, is now only in debug builds.
