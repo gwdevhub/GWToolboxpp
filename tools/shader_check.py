@@ -15,7 +15,11 @@ MAX_PIXEL_INSTRUCTIONS = 4096
 MAX_TEMPORARIES = 32
 
 COMMENT, END = 0xFFFE, 0xFFFF
-DECLARATIONS = {31, 47, 48, 81}
+DECLARATIONS = {31, 47, 48, 81, 82, 83}
+NO_DESTINATION = {25, 26, 27, 38, 40, 41, 44, 45}
+CONSTANT_FLOAT_REGISTER = 2
+RELATIVE_ADDRESSING = 0x2000
+MAX_CONSTANT_REGISTERS_PER_INSTRUCTION = 1
 BLOCK_OPENERS = {27, 38, 40, 41}
 BLOCK_CLOSERS = {29, 39, 43}
 GRADIENT_INSTRUCTIONS = {66: "texld", 91: "dsx", 92: "dsy"}
@@ -31,7 +35,7 @@ def read_header(path):
 
 def walk(bytecode):
     tokens = struct.unpack(f"<{len(bytecode) // 4}I", bytecode[:len(bytecode) // 4 * 4])
-    instructions, constants, temporaries, index = [], {}, 0, 1
+    instructions, constants, temporaries, conflicts, index = [], {}, 0, [], 1
     while index < len(tokens):
         opcode = tokens[index] & 0xFFFF
         if opcode == END:
@@ -46,13 +50,32 @@ def walk(bytecode):
                 instructions.append(opcode)
                 if length:
                     temporaries = max(temporaries, temporary_count(tokens[index + 1]))
+                registers = constant_registers(opcode, tokens[index + 1:index + 1 + length])
+                if len(registers) > MAX_CONSTANT_REGISTERS_PER_INSTRUCTION:
+                    conflicts.append((len(instructions), registers))
         index += 1 + length
-    return tokens[0], instructions, constants, temporaries
+    return tokens[0], instructions, constants, temporaries, conflicts
+
+
+def register_type(parameter):
+    return ((parameter >> 28) & 0x7) | ((parameter >> 8) & 0x18)
 
 
 def temporary_count(parameter):
-    register_type = ((parameter >> 28) & 0x7) | ((parameter >> 8) & 0x18)
-    return (parameter & 0x7FF) + 1 if register_type == 0 else 0
+    return (parameter & 0x7FF) + 1 if register_type(parameter) == 0 else 0
+
+
+def constant_registers(opcode, operands):
+    registers, position = set(), 0
+    if opcode not in NO_DESTINATION and operands:
+        position = 2 if operands[0] & RELATIVE_ADDRESSING else 1
+    while position < len(operands):
+        parameter = operands[position]
+        relative = bool(parameter & RELATIVE_ADDRESSING) and position + 1 < len(operands)
+        if register_type(parameter) == CONSTANT_FLOAT_REGISTER:
+            registers.add((parameter & 0x7FF, operands[position + 1] if relative else None))
+        position += 2 if relative else 1
+    return registers
 
 
 def read_constant_table(table):
@@ -80,7 +103,7 @@ def read_sources(path, seen):
 
 def check(bytecode, source):
     name = os.path.splitext(os.path.basename(source))[0]
-    version, instructions, constants, temporaries = walk(bytecode)
+    version, instructions, constants, temporaries, conflicts = walk(bytecode)
     is_pixel_shader = name.endswith("_ps")
     problems = []
 
@@ -101,6 +124,14 @@ def check(bytecode, source):
 
     if temporaries > MAX_TEMPORARIES:
         problems.append(f"{temporaries} temporary registers, over the limit of {MAX_TEMPORARIES}")
+
+    for number, registers in conflicts[:3]:
+        names = " and ".join(sorted(f"c{index}[a0]" if address is not None else f"c{index}" for index, address in registers))
+        problems.append(f"instruction {number} reads {names}; Windows' Direct3D 9 refuses any instruction that reads more than one "
+                        f"constant register (vkd3d does not insert the mov fxc would). Copy one into a variable the compiler "
+                        f"cannot fold back into a constant, or pass it from the CPU as the one register the instruction reads")
+    if len(conflicts) > 3:
+        problems.append(f"{len(conflicts) - 3} more instructions read several constant registers")
 
     depth, gradients = 0, []
     for opcode in instructions:
