@@ -409,8 +409,9 @@ foreach(FILE ${HLSL_VERTEX_SHADER_FILES} ${HLSL_PIXEL_SHADER_FILES})
   set(OUTPUT_FILE ${FILE_DIR}/${FILE_NOEXT}.h)
   add_custom_command(OUTPUT ${OUTPUT_FILE}
                      COMMAND ${HLSL_COMPILE_COMMAND} /nologo /E main /T ${shadertype}_3_0 /Vn ${FILE_NOEXT} /O3 /Zi /Fh ${OUTPUT_FILE} ${FILE}
+                     COMMAND ${Python3_EXECUTABLE} "${PROJECT_SOURCE_DIR}/tools/shader_check.py" ${OUTPUT_FILE} ${FILE}
                      MAIN_DEPENDENCY ${FILE}
-                     DEPENDS ${HLSL_INCLUDE_FILES}
+                     DEPENDS ${HLSL_INCLUDE_FILES} "${PROJECT_SOURCE_DIR}/tools/shader_check.py"
                      COMMENT "HLSL ${FILE}"
                      WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
                      VERBATIM)

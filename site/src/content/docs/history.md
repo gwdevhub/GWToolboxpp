@@ -8,6 +8,9 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.36
+* [Fix] Lines and shapes drawn in the game world could show gaps, or quest paths could lose their dotted style, depending on the graphics card.
+* [Minor] [Environment and Lighting](/docs/environment_and_lighting/): the shadow shaders are much smaller, for graphics cards with tighter limits.
+* [Developers] The build now fails on shaders that compile with vkd3d but would be wrong or refused on Windows.
 * [Fix] Launcher: fixed the window shrinking to a narrow sliver on PCs where Windows' **Text size** is set above 100%.
 * [Fix] Fixed Guild Wars crashing on exit when GWToolbox was running.
 * [Fix] [Environment and Lighting](/docs/environment_and_lighting/): memory no longer keeps growing in a busy outpost as players come, go and change gear.

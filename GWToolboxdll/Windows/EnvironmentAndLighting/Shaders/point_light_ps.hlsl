@@ -12,17 +12,23 @@ float4 Shape : register(c12);
 // A fire's flames are about this wide, which sets how fast its shadows soften away from what casts them.
 static const float FlameWidth = 12;
 
-float BlockerDistance(sampler2D map, float2 coord, float4 depth)
+float4 BlockerDistances(sampler2D map, float4 first, float4 second, float4 depth)
 {
-    float2 uv = (depth.zw + clamp(coord, .5, ShadowSlot.z - .5)) * ShadowDepth.zw;
-    float blocker = tex2Dlod(map, float4(uv, 0, 0)).r;
-    if (ShadowSlot.w > .5) blocker = min(blocker, tex2Dlod(ActorShadow, float4(uv, 0, 0)).r);
-    return depth.y / (blocker - depth.x);
+    float4 low = .5, high = ShadowSlot.z - .5;
+    float4 a = (depth.zwzw + clamp(first, low, high)) * ShadowDepth.zwzw;
+    float4 b = (depth.zwzw + clamp(second, low, high)) * ShadowDepth.zwzw;
+    float4 blockers = float4(tex2Dlod(map, float4(a.xy, 0, 0)).r, tex2Dlod(map, float4(a.zw, 0, 0)).r,
+                             tex2Dlod(map, float4(b.xy, 0, 0)).r, tex2Dlod(map, float4(b.zw, 0, 0)).r);
+    if (ShadowSlot.w > .5) {
+        blockers = min(blockers, float4(tex2Dlod(ActorShadow, float4(a.xy, 0, 0)).r, tex2Dlod(ActorShadow, float4(a.zw, 0, 0)).r,
+                                        tex2Dlod(ActorShadow, float4(b.xy, 0, 0)).r, tex2Dlod(ActorShadow, float4(b.zw, 0, 0)).r));
+    }
+    return depth.y / (blockers - depth.x);
 }
 
 #include "soft_shadow.hlsli"
 
-float ShadowVisibility(float3 position, float3 normal, float2x2 spin)
+float ShadowVisibility(float3 position, float3 normal)
 {
     float3 v = position - ShadowCenter.xyz;
     v += normal * (length(v) * 3 / ShadowSlot.z);
@@ -48,7 +54,7 @@ float ShadowVisibility(float3 position, float3 normal, float2x2 spin)
     float2 tile = float2(ShadowCenter.w, ShadowSlot.y) + float2(face < 3 ? face : face - 3, face < 3 ? 0 : 1) * ShadowSlot.z;
     float2 local = (.5 + float2(.5, -.5) * xy / z) * ShadowSlot.z;
     float tolerance = 1.5 + z * .012;
-    return 1 - SoftOcclusion(SceneryShadow, local, z, float4(ShadowDepth.xy, tile), 1, ShadowSlot.z / (2 * z), 0, FlameWidth, 1, spin, tolerance).x;
+    return 1 - SoftOcclusion(SceneryShadow, local, z, float4(ShadowDepth.xy, tile), 1, ShadowSlot.z / (2 * z), 0, FlameWidth, 1, tolerance).x;
 }
 
 Output main(float2 pixel : VPOS)
@@ -63,7 +69,10 @@ Output main(float2 pixel : VPOS)
     float3 direction = toLight * rsqrt(max(d2, .0001));
     float visible = Facing(normal, direction, Shape.x);
     float shadow = 1;
-    [branch] if (ShadowSlot.x > .5 && visible > 0) shadow = ShadowVisibility(s.position, normal, PixelSpin(pixel));
+    [branch] if (ShadowSlot.x > .5 && visible > 0) {
+        TurnDisk(pixel);
+        shadow = ShadowVisibility(s.position, normal);
+    }
     float within = Within(d2, Shape.w);
     visible = lerp(visible, 1, within);
     shadow = lerp(shadow, 1, within);

@@ -16,8 +16,8 @@
 #include <Utils/TerrainDrape.h>
 #include <Widgets/Minimap/GameWorldRenderer.h>
 #include <Widgets/Minimap/Minimap.h>
-#include <Windows/Pathfinding/NavMesh.h>           // per-sample plane resolution for path/overlay draping
-#include <Windows/Pathfinding/PathfindingWindow.h> // GetResidentNavMesh
+#include <Windows/Pathfinding/NavMesh.h>
+#include <Windows/Pathfinding/PathfindingWindow.h>
 #include <ImGuiAddons.h>
 
 #include "GWCA/GameEntities/Agent.h"
@@ -30,20 +30,18 @@ namespace {
     bool need_sync_markers = true;
     bool render_under_ui = true;
 
-    // Test overlays against the scene depth buffer so world geometry hides them.
     bool occlude_behind_terrain = false;
 
-    float z_lift = 2.f; // raise above the surface so lines draw on top of terrain instead of z-fighting it (GW up is -z)
+    float z_lift = 2.f;
 
     GameWorldRenderer::RenderableVectors renderables;
     std::mutex renderables_mutex{};
 
-    // Hash index over `renderables`, rebuilt per sync, so the Sync* passes reuse already-draped polys in O(1) instead of O(N^2) matching (which froze the compositor draw on the navmesh overlay's thousands of edges).
     std::unordered_multimap<uint64_t, size_t> renderable_index;
 
     uint64_t PolyMatchKey(const GameWorldRenderer::GenericPolyRenderable& p)
     {
-        uint64_t h = 1469598103934665603ull; // FNV-1a over the fields find_matching_poly compares
+        uint64_t h = 1469598103934665603ull;
         const auto mix = [&h](uint32_t v) { h = (h ^ v) * 1099511628211ull; };
         mix(static_cast<uint32_t>(p.map_id));
         mix(p.col);
@@ -57,7 +55,6 @@ namespace {
         return h;
     }
 
-    // Token for our under-UI draw registered with the shared compositor (0 = not registered).
     int compositor_token = 0;
 
     constexpr GW::Vec2f lerp(const GW::Vec2f& a, const GW::Vec2f& b, const float t)
@@ -69,24 +66,23 @@ namespace {
 
     // ===== Batched navmesh-overlay line buffer =====
     struct NavmeshBatch {
-        GW::Constants::MapID map_id = GW::Constants::MapID::None;     // map the LIVE verts belong to
-        GW::Constants::MapID pending_map = GW::Constants::MapID::None; // map `lines`/`staging` are being built for
-        std::vector<GameWorldRenderer::BatchedLine> lines; // source segments (game coords + colour) being draped
-        std::vector<D3DVertex> verts;                      // LIVE draped line-list vertices (drawn)
-        std::vector<D3DVertex> staging;                    // next set, draped incrementally; swapped in when done
-        size_t build_cursor = 0;                           // next source line to drape into staging
-        bool building = false;                             // a staging build is in progress
+        GW::Constants::MapID map_id = GW::Constants::MapID::None;
+        GW::Constants::MapID pending_map = GW::Constants::MapID::None;
+        std::vector<GameWorldRenderer::BatchedLine> lines;
+        std::vector<D3DVertex> verts;
+        std::vector<D3DVertex> staging;
+        size_t build_cursor = 0;
+        bool building = false;
         IDirect3DVertexBuffer9* vb = nullptr;
-        size_t vb_cap = 0;                                 // capacity in vertices
-        bool vb_dirty = false;                             // verts changed since last upload
+        size_t vb_cap = 0;
+        bool vb_dirty = false;
     };
     NavmeshBatch navmesh_batch;
-    float navmesh_sample_spacing = 5.f; // gw between surface samples when draping overlay edges (user-tunable)
+    float navmesh_sample_spacing = 5.f;
     ShapeGeometry::LineWidth navmesh_world_map_line_width;
     constexpr size_t kMaxNavmeshBatchVerts = 4'000'000;
     bool navmesh_batch_capped_warned = false;
 
-    // Full mesh (not draped) for the 2D top-down M-key world map. WorldMapWidget redraws these flat each frame.
     std::vector<GameWorldRenderer::BatchedLine> navmesh_worldmap_lines;
     GW::Constants::MapID navmesh_worldmap_map = GW::Constants::MapID::None;
     bool navmesh_clear_requested = false;
@@ -177,14 +173,13 @@ namespace {
         return true;
     }
 
-    // Draw the whole navmesh as one line list (called inside the shared world pipeline, with the compass stencil).
     void DrawNavmeshBatch(IDirect3DDevice9* device, GW::Constants::MapID map_id)
     {
         auto& b = navmesh_batch;
         if (b.map_id != map_id || b.verts.size() < 2) return;
         if (!EnsureNavmeshBatchVb(device)) return;
-        const BOOL dotted_off[1] = {FALSE};
-        device->SetPixelShaderConstantB(0, dotted_off, 1);
+        constexpr float dotted_off[4] = {};
+        device->SetPixelShaderConstantF(5, dotted_off, 1);
         if (device->SetStreamSource(0, b.vb, 0, sizeof(D3DVertex)) != D3D_OK) return;
         device->DrawPrimitive(D3DPT_LINELIST, 0, static_cast<UINT>(b.verts.size() / 2));
     }
@@ -199,13 +194,12 @@ namespace {
             const auto angle = slice * static_cast<float>(i);
             points.emplace_back(marker.x + size * std::cos(angle), marker.y + size * std::sin(angle), marker.zplane);
         }
-        points.push_back(points.at(0)); // close the loop
+        points.push_back(points.at(0));
         return points;
     }
 
     GameWorldRenderer::GenericPolyRenderable* find_matching_poly(const GameWorldRenderer::GenericPolyRenderable& poly_to_find)
     {
-        // Reuse an already-plotted poly (keeps its draped vertex buffer) via the prebuilt index — O(1) average instead of an O(N) scan, so a full sync is O(N) not O(N^2).
         const auto range = renderable_index.equal_range(PolyMatchKey(poly_to_find));
         for (auto it = range.first; it != range.second; ++it) {
             auto& check = renderables[it->second];
@@ -219,14 +213,13 @@ namespace {
                 if (check.points[i] != poly_to_find.points[i]) { same = false; break; }
             }
             if (same) {
-                renderable_index.erase(it); // consume: the caller moves-from it, so it can't be claimed twice
+                renderable_index.erase(it);
                 return &check;
             }
         }
         return nullptr;
     }
 
-    // Compute vertex altitudes (once, requires the correct map) then upload to the device buffer.
     bool AddPolyToDevice(GameWorldRenderer::GenericPolyRenderable& poly, IDirect3DDevice9* device)
     {
         auto& vertices = poly.vertices;
@@ -238,7 +231,6 @@ namespace {
         const uint32_t num_planes = static_cast<uint32_t>(pathing_map->size());
 
         if (poly.filled) {
-            // Filled shapes are an earcut triangle soup (no vertex order), so no continuity: drape each vertex on the highest surface among the shape's own planes.
             std::vector<uint32_t> candidate_planes;
             for (const auto& pt : poly.points) {
                 if (std::ranges::find(candidate_planes, pt.zplane) == candidate_planes.end())
@@ -251,24 +243,23 @@ namespace {
             auto* nav = PathfindingWindow::GetResidentNavMesh();
             GW::GamePos seed_pos = poly.points.empty() ? GW::GamePos{} : poly.points.front();
             float prev = TerrainDrape::QueryAltAt(seed_pos.x, seed_pos.y, seed_pos.zplane);
-            if (prev == 0.f) prev = TerrainDrape::ClosestZ(seed_pos.x, seed_pos.y, num_planes, -1.0e9f); // highest surface
+            if (prev == 0.f) prev = TerrainDrape::ClosestZ(seed_pos.x, seed_pos.y, num_planes, -1.0e9f);
             const float seed = prev;
             for (size_t i = poly.vertices_processed; i < vertices.size(); i++, poly.vertices_processed++) {
                 if (i == poly.centre_count) prev = seed;
                 float z;
                 if (nav) {
                     z = nav->DrapeHeightAt(vertices[i].x, vertices[i].y, prev);
-                    if (z == ALTITUDE_UNKNOWN) z = prev; // over a gap with no walkable poly: hold height, don't sink to the ground
+                    if (z == ALTITUDE_UNKNOWN) z = prev;
                 }
                 else {
-                    z = TerrainDrape::ClosestZ(vertices[i].x, vertices[i].y, num_planes, prev); // navmesh not built yet
+                    z = TerrainDrape::ClosestZ(vertices[i].x, vertices[i].y, num_planes, prev);
                 }
                 if (z != ALTITUDE_UNKNOWN) prev = z;
                 vertices[i].z = z;
             }
         }
 
-        // Backfill no-data vertices by holding the last known altitude so the line never spikes off-screen.
         float fill = ALTITUDE_UNKNOWN;
         for (const auto& v : vertices)
             if (v.z != ALTITUDE_UNKNOWN) { fill = v.z; break; }
@@ -278,7 +269,6 @@ namespace {
                 if (v.z == ALTITUDE_UNKNOWN) v.z = last;
                 else last = v.z;
             }
-            // After backfill so the sentinel is never lifted (the compare above is exact).
             for (auto& v : vertices) v.z -= z_lift;
         }
 
@@ -312,7 +302,7 @@ namespace {
         poly.vb->Unlock();
         return true;
     }
-} // namespace
+}
 
 GameWorldRenderer::GenericPolyRenderable::GenericPolyRenderable(
     const GW::Constants::MapID map_id,
@@ -348,7 +338,7 @@ bool GameWorldRenderer::GenericPolyRenderable::Prepare(IDirect3DDevice9* device)
     }
     const bool thick_outline = vertices.empty() && thickness > 0 && !filled;
     if (vertices.empty()) {
-        if (filled && points.size() >= 3) { // need >= 3 points for one triangle
+        if (filled && points.size() >= 3) {
             std::vector<GW::GamePos> lerp_points{};
             for (size_t i = 0; i < points.size(); i++) {
                 if (!lerp_points.empty() && lerp_steps_per_line > 0) {
@@ -367,7 +357,6 @@ bool GameWorldRenderer::GenericPolyRenderable::Prepare(IDirect3DDevice9* device)
             }
         }
         else {
-            // Sample each segment ~every 50 gwinches so a slope/stairs/bridge between hops follows the surface instead of a straight chord; lerp_steps_per_line is the floor. Plane draping is resolved in AddPolyToDevice.
             constexpr float sample_spacing = 50.f;
             for (size_t i = 0; i < points.size(); i++) {
                 const auto& pt = points[i];
@@ -386,7 +375,6 @@ bool GameWorldRenderer::GenericPolyRenderable::Prepare(IDirect3DDevice9* device)
     }
 
     if (thick_outline) {
-        // The centre line goes first, drawn as a 1px line where the strip is narrower than a pixel.
         const auto strip = D3DThickPolyline(vertices, static_cast<float>(thickness));
         centre_count = vertices.size();
         vertices.insert(vertices.end(), strip.begin(), strip.end());
@@ -403,8 +391,7 @@ void GameWorldRenderer::GenericPolyRenderable::Draw(IDirect3DDevice9* device)
         return;
 
     if (from_player_pos && thickness == 0 && vertices.size() > 1) {
-        // Any movement re-anchors: a distance threshold leaves the line's start trailing the player and snapping forward, which reads as jitter.
-        // Standing still still costs nothing, and a few dozen vertices against the Y-row drape index is cheap per-frame.
+        // Re-anchor on any movement: a distance threshold leaves the start trailing the player, which reads as jitter.
         const auto player = GW::Agents::GetControlledCharacter();
         if (player && (!anchored || player->pos.x != anchor_x || player->pos.y != anchor_y)) {
             anchor_x = player->pos.x;
@@ -423,19 +410,19 @@ void GameWorldRenderer::GenericPolyRenderable::Draw(IDirect3DDevice9* device)
                 float z;
                 if (nav) {
                     z = nav->DrapeHeightAt(sx, sy, prev);
-                    if (z == ALTITUDE_UNKNOWN) z = prev; // gap with no walkable poly: hold height, don't sink to the ground
+                    if (z == ALTITUDE_UNKNOWN) z = prev;
                 }
                 else {
-                    z = num_planes ? TerrainDrape::ClosestZ(sx, sy, num_planes, prev) : ALTITUDE_UNKNOWN; // navmesh not built yet
+                    z = num_planes ? TerrainDrape::ClosestZ(sx, sy, num_planes, prev) : ALTITUDE_UNKNOWN;
                 }
                 if (z != ALTITUDE_UNKNOWN) prev = z; else z = prev;
                 vertices[j].x = sx;
                 vertices[j].y = sy;
-                vertices[j].z = z - z_lift; // `prev` stays unlifted: it seeds the next drape query
+                vertices[j].z = z - z_lift;
             }
 
             void* mem_loc = nullptr;
-            // flags=0, not D3DLOCK_DISCARD: DISCARD needs D3DUSAGE_DYNAMIC but this is MANAGED, so it's ignored and the lock serialises against the GPU.
+            // Not D3DLOCK_DISCARD: it needs D3DUSAGE_DYNAMIC, and this buffer is MANAGED.
             auto res = vb->Lock(0, vertices.size() * sizeof(D3DVertex), &mem_loc, 0);
             if (res == S_OK) {
                 memcpy(mem_loc, vertices.data(), vertices.size() * sizeof(D3DVertex));
@@ -448,13 +435,12 @@ void GameWorldRenderer::GenericPolyRenderable::Draw(IDirect3DDevice9* device)
         return;
     }
 
-    const BOOL dotted_effect_constant[1] = {static_cast<BOOL>(use_dotted_effect)};
-    if (device->SetPixelShaderConstantB(0, dotted_effect_constant, 1) != D3D_OK) {
+    const float dotted_constant[4] = {use_dotted_effect ? 1.f : 0.f, 0.f, 0.f, 0.f};
+    if (device->SetPixelShaderConstantF(5, dotted_constant, 1) != D3D_OK) {
         Log::Error("GameWorldRenderer: unable to SetPixelShaderConstantF#3, aborting render.");
         return;
     }
 
-    // Guard the counts: an empty line would underflow vertices.size()-1 (size_t) and crash DrawPrimitive.
     if (filled) {
         if (vertices.size() >= 3) device->DrawPrimitive(D3DPT_TRIANGLELIST, 0, vertices.size() / 3);
     }
@@ -506,8 +492,6 @@ void GameWorldRenderer::DrawRenderablesInWorld(IDirect3DDevice9* device, std::ve
 
 void GameWorldRenderer::UpdateCompositorRegistration()
 {
-    // Register our under-UI draw with the shared compositor only while that mode is wanted; the
-    // module's enabled state is handled by Initialize()/SignalTerminate().
     if (render_under_ui && !compositor_token) {
         compositor_token = GameWorldCompositor::RegisterDraw(&GameWorldRenderer::DrawInWorld);
     }
@@ -517,8 +501,6 @@ void GameWorldRenderer::UpdateCompositorRegistration()
     }
 }
 
-// The actual world draw: sync markers, set up the shared world pipeline, draw (compass punched out).
-// Invoked either by the compositor (under the UI) or by Render() (on top), never both in one frame.
 void GameWorldRenderer::DrawInWorld(IDirect3DDevice9* device)
 {
     ApplyPendingNavmeshClear();
@@ -526,10 +508,9 @@ void GameWorldRenderer::DrawInWorld(IDirect3DDevice9* device)
         return;
     }
     if (need_sync_markers) {
-        // Sync on the render thread: creating vertex buffers needs the D3D device.
         SyncAllMarkers();
     }
-    StepNavmeshBatchBuild(); // advance the incremental, surface-draped navmesh line buffer (bounded per frame)
+    StepNavmeshBatchBuild();
     if (renderables.empty() && navmesh_batch.verts.empty()) {
         return;
     }
@@ -538,15 +519,15 @@ void GameWorldRenderer::DrawInWorld(IDirect3DDevice9* device)
         const auto map_id = GW::Map::GetMapID();
         renderables_mutex.lock();
 
-        // Bound first-time surface draping to a frame slice: AddPolyToDevice samples QueryAltitude per new line, so a burst of fresh edges would freeze the game thread; QueryAltitude can't run off-thread, so spread draping across frames. Already-draped renderables (cached vb) always draw.
+        // QueryAltitude cannot run off the game thread, so first-time draping is spread across frames.
         const auto drape_timer = TIMER_INIT();
         bool drape_budget_spent = false;
 
         auto draw_renderables = [&] {
             for (auto& renderable : renderables) {
                 if (renderable.map_id != map_id) continue;
-                if (renderable.vb == nullptr) { // first draw computes altitudes (heavy)
-                    if (drape_budget_spent) continue; // out of time this frame; drape it next frame
+                if (renderable.vb == nullptr) {
+                    if (drape_budget_spent) continue;
                     renderable.Draw(device);
                     if (TIMER_DIFF(drape_timer) >= 2) drape_budget_spent = true;
                 }
@@ -554,7 +535,7 @@ void GameWorldRenderer::DrawInWorld(IDirect3DDevice9* device)
                     renderable.Draw(device);
                 }
             }
-            DrawNavmeshBatch(device, map_id); // batched navmesh overlay: one draw call, same pipeline
+            DrawNavmeshBatch(device, map_id);
         };
 
         draw_renderables();
@@ -602,7 +583,6 @@ void GameWorldRenderer::DrawSettings()
     ImGui::DragFloat("Fog factor", &fog_factor, 0.1f, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
     ImGui::ShowHelp("Scales from 0.0 (disabled) to 1.0");
     if (ImGui::DragFloat("Height lift", &z_lift, 0.5f, 0.f, 200.f, "%.1f", ImGuiSliderFlags_AlwaysClamp)) {
-        // The lift is baked into each renderable's vertex buffer, so drop them and let the next sync re-drape.
         renderables_mutex.lock();
         renderables.clear();
         renderables_mutex.unlock();
@@ -707,7 +687,6 @@ void GameWorldRenderer::Terminate()
 void GameWorldRenderer::SyncAllMarkers()
 {
     renderables_mutex.lock();
-    // Index the current renderables so the three Sync* passes match in O(1); find_matching_poly reads it.
     renderable_index.clear();
     renderable_index.reserve(renderables.size());
     for (size_t i = 0; i < renderables.size(); i++)
@@ -749,7 +728,6 @@ GameWorldRenderer::RenderableVectors GameWorldRenderer::SyncLines()
         if (!(line->map == map_id || line->map == GW::Constants::MapID::None))
             continue;
         if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost && map_id == GW::Constants::MapID::Domain_of_Anguish && !line->draw_everywhere) {
-            // don't draw normal lines in doa outpost
             continue;
         }
         std::vector points = {line->p1, line->p2};
@@ -786,7 +764,6 @@ GameWorldRenderer::RenderableVectors GameWorldRenderer::SyncPolys()
         if (!(poly.map == map_id || poly.map == GW::Constants::MapID::None))
             continue;
         if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost && map_id == GW::Constants::MapID::Domain_of_Anguish) {
-            // don't draw normal polys in doa outpost
             continue;
         }
         const std::vector<GW::GamePos> pts(poly.points.begin(), poly.points.end());
@@ -819,7 +796,6 @@ GameWorldRenderer::RenderableVectors GameWorldRenderer::SyncMarkers()
             continue;
         }
         if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost && map_id == GW::Constants::MapID::Domain_of_Anguish) {
-            // don't draw normal markers in doa outpost
             continue;
         }
 
@@ -847,8 +823,7 @@ GameWorldRenderer::RenderableVectors GameWorldRenderer::SyncMarkers()
 
 void GameWorldRenderer::Initialize()
 {
-    ToolboxModule::Initialize(); // registers DrawSettingsInternal() under "In-game rendering"
-    // Register fields against this module so they persist in their own section, not under the Minimap.
+    ToolboxModule::Initialize();
     RegisterSettings(this);
     UpdateCompositorRegistration();
 }
@@ -866,8 +841,6 @@ void GameWorldRenderer::DrawSettingsInternal()
 
 void GameWorldRenderer::SignalTerminate()
 {
-    // Drop our under-UI draw the instant the module is disabled; the shared compositor removes its
-    // hook once no module is registered. Render() stops being called too (gated on module enabled).
     if (compositor_token) {
         GameWorldCompositor::UnregisterDraw(compositor_token);
         compositor_token = 0;

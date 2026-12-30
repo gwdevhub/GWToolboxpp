@@ -400,6 +400,8 @@ void GameWorldCompositor::SetDistanceFog(IDirect3DDevice9* device, const float m
     device->SetPixelShaderConstantF(3, eye_constant, 1);
     constexpr float min_line_off[4] = {};
     device->SetPixelShaderConstantF(4, min_line_off, 1);
+    constexpr float dotted_off[4] = {};
+    device->SetPixelShaderConstantF(5, dotted_off, 1);
 }
 
 bool GameWorldCompositor::SetupPipeline(IDirect3DDevice9* device, const bool occlude, const float max_distance, const float fog_factor)
