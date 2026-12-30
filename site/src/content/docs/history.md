@@ -8,6 +8,7 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.36
+* [Fix] Confirmation dialogs opened by a chat command no longer flash up and answer themselves from the Enter that sent the command.
 * [Fix] Lines and shapes drawn in the game world could show gaps, or quest paths could lose their dotted style, depending on the graphics card.
 * [Minor] [Environment and Lighting](/docs/environment_and_lighting/): the shadow shaders are much smaller, for graphics cards with tighter limits.
 * [Developers] The build now fails on shaders that compile with vkd3d but would be wrong or refused on Windows.

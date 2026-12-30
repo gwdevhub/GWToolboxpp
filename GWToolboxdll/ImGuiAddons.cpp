@@ -164,7 +164,6 @@ namespace {
         const float sin_a = sinf(angle_rad);
         const int vtx0 = dl->VtxBuffer.Size;
         dl->AddText({center.x - sz.x * 0.5f, center.y - sz.y * 0.5f}, col, text);
-        // CW rotation: (dx, dy) -> (dx*cos + dy*sin, -dx*sin + dy*cos)
         for (int i = vtx0; i < dl->VtxBuffer.Size; i++) {
             ImDrawVert& v = dl->VtxBuffer[i];
             const float dx = v.pos.x - center.x;
@@ -201,7 +200,6 @@ namespace ImGui {
         float scale_y = max_height / size.y;
         float scale = (scale_x < scale_y) ? scale_x : scale_y;
 
-        // Don't upscale, only downscale
         if (scale > 1.0f) scale = 1.0f;
 
         ImVec2 scaled_size = ImVec2(size.x * scale, size.y * scale);
@@ -505,28 +503,25 @@ namespace ImGui {
             }
             return;
         }
-        static bool was_enter_down = true, was_escape_down = true;
+        static double appeared_at = 0.0;
         if (ImGui::IsWindowAppearing()) {
-            was_enter_down = ImGui::IsKeyDown(ImGuiKey_Enter);
-            was_escape_down = ImGui::IsKeyDown(ImGuiKey_Escape);
+            appeared_at = ImGui::GetTime();
         }
-        bool is_enter_down = ImGui::IsKeyDown(ImGuiKey_Enter);
-        bool is_escape_down = ImGui::IsKeyDown(ImGuiKey_Escape);
+        // The Enter that sent a chat command can reach ImGui after the dialog it opened.
+        const auto accepts_keys = ImGui::GetTime() - appeared_at > 0.25;
         ImGui::TextUnformatted(imguiaddons_confirm_dialog_message.c_str());
 
-        if (ImGui::Button("Yes", ImVec2(120, 0)) || (!was_enter_down && is_enter_down)) {
+        if (ImGui::Button("Yes", ImVec2(120, 0)) || (accepts_keys && ImGui::IsKeyPressed(ImGuiKey_Enter, false))) {
             ImGui::CloseCurrentPopup();
             imguiaddons_confirm_dialog_callback(true, imguiaddons_confirm_dialog_wparam);
             imguiaddons_confirm_dialog_callback = nullptr;
         }
         ImGui::SameLine();
-        if (ImGui::Button("No", ImVec2(120, 0)) || (!was_escape_down && is_escape_down)) {
+        if (ImGui::Button("No", ImVec2(120, 0)) || (accepts_keys && ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
             ImGui::CloseCurrentPopup();
             imguiaddons_confirm_dialog_callback(false, imguiaddons_confirm_dialog_wparam);
             imguiaddons_confirm_dialog_callback = nullptr;
         }
-        was_escape_down = is_escape_down;
-        was_enter_down = is_enter_down;
         ImGui::EndPopup();
     }
 
@@ -648,7 +643,6 @@ namespace ImGui {
         float img_h = icon_size.y > 0.f ? icon_size.y : available_h;
         float img_w = icon_size.x > 0.f ? icon_size.x : img_h;
 
-        // Scale down if icon is larger than the button interior, preserving aspect ratio
         if (img_h > available_h || img_w > available_w) {
             const float scale = std::min(available_w / img_w, available_h / img_h);
             img_w *= scale;
@@ -741,7 +735,6 @@ namespace ImGui {
             }
         }
 
-        // find best keyboard match
         int best = -1;
         bool keyboard_selected_now = false;
         if (update_keyboard_match) {
@@ -805,7 +798,6 @@ namespace ImGui {
     }
     
 
-    // Get float ratio for height/width of image, e.g. image 200px x 100px would be 2.0f ratio
     float GetImageRatio(ImTextureID user_texture_id) {
         if (!user_texture_id)
             return .0f;
@@ -826,17 +818,14 @@ namespace ImGui {
             return uv1;
         float container_ratio = size.x / size.y;
         if (image_ratio < container_ratio) {
-            // Image is taller than the required crop; remove bottom of image to fit.
             uv1.y = container_ratio * image_ratio;
         }
         else if (image_ratio > container_ratio) {
-            // Image is wider than the required crop; remove right of image to fit.
             uv1.x = container_ratio / image_ratio;
         }
         return uv1;
     }
 
-    // Given a texture, sprite size in px and the offset of the sprite we want, fill out uv0 and uv1 coords for percentage offsets. False on failure.
     bool GetSpriteUvCoords(ImTextureID user_texture_id, const ImVec2& single_sprite_size, uint32_t sprite_offset[2], ImVec2* uv0_out, ImVec2* uv1_out)
     {
         if (!user_texture_id)
@@ -919,8 +908,8 @@ namespace ImGui {
 
         const auto container_ratio = size_of_container.x / size_of_container.y;
 
-        ImVec2 image_size;  // Final image size
-        ImVec2 offset = { 0.0f, 0.0f };  // Offset for centering the image
+        ImVec2 image_size;
+        ImVec2 offset = { 0.0f, 0.0f };
 
         if (texture_ratio > container_ratio) {
             image_size.x = size_of_container.x;
@@ -935,7 +924,7 @@ namespace ImGui {
 
         ImVec2 current_cursor_pos = ImGui::GetCursorPos();
         ImGui::SetCursorPos(ImVec2(current_cursor_pos.x + offset.x, current_cursor_pos.y + offset.y));
-        ImGui::Image(user_texture_id, image_size);        // Render the image
+        ImGui::Image(user_texture_id, image_size);
     }
 
     bool ImageButton(ImTextureID user_texture_id, const ImVec2& image_size, const ImVec2& uv0, const ImVec2& uv1, int, const ImVec4& bg_col, const ImVec4& tint_col) {
@@ -1164,7 +1153,7 @@ namespace ImGui {
             PopID();
         }
 
-        PopStyleVar(); // ItemSpacing
+        PopStyleVar();
 
         TableSetColumnIndex(1);
         return true;
