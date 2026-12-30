@@ -32,7 +32,7 @@ export function SettingsApp() {
         <div className="window-frame flex h-full flex-col border border-border bg-white">
             <TitleBar title="GWToolbox - Settings" />
             <main className="window-content flex min-h-0 flex-1 flex-col">
-                <div ref={setRoot} className="flex flex-col">
+                <div ref={setRoot} className="flex w-[303px] flex-col">
                     <section className="settings flex flex-col gap-2 p-3">
                         <label className="flex items-center gap-2 text-[13px]">
                             <input

@@ -8,6 +8,7 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.36
+* [Fix] Launcher: fixed the window shrinking to a narrow sliver on PCs where Windows' **Text size** is set above 100%.
 * [Fix] Fixed Guild Wars crashing on exit when GWToolbox was running.
 * [Fix] [Environment and Lighting](/docs/environment_and_lighting/): memory no longer keeps growing in a busy outpost as players come, go and change gear.
 * [Fix] [Environment and Lighting](/docs/environment_and_lighting/): when the effects can't run, the window now says why instead of "Waiting for a map to load", and a **Log** section records error codes you can copy when asking for help.

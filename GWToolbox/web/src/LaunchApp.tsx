@@ -31,7 +31,7 @@ export function LaunchApp() {
                 action={state?.launcherUpdateAvailable ? <UpdateAvailableButton onClick={() => call('updateLauncher')} /> : undefined}
             />
             <main className="window-content flex min-h-0 flex-1 flex-col">
-                <div ref={setRoot} className="flex flex-col">
+                <div ref={setRoot} className="flex w-[338px] flex-col">
                     {state === null ? <p className="note p-3">Starting...</p> : <CharacterPicker state={state} />}
                     {state !== null && <InstallationStatus state={state} />}
                     <div className="flex justify-between border-t border-divider px-3 py-2">
