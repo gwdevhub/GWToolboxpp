@@ -12,6 +12,9 @@ the latest version, go to the [Home Page](./) instead.
 * [Perf] Less processor time spent working out the size of models, which helps a little in crowded places.
 * [Perf] Less processor time spent putting the game's see-through triangles in drawing order.
 * [Perf] Minimap: stopped rebuilding the quest and north markers every frame.
+* [Perf] [Environment and Lighting](/docs/environment_and_lighting/): less processor time spent on each of the game's draw calls.
+* [Minor] [Environment and Lighting](/docs/environment_and_lighting/): a map's effects are now prepared behind the loading screen instead of after it clears.
+* [Fix] [Environment and Lighting](/docs/environment_and_lighting/): with the game's SSAO on, effects no longer fail with "depth buffer has not been found" when Toolbox is loaded into a running game.
 * [Perf] Minimap: much smaller frame rate cost when a quest path or playbook is shown, or when the mission map draws range rings.
 * [Perf] World map: fixed stutter when hovering over fog with Cartographer on, and made elite capture locations and minimap lines cheaper to draw.
 * [Fix] Lines and shapes drawn in the game world no longer disturb the game's SSAO shading.

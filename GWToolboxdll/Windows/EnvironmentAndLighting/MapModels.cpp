@@ -1352,7 +1352,7 @@ namespace EnvironmentAndLighting::MapModels {
     {
         overlay_models.clear();
         sky_sun_model = 0;
-        if (const auto map = GW::GetMapContext(); map && GW::Map::GetIsMapLoaded() && !GW::UI::IsLoadingScreenShown()) {
+        if (const auto map = GW::GetMapContext(); map && GW::Map::GetIsMapLoaded()) {
             const auto sun = map->environment ? map->environment->sky.sun_sprite_draw : nullptr;
             if (sun && sun->key == GW::ObjectHandleKey::GrModel && sun->object) sky_sun_model = static_cast<const GW::GrModel*>(sun->object)->id;
             for (auto overlay = map->overlays.Get()->Next(); overlay; overlay = overlay->link.Next()) {

@@ -49,6 +49,7 @@ namespace {
         Fn original = nullptr;
     };
 
+    DeviceHook<HRESULT(WINAPI*)(IDirect3DDevice9*, DWORD, IDirect3DSurface9*)> set_target;
     DeviceHook<HRESULT(WINAPI*)(IDirect3DDevice9*, IDirect3DSurface9*)> set_depth;
     DeviceHook<HRESULT(WINAPI*)(IDirect3DDevice9*, IDirect3DSurface9**)> get_depth;
     DeviceHook<HRESULT(WINAPI*)(IDirect3DDevice9*, DWORD, const D3DRECT*, DWORD, D3DCOLOR, float, DWORD)> clear;
@@ -62,7 +63,8 @@ namespace {
 
     bool hooks_enabled = false;
     bool resources_ready = false;
-    bool was_in_world = false;
+    bool was_map_loaded = false;
+    GW::HookEntry map_context_hook;
     bool enabled = false;
     bool rendering = false;
     bool world_drawn = false;
@@ -73,6 +75,11 @@ namespace {
     bool game_sky_drawn = false;
     bool depth_is_ready = false;
     bool game_depth_on_readable = false;
+    // Asking the device on every draw is costly, so both answers are kept until the game rebinds.
+    enum class Binding : uint8_t { Unknown, No, Yes };
+    Binding world_depth_bound = Binding::Unknown, screen_sized_target = Binding::Unknown;
+
+    void ForgetBindings() { world_depth_bound = screen_sized_target = Binding::Unknown; }
     auto status = RendererStatus::Off;
     const char* failure = nullptr;
 
@@ -131,6 +138,7 @@ namespace {
         water_depth_drawn = false;
         width = height = 0;
         depth_is_ready = world_drawn = false;
+        ForgetBindings();
     }
 
     void RestoreGameDepth(IDirect3DDevice9* device)
@@ -150,6 +158,9 @@ namespace {
         failure = message;
         status = reason;
     }
+
+    // The game may not rebind its main depth until a device reset, so after a late load SSAO's is the only one seen.
+    bool HasSceneDepth() { return world_depth.surface || game_readable_depth.surface; }
 
     bool ReadBackBufferSize(IDirect3DDevice9* device)
     {
@@ -208,23 +219,28 @@ namespace {
         if (FAILED(get_depth.original(device, &current)) || !current) return;
         const auto readable = ToReadableDepth(device, current);
         if (readable != current) set_depth.original(device, readable);
+        world_depth_bound = Binding::Unknown;
         ReleaseObject(current);
     }
 
     bool IsWorldDepthBound(IDirect3DDevice9* device)
     {
+        if (world_depth_bound != Binding::Unknown) return world_depth_bound == Binding::Yes;
         IDirect3DSurface9* current = nullptr;
         if (FAILED(get_depth.original(device, &current)) || !current) return false;
         const auto result = current == world_depth.surface || current == game_readable_depth.surface;
+        world_depth_bound = result ? Binding::Yes : Binding::No;
         ReleaseObject(current);
         return result;
     }
 
     bool IsDrawingAtScreenSize(IDirect3DDevice9* device)
     {
+        if (screen_sized_target != Binding::Unknown) return screen_sized_target == Binding::Yes;
         IDirect3DSurface9* target = nullptr;
         D3DSURFACE_DESC desc{};
         const auto result = SUCCEEDED(device->GetRenderTarget(0, &target)) && SUCCEEDED(target->GetDesc(&desc)) && desc.Width == width && desc.Height == height;
+        screen_sized_target = result ? Binding::Yes : Binding::No;
         ReleaseObject(target);
         return result;
     }
@@ -892,12 +908,22 @@ namespace {
         return result;
     }
 
+    HRESULT WINAPI OnSetTarget(IDirect3DDevice9* device, const DWORD index, IDirect3DSurface9* surface)
+    {
+        GW::Hook::EnterHook();
+        const auto result = set_target.original(device, index, surface);
+        if (!index) screen_sized_target = Binding::Unknown;
+        GW::Hook::LeaveHook();
+        return result;
+    }
+
     HRESULT WINAPI OnSetDepth(IDirect3DDevice9* device, IDirect3DSurface9* surface)
     {
         GW::Hook::EnterHook();
         const auto chosen = enabled && !rendering ? ToReadableDepth(device, surface) : surface;
         if (!rendering) game_depth_on_readable = surface && surface == world_depth.game_surface && chosen == game_readable_depth.surface;
         const auto result = set_depth.original(device, chosen);
+        world_depth_bound = Binding::Unknown;
         GW::Hook::LeaveHook();
         return result;
     }
@@ -926,7 +952,7 @@ namespace {
             AdoptCurrentDepth(device);
         }
         const auto result = clear.original(device, count, rects, flags, color, z, stencil);
-        if (clears_depth && SUCCEEDED(result) && world_depth.surface && IsWorldDepthBound(device)) {
+        if (clears_depth && SUCCEEDED(result) && HasSceneDepth() && IsWorldDepthBound(device)) {
             IDirect3DSurface9* bound = nullptr;
             get_depth.original(device, &bound);
             scene_depth = bound == game_readable_depth.surface ? &game_readable_depth : &world_depth;
@@ -971,6 +997,7 @@ namespace {
     template <typename Action>
     void ForEachHook(Action&& action)
     {
+        action(set_target, OnSetTarget, 37);
         action(set_depth, OnSetDepth, 39);
         action(get_depth, OnGetDepth, 40);
         action(end_scene, OnEndScene, 42);
@@ -1036,9 +1063,11 @@ namespace EnvironmentAndLighting::SceneRenderer {
         EventLog.AddDeviceSummary(device, "Effects on");
         SkyTextures::RequestBake();
         composed = true;
-        world_drawn = depth_is_ready = was_in_world = false;
+        world_drawn = depth_is_ready = was_map_loaded = false;
         status = RendererStatus::WaitingForWorld;
         enabled = true;
+        GW::UI::RegisterUIMessageCallback(
+            &map_context_hook, GW::UI::UIMessage::kLoadMapContext, [](GW::HookStatus*, GW::UI::UIMessage, void*, void*) { was_map_loaded = false; }, 0x8000);
         // Each hook change suspends every game thread, so the hooks stay attached and pass draws through while disabled.
         if (!hooks_enabled) ForEachHook([](auto& hook, auto, int) { GW::Hook::EnableHooks(hook.target); });
         hooks_enabled = true;
@@ -1049,6 +1078,7 @@ namespace EnvironmentAndLighting::SceneRenderer {
     {
         if (!enabled) return;
         enabled = false;
+        GW::UI::RemoveUIMessageCallback(&map_context_hook);
         RestoreGameDepth(device);
         ReleaseEverything();
         environment = {};
@@ -1061,11 +1091,11 @@ namespace EnvironmentAndLighting::SceneRenderer {
         environment_settings = next_environment;
         image_settings = next_image;
         SkyTextures::RequestBake();
-        const auto in_world = GW::Map::GetIsMapLoaded() && !GW::UI::IsLoadingScreenShown();
-        const auto entered_world = in_world && !was_in_world;
-        was_in_world = in_world;
-        if (!in_world) status = RendererStatus::WaitingForWorld;
-        environment = in_world ? EvaluateEnvironment(environment_settings, GW::Map::GetMapID()) : EnvironmentState{};
+        const auto map_loaded = GW::Map::GetIsMapLoaded();
+        const auto entered_map = map_loaded && !was_map_loaded;
+        was_map_loaded = map_loaded;
+        if (!map_loaded) status = RendererStatus::WaitingForWorld;
+        environment = map_loaded ? EvaluateEnvironment(environment_settings, GW::Map::GetMapID()) : EnvironmentState{};
         game_sky_tinted = environment.cycle;
         if (game_sky_tinted) {
             auto map_time = environment_settings;
@@ -1086,9 +1116,9 @@ namespace EnvironmentAndLighting::SceneRenderer {
         SunShadows::BeginFrame(shadows, environment, has_camera ? &camera : nullptr);
         GameSky::BeginFrame(environment.map_id);
         // Entering a map and turning the effects on load the same way: every target and every caster at once, before the first effect.
-        if (environment.active && (!resources_ready || entered_world)) {
+        if (environment.active && (!resources_ready || entered_map)) {
             const auto device = GW::Render::GetDevice();
-            if (!resources_ready && device && world_depth.surface) {
+            if (!resources_ready && device && HasSceneDepth()) {
                 const auto half_width = (width + 1) / 2, half_height = (height + 1) / 2;
                 const auto failed_part = !EnsureResources(device) ? "Could not create the shaders or the screen copy. Update your graphics driver, or lower the game's resolution, then turn Mod effects off and on."
                                          : !point_light.Create(device, half_width, half_height, D3DUSAGE_RENDERTARGET, D3DFMT_A16B16G16R16F) ||
@@ -1104,12 +1134,13 @@ namespace EnvironmentAndLighting::SceneRenderer {
             }
             resources_ready = resources_ready && device && SkyTextures::UploadReady(device, AuroraPossible(environment_settings, environment.map_id));
             if (resources_ready) MapModels::Load(device);
-            else was_in_world = false;
+            else was_map_loaded = false;
         }
         const auto waiting = status == RendererStatus::WaitingForWorld || status == RendererStatus::Preparing || status == RendererStatus::NoDepthSurface || status == RendererStatus::NoWorldDraw;
-        if (environment.active && waiting) status = !world_depth.surface ? RendererStatus::NoDepthSurface : resources_ready ? RendererStatus::NoWorldDraw : RendererStatus::Preparing;
-        composed = !in_world;
+        if (environment.active && waiting) status = !HasSceneDepth() ? RendererStatus::NoDepthSurface : resources_ready ? RendererStatus::NoWorldDraw : RendererStatus::Preparing;
+        composed = !map_loaded;
         sky_drawn = game_sky_drawn = false;
+        ForgetBindings();
     }
 
     void OnDeviceReset(IDirect3DDevice9* device)
