@@ -28,6 +28,7 @@
 namespace Carto {
     // WorldContext::cartographed_areas (+0x5A4), dims in cartographed_width and cartographed_height (+0x5B4): one bit per 32x32 wm-unit cell.
     constexpr float kWorldMapUnitsPerCell = 32.f;
+    constexpr float kGwinchesPerWorldMapUnit = 96.f;
     // Chebyshev: a tile credits the ring around it, three rings with a Bird's Eye Compass.
     constexpr int kRevealRadius = 1;
     constexpr int kRevealRadiusBec = 3;
@@ -251,24 +252,27 @@ namespace Carto {
                             std::unordered_set<const GW::PathingTrapezoid*>& gated_out,
                             std::unordered_set<const GW::PathingTrapezoid*>& open_out);
 
-    // Converted through `map_id`'s own anchor, not the loaded map's. `fn` takes (cx, cy).
+    // Converted through the trapezoid's own map anchor, not the loaded map's. `fn` takes (cx, cy).
     template <typename F>
-    void ForEachTileOfTrapezoid(const GW::Constants::MapID map_id, const GW::PathingTrapezoid& trap, F&& fn)
+    void ForEachTileOfTrapezoid(const GW::Vec2f& anchor, const GW::PathingTrapezoid& trap, F&& fn)
     {
         const GW::GamePos lo{std::min(trap.XTL, trap.XBL), trap.YB};
         const GW::GamePos hi{std::max(trap.XTR, trap.XBR), trap.YT};
-        GW::Vec2f a{}, b{};
-        if (!WorldMapWidget::GamePosToWorldMap(lo, a, map_id)) return;
-        if (!WorldMapWidget::GamePosToWorldMap(hi, b, map_id)) return;
+        const auto to_world = [&anchor](const GW::GamePos& p) {
+            return GW::Vec2f{p.x / kGwinchesPerWorldMapUnit + anchor.x, -p.y / kGwinchesPerWorldMapUnit + anchor.y};
+        };
+        const auto to_game = [&anchor](const float x, const float y) {
+            return GW::GamePos{(x - anchor.x) * kGwinchesPerWorldMapUnit, (anchor.y - y) * kGwinchesPerWorldMapUnit};
+        };
+        const GW::Vec2f a = to_world(lo), b = to_world(hi);
         const int x0 = ContactTileMin(std::min(a.x, b.x));
         const int y0 = ContactTileMin(std::min(a.y, b.y));
         const int x1 = ContactTileMax(std::max(a.x, b.x));
         const int y1 = ContactTileMax(std::max(a.y, b.y));
         for (int cy = y0; cy <= y1; cy++) {
             for (int cx = x0; cx <= x1; cx++) {
-                GW::GamePos ca{}, cb{};
-                if (!WorldMapWidget::WorldMapToGamePos({cx * kWorldMapUnitsPerCell, cy * kWorldMapUnitsPerCell}, ca, map_id)) continue;
-                if (!WorldMapWidget::WorldMapToGamePos({(cx + 1) * kWorldMapUnitsPerCell, (cy + 1) * kWorldMapUnitsPerCell}, cb, map_id)) continue;
+                const auto ca = to_game(cx * kWorldMapUnitsPerCell, cy * kWorldMapUnitsPerCell);
+                const auto cb = to_game((cx + 1) * kWorldMapUnitsPerCell, (cy + 1) * kWorldMapUnitsPerCell);
                 GW::Vec2f footing{};
                 if (Pathing::TrapezoidOverlapsBox(&trap, {std::min(ca.x, cb.x), std::min(ca.y, cb.y)},
                                                   {std::max(ca.x, cb.x), std::max(ca.y, cb.y)}, footing, true)) {

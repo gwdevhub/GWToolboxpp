@@ -1,5 +1,6 @@
 #include "stdafx.h"
 
+#include <atomic>
 #include <bit>
 #include <map>
 #include <numeric>
@@ -50,7 +51,6 @@ namespace Carto {
         return out.width && out.height;
     }
 
-    constexpr float kGwinchesPerWorldMapUnit = 96.f;
     constexpr ImU32 kFogPointColor = IM_COL32(64, 220, 255, 255);
     constexpr ImU32 kTargetColor = IM_COL32(255, 190, 64, 255);
     constexpr ImU32 kStandColor = IM_COL32(255, 236, 170, 255);
@@ -1012,11 +1012,23 @@ namespace Carto {
         bool under_tile = false;
     };
 
+    struct MapGround {
+        std::map<std::pair<int, int>, bool> connected_by_tile;
+        bool readable = false;
+        std::atomic<bool> done = false;
+    };
+    std::map<std::pair<GW::Constants::MapID, uint32_t>, std::shared_ptr<MapGround>> map_ground;
+
+    struct OwnerCandidate {
+        GW::Constants::MapID map_id;
+        uint32_t file_id;
+        std::shared_ptr<MapGround> ground;
+    };
+
     // From the DAT, because the overlapping rectangles routinely name a map with no ground there at all.
     struct OwnerQuery {
         std::pair<int, int> cell{INT_MIN, INT_MIN};
-        std::vector<GW::Constants::MapID> queue;
-        size_t next = 0;
+        std::vector<OwnerCandidate> candidates;
         std::vector<TileOwner> owners;
         int radius = kRevealRadius;
         int out_of_reach_maps = 0;
@@ -1028,6 +1040,50 @@ namespace Carto {
     int owner_cache_continent = -1;
     std::pair<int, int> owner_wanted{INT_MIN, INT_MIN};
     clock_t owner_wanted_since = 0;
+
+    std::shared_ptr<MapGround> RequestMapGround(const GW::Constants::MapID map_id, const uint32_t file_id)
+    {
+        auto& ground = map_ground[{map_id, file_id}];
+        if (ground && (!ground->done || ground->readable)) return ground;
+        ground = std::make_shared<MapGround>();
+
+        ImRect bounds;
+        if (!GW::Map::GetMapWorldMapBounds(GW::Map::GetMapInfo(map_id), &bounds)) {
+            ground->done = true;
+            return ground;
+        }
+        const GW::Vec2f world_min{bounds.Min.x, bounds.Min.y};
+        const auto map_context = map_id == GW::Map::GetMapID() ? GW::GetMapContext() : nullptr;
+        const bool is_loaded_map = map_context != nullptr;
+        GW::Vec2f live_min{}, live_max{};
+        if (is_loaded_map) {
+            live_min = {map_context->start_pos.x, map_context->start_pos.y};
+            live_max = {map_context->end_pos.x, map_context->end_pos.y};
+        }
+
+        Resources::EnqueueWorkerTask([ground, file_id, world_min, is_loaded_map, live_min, live_max] {
+            Pathing::PathingMapData data;
+            if (Pathing::LoadPathingMapDataFromDAT(file_id, &data)) {
+                std::unordered_set<const GW::PathingTrapezoid*> component, unused;
+                PlayableTrapezoids(data, component, unused);
+                const auto anchor = WorldMapWidget::AnchorFromBounds(
+                    world_min, is_loaded_map ? live_min : GW::Vec2f{data.bounds_min.x, data.bounds_min.y},
+                    is_loaded_map ? live_max : GW::Vec2f{data.bounds_max.x, data.bounds_max.y});
+                for (const auto& plane : data.planes) {
+                    for (uint32_t t = 0; t < plane.trapezoid_count; t++) {
+                        const auto& trap = plane.trapezoids[t];
+                        const bool connected = component.contains(&trap);
+                        ForEachTileOfTrapezoid(anchor, trap, [&](const int cx, const int cy) {
+                            ground->connected_by_tile[{cx, cy}] |= connected;
+                        });
+                    }
+                }
+                ground->readable = true;
+            }
+            ground->done = true;
+        });
+        return ground;
+    }
 
     const OwnerQuery* FinishedOwnerQuery(const int cx, const int cy)
     {
@@ -1065,43 +1121,40 @@ namespace Carto {
             }
             const uint32_t file_id = PathfindingWindow::GetMapFileId(map_id);
             if (!file_id || !file_ids.insert(file_id).second) continue;
-            owner_query.queue.push_back(map_id);
+            owner_query.candidates.push_back({map_id, file_id, RequestMapGround(map_id, file_id)});
         }
     }
 
-    void ResolveOwnerCandidate(const GW::Constants::MapID map_id)
+    void ResolveOwnerQuery()
     {
-        const uint32_t file_id = PathfindingWindow::GetMapFileId(map_id);
-        Pathing::PathingMapData data;
-        if (!Pathing::LoadPathingMapDataFromDAT(file_id, &data)) {
-            owner_query.unreadable = true;
-            return;
-        }
-        std::unordered_set<const GW::PathingTrapezoid*> component, unused;
-        PlayableTrapezoids(data, component, unused);
         const int r = owner_query.radius;
         const auto [tx, ty] = owner_query.cell;
-        TileOwner owner;
-        bool any = false;
-        for (const auto& plane : data.planes) {
-            for (uint32_t t = 0; t < plane.trapezoid_count; t++) {
-                const auto& trap = plane.trapezoids[t];
-                ForEachTileOfTrapezoid(map_id, trap, [&](const int cx, const int cy) {
-                    if (abs(cx - tx) > r || abs(cy - ty) > r) return;
-                    any = true;
-                    owner.connected = owner.connected || component.contains(&trap);
-                    owner.under_tile = owner.under_tile || (cx == tx && cy == ty);
-                });
+        for (const auto& [map_id, file_id, ground] : owner_query.candidates) {
+            if (!ground->readable) {
+                owner_query.unreadable = true;
+                continue;
             }
+            TileOwner owner;
+            bool any = false;
+            ForEachInRing(tx, ty, r, [&](const int cx, const int cy, int, int) {
+                const auto found = ground->connected_by_tile.find({cx, cy});
+                if (found == ground->connected_by_tile.end()) return;
+                any = true;
+                owner.connected = owner.connected || found->second;
+                owner.under_tile = owner.under_tile || (cx == tx && cy == ty);
+            });
+            if (!any) continue;
+            owner.map_id = map_id;
+            owner.file_id = file_id;
+            owner.travel_to = TravelWindow::GetNearestOutpost(map_id);
+            owner_query.owners.push_back(owner);
         }
-        if (!any) return;
-        owner.map_id = map_id;
-        owner.file_id = file_id;
-        owner.travel_to = TravelWindow::GetNearestOutpost(map_id);
-        owner_query.owners.push_back(owner);
+        owner_query.candidates.clear();
+        owner_query.done = true;
+        if (owner_cache.size() >= 512) owner_cache.clear();
+        owner_cache[owner_query.cell] = owner_query;
     }
 
-    // One map file per tick: parsing one out of the DAT is far too slow to loop over in a frame.
     void StepOwnerQuery()
     {
         if (owner_cache_continent != continent_mask.continent) {
@@ -1115,13 +1168,9 @@ namespace Carto {
         if (owner_cache.contains(owner_wanted)) return;
         if (owner_query.cell != owner_wanted) StartOwnerQuery(owner_wanted);
         if (owner_query.done) return;
-        if (owner_query.next < owner_query.queue.size()) {
-            ResolveOwnerCandidate(owner_query.queue[owner_query.next++]);
-            return;
+        if (std::ranges::all_of(owner_query.candidates, [](const OwnerCandidate& c) { return c.ground->done.load(); })) {
+            ResolveOwnerQuery();
         }
-        owner_query.done = true;
-        if (owner_cache.size() >= 512) owner_cache.clear();
-        owner_cache[owner_query.cell] = owner_query;
     }
 
     // `why_lines` only where the square cannot be uncovered: elsewhere "walkable: false" reads as a bug.

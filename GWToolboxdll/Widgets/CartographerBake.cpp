@@ -77,10 +77,13 @@ namespace Carto {
         auto& out = bake.continents[continent];
         std::unordered_set<uint64_t> mine, mine_glitched, mine_any;
         int marked = 0;
+        GW::Vec2f anchor;
+        const bool anchored = WorldMapWidget::GetMapAnchor(map_id, anchor);
         for (const auto& plane : data.planes) {
+            if (!anchored) break;
             for (uint32_t t = 0; t < plane.trapezoid_count; t++) {
                 const auto& trap = plane.trapezoids[t];
-                ForEachTileOfTrapezoid(map_id, trap, [&](const int cx, const int cy) {
+                ForEachTileOfTrapezoid(anchor, trap, [&](const int cx, const int cy) {
                     const auto key = TileKey(cx, cy);
                     mine_any.insert(key);
                     out.standable_any.insert(key);

@@ -119,7 +119,7 @@ namespace {
         }
     }
 
-    void StartBake(const FogKey& key, const CartoGrid& grid)
+    void StartFogBake(const FogKey& key, const CartoGrid& grid)
     {
         if (pending && pending->layer->key == key) return;
         pending = std::make_shared<FogJob>();
@@ -139,7 +139,7 @@ namespace {
         for (uint32_t i = 0; i < grid.dword_count; i++) {
             for (uint32_t diff = current->bits[i] ^ grid.bits[i]; diff; diff &= diff - 1) {
                 if (changed.size() == kMaxPatchedCells) {
-                    StartBake(current->key, grid);
+                    StartFogBake(current->key, grid);
                     return false;
                 }
                 changed.push_back({static_cast<int>(i % row_words) * 32 + std::countr_zero(diff), static_cast<int>(i / row_words)});
@@ -222,7 +222,7 @@ namespace Carto {
         }
         if (!grid.bits || !grid.dword_count || key.region.Empty()) return replaced;
         if (!current || current->key != key || current->bits.size() != grid.dword_count) {
-            StartBake(key, grid);
+            StartFogBake(key, grid);
             return replaced;
         }
         return PatchLayer(grid) || replaced;

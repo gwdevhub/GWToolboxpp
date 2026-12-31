@@ -8,6 +8,7 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.37
+* [Perf] World map: fixed stutter when hovering over fog with Cartographer on, and made elite capture locations and minimap lines cheaper to draw.
 * [Fix] Lines and shapes drawn in the game world no longer disturb the game's SSAO shading.
 * [Fix] Cartographer no longer shows uncovered areas of the Eye of the North explorables, such as Jaga Moraine and Bjora Marches, as unexpected, and now helps you map them.
 * [Fix] Launcher: fixed it staying on "Starting..." with an "invalid UTF-8 byte" error when a folder name has accented or non-Latin letters.

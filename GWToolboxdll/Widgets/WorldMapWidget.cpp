@@ -1,5 +1,6 @@
 #include "stdafx.h"
 
+#include <bit>
 #include <fstream>
 #include <sstream>
 
@@ -57,6 +58,98 @@
 
 namespace {
     using namespace WorldMapWidget_Constants;
+
+    // World map is 96 gwinches per unit, hard-coded in the GW source.
+    constexpr float gwinches_per_unit = 96.f;
+
+    constexpr int atlas_icon_size = 32;
+    constexpr int atlas_cell_size = atlas_icon_size + 2;
+    constexpr int atlas_width = 512;
+    constexpr int atlas_columns = atlas_width / atlas_cell_size;
+
+    struct EliteSkillAtlas {
+        std::unordered_map<GW::Constants::SkillID, std::pair<ImVec2, ImVec2>> uvs;
+        IDirect3DTexture9* texture = nullptr;
+
+        ~EliteSkillAtlas()
+        {
+            if (texture) texture->Release();
+        }
+    };
+
+    std::shared_ptr<EliteSkillAtlas> elite_atlas;
+
+    uint32_t AverageTexels(const std::vector<uint32_t>& argb, const int width, const int height, const int x, const int y)
+    {
+        const int x0 = x * width / atlas_icon_size;
+        const int y0 = y * height / atlas_icon_size;
+        const int x1 = std::max(x0 + 1, (x + 1) * width / atlas_icon_size);
+        const int y1 = std::max(y0 + 1, (y + 1) * height / atlas_icon_size);
+        uint32_t sum[4] = {};
+        for (int sy = y0; sy < y1; sy++) {
+            for (int sx = x0; sx < x1; sx++) {
+                const auto texel = argb[static_cast<size_t>(sy) * width + sx];
+                for (int channel = 0; channel < 4; channel++) sum[channel] += texel >> (channel * 8) & 0xff;
+            }
+        }
+        const uint32_t samples = (x1 - x0) * (y1 - y0);
+        uint32_t out = 0;
+        for (int channel = 0; channel < 4; channel++) out |= (sum[channel] + samples / 2) / samples << (channel * 8);
+        return out;
+    }
+
+    void UploadEliteSkillAtlas(IDirect3DDevice9* device, EliteSkillAtlas& atlas, const std::vector<uint32_t>& pixels, const int height)
+    {
+        IDirect3DTexture9* texture = nullptr;
+        if (device->CreateTexture(atlas_width, height, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &texture, nullptr) != D3D_OK) return;
+        D3DLOCKED_RECT locked;
+        if (texture->LockRect(0, &locked, nullptr, 0) != D3D_OK) {
+            texture->Release();
+            return;
+        }
+        for (int y = 0; y < height; y++) {
+            memcpy(static_cast<uint8_t*>(locked.pBits) + static_cast<size_t>(y) * locked.Pitch,
+                   pixels.data() + static_cast<size_t>(y) * atlas_width, atlas_width * sizeof(uint32_t));
+        }
+        texture->UnlockRect(0);
+        atlas.texture = texture;
+    }
+
+    void BuildEliteSkillAtlas()
+    {
+        elite_atlas = std::make_shared<EliteSkillAtlas>();
+        std::unordered_map<GW::Constants::SkillID, uint32_t> icons;
+        for (const auto& boss : elite_boss_locations) {
+            const auto skill = GW::SkillbarMgr::GetSkillConstantData(boss.skill_id);
+            if (skill && skill->icon_file_id) icons.emplace(boss.skill_id, skill->icon_file_id);
+        }
+        Resources::EnqueueWorkerTask([atlas = elite_atlas, icons = std::move(icons)] {
+            const int rows = (static_cast<int>(icons.size()) + atlas_columns - 1) / atlas_columns;
+            const int height = static_cast<int>(std::bit_ceil(static_cast<uint32_t>(rows * atlas_cell_size)));
+            std::vector<uint32_t> pixels(static_cast<size_t>(atlas_width) * height);
+            int slot = 0;
+            for (const auto& [skill_id, file_id] : icons) {
+                std::vector<uint32_t> argb;
+                uint32_t width = 0, icon_height = 0;
+                if (!GwDatModule::DecodeTexture(file_id, &argb, &width, &icon_height)) continue;
+                const int left = slot % atlas_columns * atlas_cell_size + 1;
+                const int top = slot / atlas_columns * atlas_cell_size + 1;
+                slot++;
+                for (int y = -1; y <= atlas_icon_size; y++) {
+                    for (int x = -1; x <= atlas_icon_size; x++) {
+                        pixels[static_cast<size_t>(top + y) * atlas_width + left + x] = AverageTexels(
+                            argb, width, icon_height, std::clamp(x, 0, atlas_icon_size - 1), std::clamp(y, 0, atlas_icon_size - 1));
+                    }
+                }
+                atlas->uvs[skill_id] = {
+                    {static_cast<float>(left) / atlas_width, static_cast<float>(top) / height},
+                    {static_cast<float>(left + atlas_icon_size) / atlas_width, static_cast<float>(top + atlas_icon_size) / height}};
+            }
+            Resources::EnqueueDxTask([atlas, pixels = std::move(pixels), height](IDirect3DDevice9* device) {
+                UploadEliteSkillAtlas(device, *atlas, pixels, height);
+            });
+        });
+    }
 
     struct MapPortal;
 
@@ -538,14 +631,6 @@ namespace {
         return {world_map_proj_scale.x * (marker_world_pos.x - top_left.x) + viewport_offset.x, world_map_proj_scale.y * (marker_world_pos.y - top_left.y) + viewport_offset.y};
     }
 
-    bool WorldMapPointToViewport(const GW::GamePos& point, const ImVec2& top_left, ImVec2& out)
-    {
-        GW::Vec2f world;
-        if (!WorldMapWidget::GamePosToWorldMap(point, world)) return false;
-        out = CalculateViewportPos(world, top_left);
-        return true;
-    }
-
     GW::Vec2f GetMapMarkerPoint(GW::AreaInfo* map_info)
     {
         if (!map_info) return {};
@@ -604,8 +689,6 @@ namespace {
         return true;
     }
 
-    ImVec2 skill_texture_size = {};
-
     std::unordered_map<GW::Constants::MapID, uint32_t> locations_assigned_to_outposts;
 
     bool DrawBossLocationOnWorldMap(const EliteBossLocation& boss)
@@ -615,6 +698,15 @@ namespace {
 
         const auto map_info = GW::Map::GetMapInfo(boss.map_id);
         if (!(map_info && map_info->continent == world_map_context->continent)) return false;
+
+        const float icon_size = std::lerp(16.f, 32.f, std::clamp(world_map_context->zoom, 0.f, 1.f));
+        const auto half_size = icon_size / 2.f;
+        ImRect visible_area(draw_list->GetClipRectMin(), draw_list->GetClipRectMax());
+        visible_area.Expand(half_size);
+        const auto is_on_screen = [&](const GW::Vec2f& boss_pos) {
+            return visible_area.Contains(CalculateViewportPos(boss_pos, world_map_context->top_left));
+        };
+        if (!boss.coords.empty() && std::ranges::none_of(boss.coords, is_on_screen)) return false;
 
         const auto skill = GW::SkillbarMgr::GetSkillConstantData(boss.skill_id);
         if (!skill) return false;
@@ -637,14 +729,19 @@ namespace {
             }
         }
 
-        const auto texture = Resources::GetSkillImage(boss.skill_id);
-
-        if (!(texture && *texture)) return false;
-
-        if (!Resources::GetTextureSize(*texture, &skill_texture_size)) return false;
-
-        const float icon_size = std::lerp(16.f, 32.f, std::clamp(world_map_context->zoom, 0.f, 1.f));
-        const auto half_size = icon_size / 2.f;
+        ImTextureID texture{};
+        ImVec2 uv_min{0.f, 0.f}, uv_max{1.f, 1.f};
+        if (elite_atlas->texture) {
+            if (const auto found = elite_atlas->uvs.find(boss.skill_id); found != elite_atlas->uvs.end()) {
+                texture = elite_atlas->texture;
+                std::tie(uv_min, uv_max) = found->second;
+            }
+        }
+        if (!texture) {
+            const auto single = Resources::GetSkillImage(boss.skill_id);
+            if (!(single && *single)) return false;
+            texture = *single;
+        }
 
         const auto profession = static_cast<GW::Constants::Profession>(skill->profession);
         const auto prof_color = (settings.color_elite_icons_by_profession && profession != GW::Constants::Profession::None)
@@ -655,8 +752,11 @@ namespace {
         const auto draw_boss_icon = [&](const GW::Vec2f& boss_pos) {
             const auto viewport_boss_pos = CalculateViewportPos(boss_pos, world_map_context->top_left);
             const ImRect icon_rect = {{viewport_boss_pos.x - half_size, viewport_boss_pos.y - half_size}, {viewport_boss_pos.x + half_size, viewport_boss_pos.y + half_size}};
-            ImGui::AddImageScaled(draw_list, *texture, icon_rect.Min, skill_texture_size, icon_size, icon_size);
+            if (!visible_area.Contains(viewport_boss_pos)) return;
+            draw_list->ChannelsSetCurrent(0);
+            draw_list->AddImage(texture, icon_rect.Min, icon_rect.Max, uv_min, uv_max);
             if (prof_color) {
+                draw_list->ChannelsSetCurrent(1);
                 draw_list->AddRect(icon_rect.Min, icon_rect.Max, prof_color, 0.f, 0, 2.f);
             }
             hovered |= icon_rect.Contains(ImGui::GetMousePos());
@@ -857,44 +957,41 @@ void WorldMapWidget::Initialize()
     AppendMapFileInfo();
 }
 
-namespace {
-    // World map is 96 gwinches per unit, hard-coded in the GW source.
-    constexpr float gwinches_per_unit = 96.f;
+GW::Vec2f WorldMapWidget::AnchorFromBounds(const GW::Vec2f& world_min, const GW::Vec2f& game_min, const GW::Vec2f& game_max)
+{
+    return {world_min.x - (game_min.x / gwinches_per_unit), world_min.y + (game_max.y / gwinches_per_unit)};
+}
 
-    bool GetMapWorldAnchor(GW::Constants::MapID map_id, GW::Constants::InstanceType instance, GW::Vec2f& mid_out)
-    {
-        if ((uint32_t)map_id == 0) map_id = GW::Map::GetMapID();
+bool WorldMapWidget::GetMapAnchor(GW::Constants::MapID map_id, GW::Vec2f& out, const GW::Constants::InstanceType instance)
+{
+    if ((uint32_t)map_id == 0) map_id = GW::Map::GetMapID();
 
-        GW::Vec2f game_min, game_max;
-        if (map_id == GW::Map::GetMapID()) {
-            const auto map_context = GW::GetMapContext();
-            if (!map_context) return false;
-            game_min = {map_context->start_pos.x, map_context->start_pos.y};
-            game_max = {map_context->end_pos.x, map_context->end_pos.y};
-        }
-        else {
-            Pathing::Vec2f bmin, bmax;
-            if (!Pathing::GetMapGameBoundsFromDAT(PathfindingWindow::GetMapFileId(map_id, instance), bmin, bmax)) return false;
-            game_min = {bmin.x, bmin.y};
-            game_max = {bmax.x, bmax.y};
-        }
-
-        const auto area_info = GW::Map::GetMapInfo(map_id);
-        ImRect map_bounds;
-        if (!GW::Map::GetMapWorldMapBounds(area_info, &map_bounds, instance)) return false;
-
-        mid_out = {
-            map_bounds.Min.x - (game_min.x / gwinches_per_unit),
-            map_bounds.Min.y + (game_max.y / gwinches_per_unit),
-        };
-        return true;
+    GW::Vec2f game_min, game_max;
+    if (map_id == GW::Map::GetMapID()) {
+        const auto map_context = GW::GetMapContext();
+        if (!map_context) return false;
+        game_min = {map_context->start_pos.x, map_context->start_pos.y};
+        game_max = {map_context->end_pos.x, map_context->end_pos.y};
     }
-} // namespace
+    else {
+        Pathing::Vec2f bmin, bmax;
+        if (!Pathing::GetMapGameBoundsFromDAT(PathfindingWindow::GetMapFileId(map_id, instance), bmin, bmax)) return false;
+        game_min = {bmin.x, bmin.y};
+        game_max = {bmax.x, bmax.y};
+    }
+
+    const auto area_info = GW::Map::GetMapInfo(map_id);
+    ImRect map_bounds;
+    if (!GW::Map::GetMapWorldMapBounds(area_info, &map_bounds, instance)) return false;
+
+    out = AnchorFromBounds({map_bounds.Min.x, map_bounds.Min.y}, game_min, game_max);
+    return true;
+}
 
 bool WorldMapWidget::WorldMapToGamePos(const GW::Vec2f& world_map_pos, GW::GamePos& game_map_pos, GW::Constants::MapID map_id, GW::Constants::InstanceType instance)
 {
     GW::Vec2f mid;
-    if (!GetMapWorldAnchor(map_id, instance, mid)) return false;
+    if (!GetMapAnchor(map_id, mid, instance)) return false;
 
     game_map_pos.x = (world_map_pos.x - mid.x) * gwinches_per_unit;
     game_map_pos.y = (world_map_pos.y - mid.y) * gwinches_per_unit * -1.f;
@@ -905,7 +1002,7 @@ bool WorldMapWidget::GamePosToWorldMap(const GW::GamePos& game_map_pos, GW::Vec2
 {
     if (game_map_pos.x == INFINITY || game_map_pos.y == INFINITY) return false;
     GW::Vec2f mid;
-    if (!GetMapWorldAnchor(map_id, instance, mid)) return false;
+    if (!GetMapAnchor(map_id, mid, instance)) return false;
 
     world_map_pos.x = (game_map_pos.x / gwinches_per_unit) + mid.x;
     world_map_pos.y = ((game_map_pos.y * -1.f) / gwinches_per_unit) + mid.y;
@@ -927,6 +1024,7 @@ void WorldMapWidget::SignalTerminate()
     view_all_outposts_patch.Reset();
     view_all_carto_areas_patch.Reset();
     GW::UI::RemoveUIMessageCallback(&OnUIMessage_HookEntry);
+    elite_atlas.reset();
 }
 
 bool& WorldMapWidget::ShowLinesOnWorldMap()
@@ -1152,10 +1250,15 @@ void WorldMapWidget::Draw(IDirect3DDevice9*)
 
     hovered_boss = nullptr;
     locations_assigned_to_outposts.clear();
-    for (auto& boss : elite_boss_locations) {
-        if (DrawBossLocationOnWorldMap(boss)) {
-            hovered_boss = &boss;
+    if (settings.show_any_elite_capture_locations) {
+        if (!elite_atlas) BuildEliteSkillAtlas();
+        draw_list->ChannelsSplit(2);
+        for (auto& boss : elite_boss_locations) {
+            if (DrawBossLocationOnWorldMap(boss)) {
+                hovered_boss = &boss;
+            }
         }
+        draw_list->ChannelsMerge();
     }
 
     hovered_quest_id = GW::Constants::QuestID::None;
@@ -1216,6 +1319,7 @@ void WorldMapWidget::Draw(IDirect3DDevice9*)
         // (vertex generation) every frame is the FPS sink. A cheap screen-space AABB reject keeps only what's visible.
         const ImVec2 clip_min = draw_list->GetClipRectMin();
         const ImVec2 clip_max = draw_list->GetClipRectMax();
+        const auto pixels_per_gwinch = world_map_proj_scale.x / gwinches_per_unit;
         for (auto& line : lines | std::views::filter([](auto line) {
                               return line->visible;
                           })) {
@@ -1234,23 +1338,17 @@ void WorldMapWidget::Draw(IDirect3DDevice9*)
 
             if (std::max(p1.x, p2.x) < clip_min.x || std::min(p1.x, p2.x) > clip_max.x || std::max(p1.y, p2.y) < clip_min.y || std::min(p1.y, p2.y) > clip_max.y) continue;
 
-            const GW::Vec2f mid_world{(line_start.x + line_end.x) * 0.5f, (line_start.y + line_end.y) * 0.5f};
-            GW::GamePos mid_game;
-            if (!WorldMapToGamePos(mid_world, mid_game, map_id)) continue;
-            const auto to_screen = [&top_left = world_map_context->top_left](const GW::GamePos& point, ImVec2& out) { return WorldMapPointToViewport(point, top_left, out); };
-            draw_list->AddLine(p1, p2, line->color, std::max(1.f, ShapeGeometry::ToPixels(line->width, MapOverlay::PixelsPerGwinch(mid_game, to_screen))));
+            draw_list->AddLine(p1, p2, line->color, std::max(1.f, ShapeGeometry::ToPixels(line->width, pixels_per_gwinch)));
         }
 
         if (GameWorldRenderer::GetNavmeshWorldMapMapId() == map_id) {
+            const auto thickness = std::max(1.f, ShapeGeometry::ToPixels(GameWorldRenderer::GetNavmeshWorldMapLineWidth(), pixels_per_gwinch));
             for (const auto& e : GameWorldRenderer::GetNavmeshWorldMapLines()) {
                 if (!GamePosToWorldMap(e.a, line_start)) continue;
                 if (!GamePosToWorldMap(e.b, line_end)) continue;
                 const auto p1 = CalculateViewportPos(line_start, world_map_context->top_left);
                 const auto p2 = CalculateViewportPos(line_end, world_map_context->top_left);
                 if (std::max(p1.x, p2.x) < clip_min.x || std::min(p1.x, p2.x) > clip_max.x || std::max(p1.y, p2.y) < clip_min.y || std::min(p1.y, p2.y) > clip_max.y) continue;
-                const GW::GamePos mid_game{(e.a.x + e.b.x) * 0.5f, (e.a.y + e.b.y) * 0.5f, 0};
-                const auto to_screen = [&top_left = world_map_context->top_left](const GW::GamePos& point, ImVec2& out) { return WorldMapPointToViewport(point, top_left, out); };
-                const auto thickness = std::max(1.f, ShapeGeometry::ToPixels(GameWorldRenderer::GetNavmeshWorldMapLineWidth(), MapOverlay::PixelsPerGwinch(mid_game, to_screen)));
                 draw_list->AddLine(p1, p2, e.color, thickness);
             }
         }
