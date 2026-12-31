@@ -65,9 +65,9 @@ namespace {
 
     struct MapFileInfo {
         GW::Continent continent;
-        GW::Vec2f world_pos_start; // top left of bounds
-        GW::Vec2f world_pos_end;   // bottom right of bounds
-        uint32_t map_file_id;      // unique identifier for this map
+        GW::Vec2f world_pos_start;
+        GW::Vec2f world_pos_end;
+        uint32_t map_file_id;
         GW::Constants::MapID map_id = GW::Constants::MapID::None;
         std::vector<MapPortal> portals;
     };
@@ -133,7 +133,7 @@ namespace {
     WorldMapWidget::Settings settings;
 
     bool show_elite_capture_locations[11];
-    bool show_elite_capture_locations_campaign[4]; // Core=0, Prophecies=1, Factions=2, Nightfall=3
+    bool show_elite_capture_locations_campaign[4];
     bool drawn = false;
 
     GW::MemoryPatcher view_all_outposts_patch;
@@ -149,13 +149,12 @@ namespace {
     const EliteBossLocation* hovered_boss = nullptr;
     const MapPortal* hovered_map_portal = nullptr;
 
-    // Cached vars that are updated every draw; avoids having to do the calculation inside DrawQuestMarkerOnWorldMap
     GW::Vec2f player_world_map_pos;
     float player_rotation = .0f;
     GW::Vec2f viewport_offset;
     GW::Vec2f ui_scale;
     float world_map_scale = 1.f;
-    GW::Vec2f world_map_proj_scale = {1.f, 1.f}; // px per world-map coord, animation-aware
+    GW::Vec2f world_map_proj_scale = {1.f, 1.f};
     GW::WorldMapContext* world_map_context = nullptr;
     float quest_star_rotation_angle = .0f;
     float quest_icon_size = 24.f;
@@ -510,10 +509,10 @@ namespace {
     void CalculateRotatedPoints(const ImRect& rect, const ImVec2& center, float rotation_angle, ImVec2 out_points[4])
     {
         ImVec2 points[4] = {
-            rect.Min,                 // Top-left
-            {rect.Max.x, rect.Min.y}, // Top-right
-            rect.Max,                 // Bottom-right
-            {rect.Min.x, rect.Max.y}  // Bottom-left
+            rect.Min,
+            {rect.Max.x, rect.Min.y},
+            rect.Max,
+            {rect.Min.x, rect.Max.y}
         };
 
         for (int i = 0; i < 4; ++i) {
@@ -526,10 +525,10 @@ namespace {
 
     void CalculateUVCoords(float uv_start_x, float uv_end_x, ImVec2 uv_points[4])
     {
-        uv_points[0] = {uv_start_x, 0.0f}; // Top-left
-        uv_points[1] = {uv_end_x, 0.0f};   // Top-right
-        uv_points[2] = {uv_end_x, 1.0f};   // Bottom-right
-        uv_points[3] = {uv_start_x, 1.0f}; // Bottom-left
+        uv_points[0] = {uv_start_x, 0.0f};
+        uv_points[1] = {uv_end_x, 0.0f};
+        uv_points[2] = {uv_end_x, 1.0f};
+        uv_points[3] = {uv_start_x, 1.0f};
     }
 
 
@@ -551,19 +550,15 @@ namespace {
     {
         if (!map_info) return {};
         if (map_info->x && map_info->y) {
-            // If the map has an icon x and y coord, use that as the custom quest marker position
             // NB: GW places this marker at the top of the outpost icon, not the center - probably to make it easier to see? sounds daft, don't copy it.
             return {(float)map_info->x, (float)map_info->y};
         }
         if (map_info->icon_start_x && map_info->icon_start_y) {
-            // Otherwise use the center position of the map name label
             return {(float)(map_info->icon_start_x + ((map_info->icon_end_x - map_info->icon_start_x) / 2)), (float)(map_info->icon_start_y + ((map_info->icon_end_y - map_info->icon_start_y) / 2))};
         }
-        // Otherwise use the center position of the map name label
         return {(float)(map_info->icon_start_x_dupe + ((map_info->icon_end_x_dupe - map_info->icon_start_x_dupe) / 2)), (float)(map_info->icon_start_y_dupe + ((map_info->icon_end_y_dupe - map_info->icon_start_y_dupe) / 2))};
     }
 
-    // Pre-calculate some cached vars for this frame to avoid having to recalculate more than once
     bool PreCalculateFrameVars()
     {
         world_map_context = GW::Map::GetWorldMapContext();
@@ -583,13 +578,10 @@ namespace {
 
         world_map_scale = 1.f;
         if (world_map_context->zoom != 1.0f) {
-            // If we're zoomed out, the world map coordinates aren't 1:1 scale; we need to find the scale factor
             if (world_map_context->top_left.y == 0.f) {
-                // The zoomed out map fills vertically
                 world_map_scale = world_map_zoomed_out_size.y / world_map_size_in_coords.y;
             }
             else {
-                // The zoomed out map fills horizontally
                 world_map_scale = world_map_zoomed_out_size.x / world_map_size_in_coords.x;
             }
         }
@@ -651,7 +643,7 @@ namespace {
 
         if (!Resources::GetTextureSize(*texture, &skill_texture_size)) return false;
 
-        const float icon_size = std::lerp(16.f, 32.f, std::clamp(world_map_context->zoom, 0.f, 1.f)); // grow with zoom
+        const float icon_size = std::lerp(16.f, 32.f, std::clamp(world_map_context->zoom, 0.f, 1.f));
         const auto half_size = icon_size / 2.f;
 
         const auto profession = static_cast<GW::Constants::Profession>(skill->profession);
@@ -704,7 +696,7 @@ namespace {
             CalculateRotatedPoints(icon_rect, viewport_quest_pos, quest_star_rotation_angle, rotated_points);
 
             ImVec2 uv_points[4];
-            CalculateUVCoords(0.0f, 0.5f, uv_points); // Left-hand side of the sprite map
+            CalculateUVCoords(0.0f, 0.5f, uv_points);
 
             draw_list->AddImageQuad(*quest_icon_texture, rotated_points[0], rotated_points[1], rotated_points[2], rotated_points[3], uv_points[0], uv_points[1], uv_points[2], uv_points[3], color & IM_COL32_A_MASK ? color : IM_COL32_WHITE);
 
@@ -722,7 +714,6 @@ namespace {
             const float dx = viewport_quest_pos.x - viewport_player_pos.x;
             const float dy = viewport_quest_pos.y - viewport_player_pos.y;
 
-            // Calculate the rotation angle in radians using atan2, pointing away from the player
             float rotation_angle = std::atan2(-dy, -dx);
             rotation_angle += DirectX::XM_PI;
 
@@ -732,7 +723,7 @@ namespace {
             CalculateRotatedPoints(icon_rect, viewport_quest_pos, rotation_angle, rotated_points);
 
             ImVec2 uv_points[4];
-            CalculateUVCoords(0.5f, 1.0f, uv_points); // Right-hand side of the sprite map
+            CalculateUVCoords(0.5f, 1.0f, uv_points);
 
             draw_list->AddImageQuad(*quest_icon_texture, rotated_points[0], rotated_points[1], rotated_points[2], rotated_points[3], uv_points[0], uv_points[1], uv_points[2], uv_points[3], color & IM_COL32_A_MASK ? color : IM_COL32_WHITE);
 
@@ -765,7 +756,6 @@ namespace {
         if (!world_map_context) return;
 
         for (const auto& [file_id, info] : map_info_by_file_id) {
-            // Filter to the continent currently shown on the world map.
             const auto map_info = GW::Map::GetMapInfo(info.map_id);
             if (!(map_info && map_info->continent == world_map_context->continent)) continue;
 
@@ -871,8 +861,6 @@ namespace {
     // World map is 96 gwinches per unit, hard-coded in the GW source.
     constexpr float gwinches_per_unit = 96.f;
 
-    // World-map mid point for `map_id` (game bounds from the cached DAT) — the single
-    // anchor both conversions share.
     bool GetMapWorldAnchor(GW::Constants::MapID map_id, GW::Constants::InstanceType instance, GW::Vec2f& mid_out)
     {
         if ((uint32_t)map_id == 0) map_id = GW::Map::GetMapID();
@@ -909,7 +897,7 @@ bool WorldMapWidget::WorldMapToGamePos(const GW::Vec2f& world_map_pos, GW::GameP
     if (!GetMapWorldAnchor(map_id, instance, mid)) return false;
 
     game_map_pos.x = (world_map_pos.x - mid.x) * gwinches_per_unit;
-    game_map_pos.y = (world_map_pos.y - mid.y) * gwinches_per_unit * -1.f; // Invert Y axis
+    game_map_pos.y = (world_map_pos.y - mid.y) * gwinches_per_unit * -1.f;
     return true;
 }
 
@@ -920,7 +908,7 @@ bool WorldMapWidget::GamePosToWorldMap(const GW::GamePos& game_map_pos, GW::Vec2
     if (!GetMapWorldAnchor(map_id, instance, mid)) return false;
 
     world_map_pos.x = (game_map_pos.x / gwinches_per_unit) + mid.x;
-    world_map_pos.y = ((game_map_pos.y * -1.f) / gwinches_per_unit) + mid.y; // Inverted Y axis
+    world_map_pos.y = ((game_map_pos.y * -1.f) / gwinches_per_unit) + mid.y;
     return true;
 }
 
@@ -1233,7 +1221,6 @@ void WorldMapWidget::Draw(IDirect3DDevice9*)
                           })) {
             if (line->map != map_id) continue;
             if (line->world_coords) {
-                // Already in world-map coords (e.g. a cross-map route tail) — use directly.
                 line_start = {line->p1.x, line->p1.y};
                 line_end = {line->p2.x, line->p2.y};
             }
@@ -1245,7 +1232,6 @@ void WorldMapWidget::Draw(IDirect3DDevice9*)
             const auto p1 = CalculateViewportPos(line_start, world_map_context->top_left);
             const auto p2 = CalculateViewportPos(line_end, world_map_context->top_left);
 
-            // Skip segments whose screen-space bounding box doesn't intersect the visible area.
             if (std::max(p1.x, p2.x) < clip_min.x || std::min(p1.x, p2.x) > clip_max.x || std::max(p1.y, p2.y) < clip_min.y || std::min(p1.y, p2.y) > clip_max.y) continue;
 
             const GW::Vec2f mid_world{(line_start.x + line_end.x) * 0.5f, (line_start.y + line_end.y) * 0.5f};
@@ -1261,6 +1247,7 @@ void WorldMapWidget::Draw(IDirect3DDevice9*)
                 if (!GamePosToWorldMap(e.b, line_end)) continue;
                 const auto p1 = CalculateViewportPos(line_start, world_map_context->top_left);
                 const auto p2 = CalculateViewportPos(line_end, world_map_context->top_left);
+                if (std::max(p1.x, p2.x) < clip_min.x || std::min(p1.x, p2.x) > clip_max.x || std::max(p1.y, p2.y) < clip_min.y || std::min(p1.y, p2.y) > clip_max.y) continue;
                 const GW::GamePos mid_game{(e.a.x + e.b.x) * 0.5f, (e.a.y + e.b.y) * 0.5f, 0};
                 const auto to_screen = [&top_left = world_map_context->top_left](const GW::GamePos& point, ImVec2& out) { return WorldMapPointToViewport(point, top_left, out); };
                 const auto thickness = std::max(1.f, ShapeGeometry::ToPixels(GameWorldRenderer::GetNavmeshWorldMapLineWidth(), MapOverlay::PixelsPerGwinch(mid_game, to_screen)));

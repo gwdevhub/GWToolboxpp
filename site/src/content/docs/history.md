@@ -13,6 +13,7 @@ the latest version, go to the [Home Page](./) instead.
 * [Fix] Fixed a crash on alliance chat messages when alliance chat toast notifications were enabled.
 * [Fix] Cartographer now works in festival outposts, such as Droknar's Forge during Wintersday.
 * [Perf] Cartographer: showing fog for the whole continent no longer lowers your frame rate when opening or zooming the world map.
+* [Perf] Navmesh overlay: the world map now draws only the edges that are on screen.
 * [Perf] Vanquish Overlay: fixed repeated stutter while standing in some spots.
 * [Perf] Less memory churn while a map picker is open or the market item list is being searched.
 
