@@ -136,7 +136,6 @@ namespace {
         exceptionPointers.ContextRecord = pContext;
 
         EXCEPTION_POINTERS* pExceptionPointers = &exceptionPointers;
-        // this function will create a minidump for us
         CrashHandler::Crash(pExceptionPointers, message_buffer->buffer);
         TerminateProcess(GetCurrentProcess(), 1);
         GW::Hook::LeaveHook();
@@ -329,7 +328,6 @@ LONG WINAPI CrashHandler::Crash(EXCEPTION_POINTERS* pExceptionPointers, const ch
         return EXCEPTION_EXECUTE_HANDLER;
     }
 
-    // Disable WER right at the start of crash handling
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
 
     using SetProcessUserModeExceptionPolicy_t = BOOL(WINAPI *)(DWORD dwFlags);
@@ -386,12 +384,13 @@ LONG WINAPI CrashHandler::Crash(EXCEPTION_POINTERS* pExceptionPointers, const ch
 
     const auto stLocalTime = TextUtils::Time::GetCurrentSystemTime();
     wchar_t szFileName[MAX_PATH];
-    const auto fn_print = swprintf(
-        szFileName, MAX_PATH, L"%ls\\%hs%hs-%hs-%04d%02d%02d-%02d%02d%02d-%03d.dmp", crash_folder.c_str(), GWTOOLBOXDLL_VERSION, GWTOOLBOXDLL_VERSION_BETA, GWTOOLBOX_GIT_HASH, stLocalTime.year, stLocalTime.month, stLocalTime.day, stLocalTime.hour, stLocalTime.minute,
-        stLocalTime.second, stLocalTime.millisecond
+    const auto formatted = std::format_to_n(
+        szFileName, MAX_PATH - 1, L"{}\\{}{}-{}-{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}.dmp", crash_folder.c_str(), L"" GWTOOLBOXDLL_VERSION, L"" GWTOOLBOXDLL_VERSION_BETA, L"" GWTOOLBOX_GIT_HASH, stLocalTime.year, stLocalTime.month, stLocalTime.day, stLocalTime.hour,
+        stLocalTime.minute, stLocalTime.second, stLocalTime.millisecond
     );
+    *formatted.out = 0;
 
-    if (fn_print < 0) {
+    if (formatted.size >= MAX_PATH) {
         MessageBoxW(nullptr, L"Failed to format crash file name", L"GWToolbox++ crash dump error", MB_OK | MB_ICONERROR | MB_SYSTEMMODAL | MB_TOPMOST);
         TerminateProcess(GetCurrentProcess(), 1);
     }
@@ -532,7 +531,6 @@ void CrashHandler::Terminate()
 void CrashHandler::Initialize()
 {
     ToolboxModule::Initialize();
-    // Disable WER
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
 
     using SetProcessUserModeExceptionPolicy_t = BOOL(WINAPI *)(DWORD dwFlags);

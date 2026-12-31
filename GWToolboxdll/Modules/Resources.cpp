@@ -32,8 +32,8 @@
 #include <Utils/GuiUtils.h>
 #include <Utils/HttpCache.h>
 
-#pragma warning(push) // Save current warning state
-#pragma warning(disable : 4189) // local variable is initialized but not referenced
+#pragma warning(push)
+#pragma warning(disable : 4189)
 #include <include/nfd.h>
 #include <nfd_common.c>
 #pragma clang diagnostic push
@@ -236,11 +236,8 @@ namespace {
     std::recursive_mutex main_mutex;
     std::recursive_mutex dx_mutex;
 
-    // tasks to be done async by the worker thread
     std::queue<std::function<void()>> thread_jobs;
-    // tasks to be done in the render thread
     std::queue<std::function<void(IDirect3DDevice9*)>> dx_jobs;
-    // tasks to be done in main thread
     std::queue<std::function<void()>> main_jobs;
 
     constexpr clock_t dx_update_budget_ms = 2;
@@ -268,7 +265,7 @@ namespace {
         switch (message_id) {
             case GW::UI::UIMessage::kPreferenceEnumChanged:
                 if (wparam && *static_cast<GW::UI::EnumPreference*>(wparam) == GW::UI::EnumPreference::InterfaceSize) {
-                    Resources::GetGWScaleMultiplier(true); // Re-fetch ui scale indicator
+                    Resources::GetGWScaleMultiplier(true);
                 }
                 break;
         }
@@ -518,7 +515,7 @@ void Resources::Cleanup()
                 break;
             Sleep(10);
         }
-        delete worker; // Will trigger assertion
+        delete worker;
     }
     workers.clear();
     for (const auto& tex : skill_images | std::views::values) {
@@ -1096,13 +1093,12 @@ IDirect3DTexture9** Resources::GetGuildWarsWikiImage(const char* filename, size_
         LoadTexture(texture, path_to_file, callback);
         return texture;
     }
-    // No local file found; download from wiki via skill link URL
     std::string wiki_url = "https://wiki.guildwars.com/wiki/File:";
     wiki_url.append(urlencode_filename ? TextUtils::UrlEncode(filename, '_') : filename);
     Instance().Download(wiki_url, [texture, filename_sanitised, callback, width](const bool ok, const std::string& response, void*) {
         if (!ok) {
             callback(ok, TextUtils::StringToWString(response));
-            return; // Already logged whatever errors
+            return;
         }
 
         if (auto full_media_url = FullMediaUrl(response)) {
@@ -1196,13 +1192,12 @@ IDirect3DTexture9** Resources::GetSkillImageFromGWW(GW::Constants::SkillID skill
         LoadTexture(texture, path_to_file, callback);
         return texture;
     }
-    // No local file found; download from wiki via skill link URL
     char url[128];
     snprintf(url, _countof(url), "https://wiki.guildwars.com/wiki/Game_link:Skill_%d", skill_id);
     Instance().Download(url, [texture, skill_id, callback](const bool ok, const std::string& response, void*) {
         if (!ok) {
             callback(ok, TextUtils::StringToWString(response));
-            return; // Already logged whatever errors
+            return;
         }
 
         std::optional<std::pair<std::string, std::string>> image;
@@ -1215,8 +1210,7 @@ IDirect3DTexture9** Resources::GetSkillImageFromGWW(GW::Constants::SkillID skill
         }
         const auto& [image_path, image_extension] = *image;
 
-        wchar_t path_to_file[MAX_PATH];
-        ASSERT(swprintf(path_to_file, _countof(path_to_file), L"%ls\\%d%hs", path.c_str(), skill_id, image_extension.c_str()) != -1);
+        const auto path_to_file = path / std::format(L"{}{}", static_cast<uint32_t>(skill_id), TextUtils::StringToWString(image_extension));
 
         char url[128];
 
@@ -1292,7 +1286,6 @@ GuiUtils::EncString* Resources::GetRegionName(const GW::Region region)
             enc = GW::EncStrings::MapRegion::BattleIsles;
             break;
 
-        // Prophecies
         case GW::Region::Region_Maguuma:
             enc = GW::EncStrings::MapRegion::MaguumaJungle;
             break;
@@ -1313,7 +1306,6 @@ GuiUtils::EncString* Resources::GetRegionName(const GW::Region region)
             enc = GW::EncStrings::MapRegion::FissureOfWoe;
             break;
 
-        // Factions
         case GW::Region::Region_Kurzick:
             enc = GW::EncStrings::MapRegion::EchovaldForest;
             break;
@@ -1327,7 +1319,6 @@ GuiUtils::EncString* Resources::GetRegionName(const GW::Region region)
             enc = GW::EncStrings::MapRegion::KainengCity;
             break;
 
-        // Nightfall
         case GW::Region::Region_Kourna:
             enc = GW::EncStrings::MapRegion::Kourna;
             break;
@@ -1344,7 +1335,6 @@ GuiUtils::EncString* Resources::GetRegionName(const GW::Region region)
             enc = GW::EncStrings::MapRegion::RealmOfTorment;
             break;
 
-        // Eye of the north
         case GW::Region::Region_CharrHomelands:
             enc = GW::EncStrings::MapRegion::CharrHomelands;
             break;
@@ -1462,7 +1452,6 @@ GwTexture Resources::GetItemImage(const std::wstring& item_name)
         return UnownedTexture(texture);
     }
 
-    // No local file found; download from wiki via searching by the item name; the wiki will usually return a 302 redirect if its an exact item match
     const std::string search_str = GuiUtils::WikiUrl(item_name);
     Instance().Download(search_str, [texture, item_name, callback](const bool ok, const std::string& response, void*) {
         if (!ok) {

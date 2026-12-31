@@ -148,7 +148,7 @@ namespace {
     void OnWhisperToastActivated(const ToastNotifications::Toast* toast, const bool activated)
     {
         if (!activated) {
-            return; // dismissed
+            return;
         }
         GuiUtils::FocusWindow();
         GW::GameThread::Enqueue([charname = toast->title] {
@@ -159,7 +159,7 @@ namespace {
     void OnGenericToastActivated(const ToastNotifications::Toast*, const bool activated)
     {
         if (!activated) {
-            return; // dismissed
+            return;
         }
         GuiUtils::FocusWindow();
     }
@@ -197,7 +197,7 @@ namespace {
             return;
         }
         if (packet->player_number == GW::PlayerMgr::GetPlayerNumber()) {
-            return; // Don't notify on own messages
+            return;
         }
         if (settings.flash_window_on_team_chat) {
             FlashWindow();
@@ -208,11 +208,8 @@ namespace {
         }
         const auto sender = GW::PlayerMgr::GetPlayerByID(packet->player_number);
         const wchar_t* sender_name = sender && sender->name ? sender->name : L"Unknown";
-        const size_t msg_len = wcslen(sender_name) + wcslen(packet->message) + 10;
-        const auto msg_with_sender = new wchar_t[msg_len];
-        swprintf(msg_with_sender, msg_len, L"\x108\x107%ls: \x1\x2%ls", sender_name, packet->message);
-        SendEncodedToastMessage(L"Team Chat", msg_with_sender);
-        delete[] msg_with_sender;
+        auto message = std::format(L"\x108\x107{}: \x1\x2{}", sender_name, static_cast<const wchar_t*>(packet->message));
+        SendEncodedToastMessage(L"Team Chat", message.data());
     }
 
     void TriggerToastCallback(const ToastNotifications::Toast* toast, const bool result)
@@ -220,7 +217,6 @@ namespace {
         if (toast->callback) {
             toast->callback(toast, result);
         }
-        // naughty but idc
         const auto nonconst = const_cast<ToastNotifications::Toast*>(toast);
         nonconst->callback = nullptr;
         nonconst->dismiss();
@@ -245,8 +241,6 @@ namespace {
         });
     }
 
-    // ReSharper disable once CppParameterMayBeConst
-    // ReSharper disable once CppParameterMayBeConstPtrOrRef
     void OnToastMessageDecoded(void* callback_param, const wchar_t* decoded)
     {
         const auto title = static_cast<wchar_t*>(callback_param);
@@ -254,8 +248,6 @@ namespace {
         delete[] title;
     }
 
-    // ReSharper disable once CppParameterMayBeConst
-    // ReSharper disable once CppParameterMayBeConstPtrOrRef
     void SendEncodedToastMessage(const wchar_t* title, wchar_t* encoded_message)
     {
         if (!(encoded_message && encoded_message[0])) {
@@ -294,18 +286,11 @@ namespace {
             return;
         }
         const wchar_t* message_encoded = ToolboxUtils::GetMessageCore();
-        const size_t msg_len = wcslen(packet->sender_name) + wcslen(packet->sender_guild) + wcslen(message_encoded) + 10;
-        const auto message_including_sender = new wchar_t[msg_len];
-        int written;
-        if (packet->sender_guild[0]) {
-            written = swprintf(message_including_sender, msg_len, L"\x108\x107%ls [%ls]: \x1\x2%ls", packet->sender_name, packet->sender_guild, message_encoded);
-        }
-        else {
-            written = swprintf(message_including_sender, msg_len, L"\x108\x107%ls: \x1\x2%ls", packet->sender_name, message_encoded);
-        }
-        ASSERT(written != -1);
-        SendEncodedToastMessage(title, message_including_sender);
-        delete[] message_including_sender;
+        const auto sender = packet->sender_guild[0]
+            ? std::format(L"{} [{}]", static_cast<const wchar_t*>(packet->sender_name), static_cast<const wchar_t*>(packet->sender_guild))
+            : std::wstring(packet->sender_name);
+        auto message = std::format(L"\x108\x107{}: \x1\x2{}", sender, message_encoded);
+        SendEncodedToastMessage(title, message.data());
     }
 
     void CheckLastToReady()
@@ -322,10 +307,9 @@ namespace {
                 continue;
             }
             if (!player.ticked()) {
-                return; // Other player not ticked yet.
+                return;
             }
         }
-        // This far; Everyone else is ticked up
         if (!player_ticked) {
             if (settings.show_notifications_on_last_to_ready) {
                 ToastNotifications::SendToast(party_ready_toast_title, L"You're the last player in your party to tick up", OnGenericToastActivated);
@@ -336,7 +320,6 @@ namespace {
             AddWindowTitleNotification(L"Ticked");
         }
         else {
-            // Everyone including me is ticked
             if (settings.show_notifications_on_everyone_ready) {
                 ToastNotifications::SendToast(party_ready_toast_title, L"Everyone in your party is ticked up and ready to go!", OnGenericToastActivated);
             }

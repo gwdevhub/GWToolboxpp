@@ -134,7 +134,6 @@ namespace {
     {
         if (pending_party_members)
             return nullptr;
-        // NB: This function is called on the game thread whenever a skill is used. Would it be much performance difference to keep a std::map for this?
         const auto found = std::ranges::find_if(party_members, [agent_id](const auto party_member) {
             return party_member->agent_id == agent_id;
         });
@@ -150,15 +149,6 @@ namespace {
         return found != party_members.end() ? *found : nullptr;
     }
 
-    int GetSkillString(const std::wstring& agent_name, const std::wstring& skill_name,
-                       const uint32_t skill_count, wchar_t* out, const size_t len)
-    {
-        const auto written = swprintf(out, len, skill_count == 1 ? L"%ls used %ls %d time." : L"%ls used %ls %d times.",
-                                      agent_name.c_str(), skill_name.c_str(), skill_count);
-        ASSERT(written != -1);
-        return written;
-    }
-
     void WritePlayerStatisticsSingleSkill(PartyMember* party_member, const uint32_t skill_idx)
     {
         if (!(party_member && skill_idx < party_member->skills.size())) {
@@ -167,9 +157,7 @@ namespace {
 
         const Skill& skill = party_member->skills[skill_idx];
 
-        wchar_t chat_str[256];
-        GetSkillString(party_member->name.wstring(), skill.name->wstring(), skill.count, chat_str, _countof(chat_str));
-        chat_queue.push(chat_str);
+        chat_queue.push(std::format(L"{} used {} {} {}.", party_member->name.wstring(), skill.name->wstring(), skill.count, skill.count == 1 ? L"time" : L"times"));
     }
 
     void WritePlayerStatisticsAllSkills(PartyMember* party_member)
@@ -219,7 +207,7 @@ namespace {
                 for (size_t i = 0; i < party_member.skills.size(); i++) {
                     const Skill& skill = party_member.skills[i];
                     if (skill.id == GW::Constants::SkillID::No_Skill) {
-                        continue; // Skip empty skill slots (for heroes and yourself)
+                        continue;
                     }
                     ImGui::TableNextColumn();
                     const float percentage = skill.count
@@ -368,7 +356,6 @@ namespace {
             set_member_skill(player_party_member, skill.skill_id);
         }
 
-        // Clear out any party members that are no longer in the party.
         auto it = party_members.begin();
         while (it != party_members.end()) {
             const auto found = std::ranges::find_if(valid_party_members, [it](const auto valid) {
@@ -429,7 +416,7 @@ namespace {
                 uint32_t player_number = 0;
                 if (TextUtils::ParseUInt(argv[1], &player_number) && player_number > 0 &&
                     player_number <= party_members.size()) {
-                    --player_number; // List will start at index zero
+                    --player_number;
                     WritePlayerStatistics(player_number);
                 }
                 else {
@@ -470,7 +457,6 @@ namespace {
     void MapLoadedCallback(GW::HookStatus*, GW::Packet::StoC::MapLoaded*)
     {
         if (!in_explorable) {
-            // Just left an outpost.
             UnsetPartyStatistics();
         }
         pending_party_members = true;

@@ -71,7 +71,6 @@ namespace {
 
     GW::UI::UIInteractionCallback QuestLogRow_UICallback_Func = nullptr, QuestLogRow_UICallback_Ret = nullptr;
 
-    // If double clicked on a quest entry, teleport to nearest outpost
     void OnQuestLogRow_UICallback(GW::UI::InteractionMessage* message, void* wParam, void* lParam)
     {
         GW::Hook::EnterHook();
@@ -80,7 +79,7 @@ namespace {
               GW::UI::BelongsToFrame(GW::UI::GetFrameByLabel(L"Quest"), GW::UI::GetFrameById(message->frame_id))))
             return GW::Hook::LeaveHook();
         const auto packet = (GW::UI::UIPacket::kMouseAction*)wParam;
-        if (!(packet->current_state == GW::UI::UIPacket::ActionState::MouseClick && (packet->child_offset_id & 0xffff0000) == 0x80000000)) return GW::Hook::LeaveHook(); // Not a double click on a quest entry
+        if (!(packet->current_state == GW::UI::UIPacket::ActionState::MouseClick && (packet->child_offset_id & 0xffff0000) == 0x80000000)) return GW::Hook::LeaveHook();
         if (last_quest_clicked && TIMER_DIFF(last_quest_clicked) < 250) {
             const auto quest_id = static_cast<GW::Constants::QuestID>(packet->child_offset_id & 0xffff);
             const auto quest = GW::QuestMgr::GetQuest(quest_id);
@@ -103,9 +102,8 @@ namespace {
         if (!questlog || !active_quest) return false;
         if (quest_id == active_quest->quest_id) return true;
         if (!settings.show_paths_to_all_quests) return false;
-        // De-duplicate other quests that are pointing to the same place!
         const auto quest = GW::QuestMgr::GetQuest(quest_id);
-        if (!quest) return false; // Quest has just been removed?
+        if (!quest) return false;
         for (const auto q : *questlog) {
             if (quest->marker == q.marker) {
                 return q.quest_id == quest_id;
@@ -124,8 +122,8 @@ namespace {
         CalculatedQuestPath(CalculatedQuestPath&&) = delete;
         CalculatedQuestPath& operator=(CalculatedQuestPath&&) = delete;
 
-        GW::Vec2f calculated_from{}; // game-coord anchor of last recalc (move detection)
-        GW::Vec2f calculated_to{};   // world-map goal
+        GW::Vec2f calculated_from{};
+        GW::Vec2f calculated_to{};
         clock_t calculated_at = 0;
         clock_t route_failed_at = 0; // backs off retries of an unroutable marker
         clock_t last_check = 0;      // per-path Update() throttle (a shared static here starves every other path)
@@ -134,7 +132,7 @@ namespace {
         uint64_t calculation_id = 0;
         GW::Vec2f goal_world{};
         bool goal_cross_map = false;
-        std::vector<GW::Vec2f> route_world{}; // world-map coords (PATH_BREAK between maps)
+        std::vector<GW::Vec2f> route_world{};
         std::vector<GW::GamePos> route_map{};
         bool IsCalculating() { return calculating && TIMER_DIFF(calculating) < 5000; }
 
@@ -164,9 +162,9 @@ namespace {
             calculated_to = goal_world;
             const auto request_id = BeginCalculation();
             Resources::EnqueueWorkerTask([qid = quest_id, from_world, gw = calculated_to, request_id] {
-                auto pts = new std::vector<GW::Vec2f>(); // world-map coords
+                auto pts = new std::vector<GW::Vec2f>();
                 const bool ok = PathfindingWindow::CalculateRoute(from_world, gw, pts);
-                auto route_map = new std::vector<GW::GamePos>(); // game coords
+                auto route_map = new std::vector<GW::GamePos>();
                 if (ok) {
                     size_t route_map_end_idx;
                     GW::GamePos gp;
@@ -178,7 +176,6 @@ namespace {
                             passed_route_break = true;
                             continue;
                         }
-                        // @cleanup: is this bit safe to run on a worker thread?!
                         if (!(PathfindingWindow::IsWorldPosOnMap(data[route_map_end_idx]) && WorldMapWidget::WorldMapToGamePos(data[route_map_end_idx], gp))) break;
                         route_map->push_back(gp);
                         if (passed_route_break) break;
@@ -228,8 +225,8 @@ namespace {
             }
             const auto request_id = BeginCalculation();
             Resources::EnqueueWorkerTask([qid = quest_id, from, target, gw = goal_world, request_id] {
-                auto pts = new std::vector<GW::Vec2f>();         // required out-param; unused here
-                auto route_map = new std::vector<GW::GamePos>(); // current-map game coords with carried zplane
+                auto pts = new std::vector<GW::Vec2f>();
+                auto route_map = new std::vector<GW::GamePos>();
                 const bool ok = PathfindingWindow::RecalculateSegment(static_cast<GW::Constants::MapID>(0), from, target, pts, route_map);
                 Resources::EnqueueMainTask([qid, from, route_map, pts, ok, gw, request_id] {
                     const auto cqp = GetCalculatedQuestPath(qid, false);
@@ -282,7 +279,7 @@ namespace {
 
             const bool goal_changed = calculated_to != goal_world;
             if (goal_changed) goal_cross_map = false;
-            calculated_from = from_game; // anchor for Update's move threshold
+            calculated_from = from_game;
             calculated_to = goal_world;
             const bool same_map = PathfindingWindow::IsWorldPosOnMap(goal_world) && !goal_cross_map;
             if (!same_map) {
@@ -306,7 +303,7 @@ namespace {
                 constexpr float waypoint_reached_sqr = 166.f * 166.f; // adjacent range
                 const float bx = from.x - b.x, by = from.y - b.y;
                 const bool reached = bx * bx + by * by < waypoint_reached_sqr;
-                if (t < 1.f && !reached) break; // route_map[1] still ahead
+                if (t < 1.f && !reached) break;
                 route_map.erase(route_map.begin());
                 dropped = true;
             }
@@ -460,7 +457,7 @@ namespace {
                 const auto quest = GW::QuestMgr::GetQuest(*(GW::Constants::QuestID*)wparam);
                 if (!quest) break;
                 if (quest->quest_id == custom_quest_id) {
-                    quest->log_state |= 1; // Avoid asking for description about this quest
+                    quest->log_state |= 1;
                 }
             } break;
             case GW::UI::UIMessage::kStartMapLoad: {
@@ -492,7 +489,6 @@ namespace {
                 }
             } break;
             case GW::UI::UIMessage::kOnScreenMessage: {
-                // Block the on-screen message when the custom marker is placed
                 if (setting_custom_quest_marker) {
                     status->blocked = true;
                 }
@@ -500,7 +496,6 @@ namespace {
         }
     }
 
-    // Callback invoked by quest related ui messages. All messages sent should have the quest id as first wparam variable
     void OnPostUIMessage(GW::HookStatus* status, GW::UI::UIMessage message_id, void* packet, void*)
     {
         if (status->blocked) return;
@@ -510,7 +505,6 @@ namespace {
             case GW::UI::UIMessage::kClientActiveQuestChanged: {
                 const auto quest = GW::QuestMgr::GetQuest(*(GW::Constants::QuestID*)packet);
                 if (quest && settings.keep_current_quest_when_new_quest_added && quest->quest_id != player_chosen_quest_id && GW::QuestMgr::GetQuest(player_chosen_quest_id)) {
-                    // Quest assigned without user interaction
                     QuestModule::SetActiveQuestId(player_chosen_quest_id, true);
                 }
                 refresh_all_quest_paths_queued = true;
@@ -538,7 +532,6 @@ namespace {
         refresh_all_quest_paths_queued = true;
     }
 
-    // Dangerously frees gw memory!
     void RemoveQuest(GW::Constants::QuestID quest_id)
     {
         auto* quest = GW::QuestMgr::GetQuest(quest_id);
@@ -566,7 +559,6 @@ namespace {
         GW::UI::SendUIMessage(GW::UI::UIMessage::kMessage_0x10000152, (void*)&quest_id);
     }
 
-    // Dangerously allocated gw memory!
     GW::Quest* AddQuest(
         GW::Constants::QuestID quest_id, GW::Constants::MapID map_from, GW::Constants::MapID map_to, uint32_t log_state, const GW::GamePos& marker, const wchar_t* name = 0, const wchar_t* location = 0, const wchar_t* description = 0,
         const wchar_t* npc = 0, const wchar_t* objectives = 0
@@ -594,7 +586,7 @@ namespace {
             const auto bytes = (wcslen(src) + 1) * sizeof(*src);
             *dest = (wchar_t*)GW::MemoryMgr::MemAlloc(bytes);
             ASSERT(*dest);
-            swprintf(*dest, bytes / sizeof(*src), src);
+            wcscpy(*dest, src);
         };
         write_wchar_buf(&quest->name, name);
         write_wchar_buf(&quest->location, location);
@@ -804,7 +796,7 @@ void QuestModule::SetCustomQuestMarker(const GW::Vec2f& world_pos, bool set_acti
 {
     BlockQuestSound();
     Instance().Initialize();
-    if (!GW::Agents::GetControlledCharacter()) return; // Map not ready
+    if (!GW::Agents::GetControlledCharacter()) return;
 
     custom_quest_marker_world_pos = world_pos;
 
@@ -993,7 +985,6 @@ void QuestModule::Initialize()
                                                  GW::UI::UIMessage::kServerActiveQuestChanged, GW::UI::UIMessage::kMapLoaded,        GW::UI::UIMessage::kOnScreenMessage,
                                                  GW::UI::UIMessage::kSendSetActiveQuest,       GW::UI::UIMessage::kSendAbandonQuest, GW::UI::UIMessage::kStartMapLoad};
     for (const auto ui_message : ui_messages) {
-        // Post callbacks, non blocking
         RegisterUIMessageCallback(&pre_ui_message_entry, ui_message, OnPreUIMessage, -0x4000);
         RegisterUIMessageCallback(&post_ui_message_entry, ui_message, OnPostUIMessage, 0x4000);
     }

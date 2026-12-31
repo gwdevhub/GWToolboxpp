@@ -105,7 +105,7 @@ namespace {
     {
         static thread_local std::string info_string;
         const size_t size_reqd = enc_string ? wcslen(enc_string) * 7 + 1 : 0;
-        info_string.resize(size_reqd, 0); // 7 chars = 0xFFFF plus a space
+        info_string.resize(size_reqd, 0);
         size_t offset = 0;
         for (size_t i = 0; enc_string && enc_string[i] && offset < size_reqd - 1; i++) {
             offset += sprintf(&info_string[offset], "0x%X ", enc_string[i]);
@@ -510,21 +510,25 @@ namespace {
         }
     }
 
-    bool GetQuestEntryGroupName(const GW::Constants::QuestID quest_id, wchar_t* out, const size_t out_len)
+    void GetQuestEntryGroupName(const GW::Constants::QuestID quest_id, wchar_t* out, const size_t out_len)
     {
         const auto quest = GW::QuestMgr::GetQuest(quest_id);
+        auto end = out;
         switch (quest->log_state & 0xf0) {
             case 0x20:
-                return swprintf(out, out_len, L"\x564") != -1;
+                end = std::format_to_n(out, out_len - 1, L"\x564").out;
+                break;
             case 0x40:
-                return quest->location && swprintf(out, out_len, L"\x8102\x1978\x10A%ls\x1", quest->location) != -1;
+                if (quest->location) end = std::format_to_n(out, out_len - 1, L"\x8102\x1978\x10A{}\x1", quest->location).out;
+                break;
             case 0:
-                return quest->location && swprintf(out, out_len, L"\x565\x10A%ls\x1", quest->location) != -1;
+                if (quest->location) end = std::format_to_n(out, out_len - 1, L"\x565\x10A{}\x1", quest->location).out;
+                break;
             case 0x10:
                 // Unknown, maybe current mission quest, but this type of quest isn't in the quest log.
                 break;
         }
-        return false;
+        *end = 0;
     }
 
 
@@ -534,7 +538,6 @@ namespace {
     typedef void(__cdecl* DoAsyncDecodeStr_pt)(const wchar_t* s, void* cb, void* wParam);
     DoAsyncDecodeStr_pt ValidateAsyncDecodeStr_Func = 0, ValidateAsyncDecodeStr_Ret = 0;
 
-    // Why reinvent the wheel?
     typedef bool(__cdecl* GWCA_SendUIMessage_pt)(GW::UI::UIMessage msgid, void* wParam, void* lParam, bool skip_hooks);
     GWCA_SendUIMessage_pt GWCA_SendUIMessage_Func = 0, GWCA_SendUIMessage_Ret = 0;
 
@@ -738,7 +741,6 @@ namespace {
             return false;
         }
         file_ids = *(wchar_t***)addr;
-        // wchar_t *[18][99] s_fileId
         for (size_t language_id = 0; language_id < 18; language_id++) {
             wchar_t** language_files = &file_ids[language_id * 99];
             for (size_t file_idx = 0; file_idx < 99; file_idx++) {
@@ -956,7 +958,7 @@ namespace {
                 GW::GetCharContext()->player_flags |= 0x8;
                 GW::UI::UIPacket::kKeyAction packet;
                 packet.gw_key = (GW::UI::ControlAction)0x25;
-                packet.state_flags = 0x6; // Ctrl and shift
+                packet.state_flags = 0x6;
                 GW::UI::SendFrameUIMessage(GW::UI::GetChildFrame(GW::UI::GetFrameByLabel(L"Game"), 6), GW::UI::UIMessage::kKeyDown, &packet);
                 GW::GetCharContext()->player_flags ^= 0x8;
             });
@@ -976,7 +978,6 @@ namespace {
         }
 
 
-        // For debugging changes to flags/arrays etc
         [[maybe_unused]] const GW::GameContext* g = GW::GetGameContext();
         if (!g) return;
         [[maybe_unused]] const GW::GuildContext* gu = g->guild;
@@ -1030,7 +1031,7 @@ namespace {
                 InfoField("Frame address", "%p", static_cast<void*>(frame));
                 InfoField("Frame ID", "%u", frame->frame_id);
                 InfoField("Child offset ID", "%u", frame->child_offset_id);
-                HighlightFrame(frame); // draws a box around the frame's on-screen bounds
+                HighlightFrame(frame);
             }
             else {
                 ImGui::TextDisabled("%s", frame_label[0] ? "No frame for that label + offsets." : "Enter a frame label.");
@@ -1272,10 +1273,10 @@ void InfoWindow::Draw(IDirect3DDevice9*)
                 for (auto* a : *agents) {
                     const GW::AgentLiving* agent = a ? a->GetAsAgentLiving() : nullptr;
                     if (!(agent && agent->allegiance == GW::Constants::Allegiance::Enemy)) {
-                        continue; // ignore non-hostiles
+                        continue;
                     }
                     if (agent->GetIsDead()) {
-                        continue; // ignore dead
+                        continue;
                     }
                     const float sqrd = GetSquareDistance(player->pos, agent->pos);
                     if (agent->player_number == GW::Constants::ModelID::DoA::SoulTormentor || agent->player_number == GW::Constants::ModelID::DoA::VeilSoulTormentor) {

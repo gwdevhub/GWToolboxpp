@@ -166,7 +166,7 @@ namespace {
     volatile bool running;
 
     StoCHandlerArray game_server_handler;
-    constexpr size_t packet_max = 512; // Increase if number of StoC packets exceeds this.
+    constexpr size_t packet_max = 512;
     bool ignored_packets[packet_max] = {false};
     bool blocked_packets[packet_max] = {false};
     GW::HookEntry hook_entry;
@@ -240,7 +240,7 @@ namespace {
         GW::StoC::RegisterPacketCallback(&entry, 1, c);
         if (original_handler_func == test_handler.handler_func) {
             GW::StoC::RemoveCallback(1, &entry);
-            return; // GWCA not ready yet
+            return;
         }
         GW::StoC::RemoveCallback(1, &entry);
 
@@ -498,7 +498,6 @@ namespace {
                 const uint32_t size = field >> 4 & 0xF;
                 const uint32_t count = field >> 8 & 0xFFFF;
 
-                // Just to make it easier to print
                 const FieldType field_type = GetField(type, size, count);
 
                 // Used to skip field that are not printable, for instance the array end
@@ -863,12 +862,11 @@ void PacketLoggerWindow::Update(const float)
         if (t.out.empty()) {
             continue;
         }
-        wchar_t enc_str[1024];
-        int len = 0;
-        for (size_t i = 0; i < t.in.size(); i++) {
-            len += swprintf(&enc_str[len], _countof(enc_str) - len, L"0x%X ", t.in[i]);
+        std::wstring enc_str;
+        for (const auto character : t.in) {
+            std::format_to(std::back_inserter(enc_str), L"0x{:X} ", character);
         }
-        Log::LogW(enc_str);
+        Log::LogW(enc_str.c_str());
         Log::LogW(t.out.c_str());
         delete*it;
         pending_translation.erase(it);
