@@ -92,7 +92,7 @@ public:
     virtual void Invalidate();
     virtual void Render(IDirect3DDevice9* device);
     virtual void Terminate();
-    virtual void Initialize(IDirect3DDevice9* device); // no longer pure
+    virtual void Initialize(IDirect3DDevice9* device);
 
     virtual void reserve(size_t n) { vertices.reserve(n); }
     virtual void clear()
@@ -108,7 +108,7 @@ public:
     }
 
 protected:
-    void UploadVertices(IDirect3DDevice9* device); // the memcpy logic
+    void UploadVertices(IDirect3DDevice9* device);
 
     IDirect3DVertexBuffer9* buffer = nullptr;
     size_t buffer_byte_size = 0;
@@ -121,7 +121,7 @@ protected:
 
 class D3DTriangleBuffer : public D3DVertexBuffer {
 public:
-    using D3DVertexBuffer::push_back; // bring base overload into scope
+    using D3DVertexBuffer::push_back;
     template <size_t N>
     void push_back(const D3DShape<N>& shape)
     {
@@ -184,10 +184,8 @@ private:
     DWORD texture_stage_states[2][6]{};
     DWORD sampler_states[4]{};
     D3DMATRIX world{}, view{}, projection{};
-    // Registers the toolbox overwrites: VS c0-c11 (compositor view/proj matrices + per-module params),
-    // PS c0-c3 (fog/colour params) and PS b0 (dotted-line flag).
     float vertex_shader_constants[12 * 4]{};
-    float pixel_shader_constants[4 * 4]{};
+    float pixel_shader_constants[6 * 4]{};
     BOOL pixel_shader_bool = FALSE;
     IDirect3DBaseTexture9* texture = nullptr;
     IDirect3DVertexShader9* vertex_shader = nullptr;

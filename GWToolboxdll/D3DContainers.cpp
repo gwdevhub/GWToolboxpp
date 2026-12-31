@@ -300,7 +300,7 @@ void D3DLineCircle::SetColor(DWORD c)
 }
 void D3DLineCircle::SetRadius(float r)
 {
-    if (vertices.empty() || vertices[0].x == r) return; // x of first vertex == radius at angle 0
+    if (vertices.empty() || vertices[0].x == r) return;
     const int n = static_cast<int>(vertices.size()) - 1;
     for (int i = 0; i < n; i++) {
         const float angle = static_cast<float>(i) * (M_PI * 2.f / n);
@@ -323,7 +323,6 @@ D3DMATRIX MakeOrthoProjection(float w, float h)
 }
 
 namespace {
-    // Union of every render/texture-stage/sampler state written anywhere in GWToolboxdll.
     constexpr D3DRENDERSTATETYPE GUARDED_RENDER_STATES[] = {
         D3DRS_ALPHABLENDENABLE, D3DRS_ALPHATESTENABLE, D3DRS_ANTIALIASEDLINEENABLE, D3DRS_BLENDOP,
         D3DRS_CLIPPING, D3DRS_COLORWRITEENABLE, D3DRS_CULLMODE, D3DRS_DEPTHBIAS,
@@ -365,7 +364,7 @@ D3DStateGuard::D3DStateGuard(IDirect3DDevice9* dev) : device(dev)
     device->GetTransform(D3DTS_VIEW, &view);
     device->GetTransform(D3DTS_PROJECTION, &projection);
     device->GetVertexShaderConstantF(0, vertex_shader_constants, 12);
-    device->GetPixelShaderConstantF(0, pixel_shader_constants, 4);
+    device->GetPixelShaderConstantF(0, pixel_shader_constants, 6);
     device->GetPixelShaderConstantB(0, &pixel_shader_bool, 1);
     device->GetTexture(0, &texture);
     device->GetVertexShader(&vertex_shader);
@@ -395,7 +394,7 @@ D3DStateGuard::~D3DStateGuard()
     device->SetTransform(D3DTS_VIEW, &view);
     device->SetTransform(D3DTS_PROJECTION, &projection);
     device->SetVertexShaderConstantF(0, vertex_shader_constants, 12);
-    device->SetPixelShaderConstantF(0, pixel_shader_constants, 4);
+    device->SetPixelShaderConstantF(0, pixel_shader_constants, 6);
     device->SetPixelShaderConstantB(0, &pixel_shader_bool, 1);
     device->SetViewport(&viewport);
     device->SetScissorRect(&scissor);
