@@ -54,7 +54,6 @@ namespace Carto {
     constexpr ImU32 kFogPointColor = IM_COL32(64, 220, 255, 255);
     constexpr ImU32 kTargetColor = IM_COL32(255, 190, 64, 255);
     constexpr ImU32 kStandColor = IM_COL32(255, 236, 170, 255);
-    constexpr ImU32 kFogColor = IM_COL32(0x50, 0xFF, 0x78, 255);
     constexpr ImU32 kGridColor = IM_COL32(255, 255, 255, 40);
     constexpr ImU32 kGridDotColor = IM_COL32(255, 255, 255, 70);
     constexpr ImU32 kCurrentTileColor = IM_COL32(120, 185, 255, 255);
@@ -86,7 +85,6 @@ namespace Carto {
     bool show_grid = false;
     bool using_bec = false;
     bool set_quest_marker = true;
-    bool fog_covers_continent = false;
 #ifndef _DEBUG
     constexpr auto kBirdsEyeView = static_cast<GW::Constants::SkillID>(3439);
 #endif
@@ -285,12 +283,9 @@ namespace Carto {
     bool allow_gate_glitch = false;
     int explored_tiles = 0;
     int coverable_tiles = 0;
-    int coverable_tiles_radius = -1;
-    int coverable_tiles_continent = -1;
     int unexpected_tiles = 0;
     constexpr size_t kUnexpectedListMax = 4096;
     std::vector<std::pair<int, int>> unexpected_cells;
-    std::vector<FogCell> fog_cells;
     int map_fog_cells = -1;
     std::pair<int, int> map_cell_min{}, map_cell_max{};
     std::pair<int, int> player_cell{};
@@ -325,30 +320,6 @@ namespace Carto {
         continent_mask.h = continent_mask.credit->height;
     }
 
-    // The undercity stopped counting, so its ground still dilates into these. Only a list can record that.
-    struct DeadTile {
-        int continent, cx, cy;
-    };
-
-    constexpr DeadTile kNeverCredits[] = {
-        {2, 104, 42},
-        {2, 105, 42},
-    };
-
-    bool TileNeverCredits(const int cx, const int cy)
-    {
-        return std::ranges::any_of(kNeverCredits, [&](const DeadTile& t) {
-            return t.continent == continent_mask.continent && t.cx == cx && t.cy == cy;
-        });
-    }
-
-    // Says nothing about the loaded navmesh: which map you are in must not change a square's worth.
-    bool FogCellCoverable(const int cx, const int cy)
-    {
-        if (TileNeverCredits(cx, cy)) return false;
-        return continent_mask.Empty() || continent_mask.Get(cx, cy);
-    }
-
     bool ThisMapCanCredit(const int cx, const int cy)
     {
         if (!probe->complete) return true;
@@ -356,29 +327,6 @@ namespace Carto {
             if (!CellCreditableFrom(dx, dy, cx, cy)) return false;
             const auto it = probe->cells.find({nx, ny});
             return it != probe->cells.end() && it->second.reachable;
-        });
-    }
-
-    // Ground within reach but no credit means the bake clipped it against a map this square is outside.
-    FogSkip WhyNotCoverable(const int cx, const int cy)
-    {
-        if (TileNeverCredits(cx, cy)) return FogSkip::NeverCredits;
-        if (continent_mask.NeedsGlitch(cx, cy)) return FogSkip::GlitchOnly;
-        const int r = RevealRadius();
-        // Standable ground first: that means the per-map clip dropped it, not the terrain being out of reach.
-        if (AnyInRing(cx, cy, r, [](const int nx, const int ny, int, int) { return continent_mask.RawGet(nx, ny); })) return FogSkip::PastMapBoundary;
-        if (AnyInRing(cx, cy, r, [](const int nx, const int ny, int, int) { return continent_mask.AnyGroundAt(nx, ny); })) return FogSkip::Unreachable;
-        return FogSkip::NoGroundInRange;
-    }
-
-    // The bake clipped each map's dilation already, so only the extra Bird's Eye rings walk the raw ground.
-    bool StandableWithin(const int cx, const int cy, const int radius, const bool permissive = false)
-    {
-        const auto* credit = permissive ? continent_mask.any_credit : continent_mask.credit;
-        const auto* ground = permissive ? continent_mask.any_raw : continent_mask.raw;
-        if (ContinentMask::Sample(credit, cx, cy)) return true;
-        return AnyInRing(cx, cy, radius, [&](const int nx, const int ny, const int dx, const int dy) {
-            return std::max(abs(dx), abs(dy)) > kMaskRadius && ContinentMask::Sample(ground, nx, ny);
         });
     }
 
@@ -403,53 +351,13 @@ namespace Carto {
                 const int cx = base_x + std::countr_zero(word);
                 word &= word - 1;
                 // Permissive: ground the bake found but cannot walk to still explains the square.
-                if (StandableWithin(cx, cy, radius, true)) continue;
+                if (StandableWithin(continent_mask, cx, cy, radius, true)) continue;
                 unexpected_tiles++;
                 if (unexpected_cells.size() < kUnexpectedListMax) unexpected_cells.push_back({cx, cy});
             }
         }
-        if (!have_bake) {
-            coverable_tiles = 0;
-            coverable_tiles_radius = -1;
-            return;
-        }
-        if (coverable_tiles_radius == radius && coverable_tiles_continent == continent_mask.continent) return;
-        coverable_tiles_radius = radius;
-        coverable_tiles_continent = continent_mask.continent;
-        coverable_tiles = 0;
-        const int pad = std::max(0, radius - kMaskRadius);
-        for (int cy = continent_mask.y0 - pad; cy < continent_mask.y0 + continent_mask.h + pad; cy++) {
-            for (int cx = continent_mask.x0 - pad; cx < continent_mask.x0 + continent_mask.w + pad; cx++) {
-                if (StandableWithin(cx, cy, radius)) coverable_tiles++;
-            }
-        }
+        coverable_tiles = have_bake ? FogCoverableTotal() : 0;
     }
-
-    constexpr float kFogMaxAlpha = 135.f;
-
-    float ExploredAtCorner(const CartoGrid& grid, const int cx, const int cy)
-    {
-        return (static_cast<float>(grid.IsExplored(cx - 1, cy - 1)) + static_cast<float>(grid.IsExplored(cx, cy - 1)) +
-                static_cast<float>(grid.IsExplored(cx - 1, cy)) + static_cast<float>(grid.IsExplored(cx, cy))) * 0.25f;
-    }
-
-    void BakeFogCell(const CartoGrid& grid, FogCell& out)
-    {
-        const float tl = ExploredAtCorner(grid, out.cx, out.cy);
-        const float tr = ExploredAtCorner(grid, out.cx + 1, out.cy);
-        const float bl = ExploredAtCorner(grid, out.cx, out.cy + 1);
-        const float br = ExploredAtCorner(grid, out.cx + 1, out.cy + 1);
-        for (int j = 0; j <= kFogSubdivisions; j++) {
-            const float v = static_cast<float>(j) / kFogSubdivisions;
-            for (int i = 0; i <= kFogSubdivisions; i++) {
-                const float u = static_cast<float>(i) / kFogSubdivisions;
-                const float explored = (tl + (tr - tl) * u) * (1.f - v) + (bl + (br - bl) * u) * v;
-                const float quantised = roundf((1.f - explored) * 15.f) / 15.f;
-                out.corner_alpha[j][i] = static_cast<uint8_t>(kFogMaxAlpha * quantised);
-            }
-        }
-    }
-
 
     // A footing sits anywhere in its cell, so it can be a half-diagonal off the centre the search sorts by.
     constexpr float kStandOffsetMax = kWorldMapUnitsPerCell * 0.5f * 1.41421356f;
@@ -729,60 +637,37 @@ namespace Carto {
         }
     }
 
-    bool ShouldBuildContinentFog()
-    {
-        return show_whole_continent && !continent_mask.Empty() && GW::UI::GetIsWorldMapShowing();
-    }
-
-    void RebuildFog(const CartoGrid& grid, GW::AreaInfo* map_info)
+    void RefreshFogSummary(GW::AreaInfo* map_info)
     {
         unreachable_fog_cells = 0;
         uncoverable_cells.clear();
-        fog_cells.clear();
         map_fog_cells = -1;
         ImRect bounds;
         if (!(map_info && GW::Map::GetMapWorldMapBounds(map_info, &bounds) && bounds.GetWidth() >= 1.f && bounds.GetHeight() >= 1.f)) return;
-        int x0 = static_cast<int>(floorf(bounds.Min.x / kWorldMapUnitsPerCell));
-        int y0 = static_cast<int>(floorf(bounds.Min.y / kWorldMapUnitsPerCell));
-        int x1 = static_cast<int>(ceilf(bounds.Max.x / kWorldMapUnitsPerCell));
-        int y1 = static_cast<int>(ceilf(bounds.Max.y / kWorldMapUnitsPerCell));
-        map_cell_min = {x0, y0};
-        map_cell_max = {x1, y1};
-        fog_covers_continent = ShouldBuildContinentFog();
-        if (fog_covers_continent) {
-            x0 = continent_mask.x0;
-            y0 = continent_mask.y0;
-            x1 = continent_mask.x0 + continent_mask.w;
-            y1 = continent_mask.y0 + continent_mask.h;
-        }
-        for (int cy = y0; cy < y1; cy++) {
-            for (int cx = x0; cx < x1; cx++) {
-                if (!grid.InGrid(cx, cy) || grid.IsExplored(cx, cy)) continue;
-                if (!FogCellCoverable(cx, cy)) {
-                    unreachable_fog_cells++;
-                    // Only where ground is near: the space between maps was never fog anyone could clear.
-                    const auto why = WhyNotCoverable(cx, cy);
-                    if (why != FogSkip::NoGroundInRange && uncoverable_cells.size() < kUncoverableListMax) {
-                        uncoverable_cells.push_back({cx, cy, why});
-                    }
-                    continue;
-                }
-                FogCell f;
-                f.cx = cx;
-                f.cy = cy;
-                BakeFogCell(grid, f);
-                fog_cells.push_back(f);
-            }
-        }
-        map_fog_cells = static_cast<int>(fog_cells.size());
+        map_cell_min = {static_cast<int>(floorf(bounds.Min.x / kWorldMapUnitsPerCell)), static_cast<int>(floorf(bounds.Min.y / kWorldMapUnitsPerCell))};
+        map_cell_max = {static_cast<int>(ceilf(bounds.Max.x / kWorldMapUnitsPerCell)), static_cast<int>(ceilf(bounds.Max.y / kWorldMapUnitsPerCell))};
+        if (!FogReady(continent_mask.continent)) return;
+        SummariseFog({map_cell_min.first, map_cell_min.second, map_cell_max.first, map_cell_max.second}, show_whole_continent,
+                     map_fog_cells, unreachable_fog_cells, uncoverable_cells, kUncoverableListMax);
     }
 
-    void RecomputeCoverage(const CartoGrid& grid, GW::AreaInfo* map_info)
+    bool SyncFogLayer(const CartoGrid& grid, GW::AreaInfo* map_info)
+    {
+        FogRect region{continent_mask.x0, continent_mask.y0, continent_mask.x0 + continent_mask.w, continent_mask.y0 + continent_mask.h};
+        if (continent_mask.Empty()) {
+            ImRect bounds;
+            if (!GW::Map::GetMapWorldMapBounds(map_info, &bounds)) return false;
+            region = {static_cast<int>(floorf(bounds.Min.x / kWorldMapUnitsPerCell)), static_cast<int>(floorf(bounds.Min.y / kWorldMapUnitsPerCell)),
+                      static_cast<int>(ceilf(bounds.Max.x / kWorldMapUnitsPerCell)), static_cast<int>(ceilf(bounds.Max.y / kWorldMapUnitsPerCell))};
+        }
+        return SyncFog({continent_mask.continent, RevealRadius(), allow_gate_glitch, grid.width, grid.height, region}, grid);
+    }
+
+    void RecomputeCoverage(const CartoGrid& grid)
     {
         for (auto& [cell, sc] : probe->cells) {
             ScoreStandCell(grid, cell, sc);
         }
-        RebuildFog(grid, map_info);
     }
 
 
@@ -917,7 +802,6 @@ namespace Carto {
         warned_no_fog = false;
         warned_stand_off_rect = false;
         map_fog_cells = -1;
-        fog_cells.clear();
         unreachable_fog_cells = 0;
         uncoverable_cells.clear();
         blocked_point = false;
@@ -1443,48 +1327,42 @@ namespace Carto {
         return rect.Contains(mouse);
     }
 
-    constexpr float kFogSubdividedMinPixels = 24.f;
+    bool CellAt(const ProjectToScreen project, const ImVec2& point, int& cx, int& cy)
+    {
+        ImVec2 origin, corner;
+        if (!ProjectCell(project, map_cell_min.first, map_cell_min.second, origin, corner)) return false;
+        if (corner.x == origin.x || corner.y == origin.y) return false;
+        cx = map_cell_min.first + static_cast<int>(floorf((point.x - origin.x) / (corner.x - origin.x)));
+        cy = map_cell_min.second + static_cast<int>(floorf((point.y - origin.y) / (corner.y - origin.y)));
+        return true;
+    }
 
-    void DrawFog(ImDrawList* dl, const ProjectToScreen project, const ImVec2& mouse,
+    void DrawFog(ImDrawList* dl, const ProjectToScreen project, const ImVec2& mouse, const bool whole_continent,
                  std::string& tooltip_out, std::string& warning_out)
     {
-        const ImRect clip(dl->GetClipRectMin(), dl->GetClipRectMax());
-        const FogCell* hovered = nullptr;
-        for (const auto& f : fog_cells) {
-            ImVec2 cell_min, cell_max;
-            if (!ProjectCell(project, f.cx, f.cy, cell_min, cell_max)) continue;
-            if (!clip.Overlaps(ImRect(cell_min, cell_max))) continue;
-            if (ImRect(cell_min, cell_max).Contains(mouse)) hovered = &f;
-            const int step = cell_max.x - cell_min.x < kFogSubdividedMinPixels ? kFogSubdivisions : 1;
-            const float w = (cell_max.x - cell_min.x) / kFogSubdivisions;
-            const float h = (cell_max.y - cell_min.y) / kFogSubdivisions;
-            for (int j = 0; j < kFogSubdivisions; j += step) {
-                for (int i = 0; i < kFogSubdivisions; i += step) {
-                    const ImVec2 t_min{cell_min.x + i * w, cell_min.y + j * h};
-                    const ImVec2 t_max{t_min.x + step * w, t_min.y + step * h};
-                    dl->AddRectFilledMultiColor(t_min, t_max,
-                                                WithAlpha(kFogColor, f.corner_alpha[j][i]), WithAlpha(kFogColor, f.corner_alpha[j][i + step]),
-                                                WithAlpha(kFogColor, f.corner_alpha[j + step][i + step]), WithAlpha(kFogColor, f.corner_alpha[j + step][i]));
-                }
-            }
-        }
-        if (!hovered) return;
+        if (map_cell_max.first <= map_cell_min.first || !FogReady(continent_mask.continent)) return;
+        const FogRect visible = whole_continent
+            ? FogRect{INT_MIN, INT_MIN, INT_MAX, INT_MAX}
+            : FogRect{map_cell_min.first, map_cell_min.second, map_cell_max.first, map_cell_max.second};
+        DrawFogLayer(dl, project, visible);
+        int cx, cy;
+        if (!CellAt(project, mouse, cx, cy) || !visible.Contains(cx, cy) || !FogAt(cx, cy)) return;
         // Only inside the square's own rectangle: elsewhere "not from the loaded map" is trivially true.
-        if (InMapBounds(hovered->cx, hovered->cy) && !ThisMapCanCredit(hovered->cx, hovered->cy)) {
+        if (InMapBounds(cx, cy) && !ThisMapCanCredit(cx, cy)) {
             warning_out = "Not uncoverable from the currently loaded map";
         }
-        RequestOwnerQuery(hovered->cx, hovered->cy);
-        const auto* resolved = FinishedOwnerQuery(hovered->cx, hovered->cy);
+        RequestOwnerQuery(cx, cy);
+        const auto* resolved = FinishedOwnerQuery(cx, cy);
         if (!resolved) {
-            tooltip_out = std::format("Unexplored square ({}, {})\nReading the map files to find the ground that credits it...", hovered->cx, hovered->cy);
+            tooltip_out = std::format("Unexplored square ({}, {})\nReading the map files to find the ground that credits it...", cx, cy);
             return;
         }
         if (!resolved->owners.empty()) {
             tooltip_out = OwnerTooltip(*resolved, false);
             return;
         }
-        tooltip_out = std::format("Unexplored square ({}, {})\nNo map that could credit it has ground within reveal range", hovered->cx, hovered->cy);
-        const auto rect_name = MapRectName(hovered->cx, hovered->cy);
+        tooltip_out = std::format("Unexplored square ({}, {})\nNo map that could credit it has ground within reveal range", cx, cy);
+        const auto rect_name = MapRectName(cx, cy);
         if (!rect_name.empty()) tooltip_out += "\nThe world map rectangle it falls in belongs to " + rect_name;
         if (resolved->out_of_reach_maps) {
             tooltip_out += std::format("\n{} nearby map(s) skipped: this square is more than one past their boundary, which is as far as a map can credit", resolved->out_of_reach_maps);
@@ -1583,7 +1461,7 @@ namespace Carto {
         std::string fog_tooltip;
         std::string fog_warning;
         if (show_fog) {
-            DrawFog(dl, project, mouse, fog_tooltip, fog_warning);
+            DrawFog(dl, project, mouse, cell_tooltip && show_whole_continent, fog_tooltip, fog_warning);
         }
         if (show_grid) {
             DrawGrid(dl, project);
@@ -1749,6 +1627,7 @@ void CartographerWidget::SignalTerminate()
     GW::UI::RemoveUIMessageCallback(&carto_ui_entry);
     visible = false;
     ResetState();
+    ReleaseFog();
 }
 
 void CartographerWidget::LoadSettings(SettingsDoc& doc, ToolboxIni* legacy)
@@ -1808,9 +1687,7 @@ void CartographerWidget::Update(float)
 #endif
 
     BuildContinentMask(static_cast<int>(map_info->continent));
-    const bool fog_scope_changed = fog_covers_continent != ShouldBuildContinentFog();
-    if (fog_scope_changed) coverage_stale = true;
-    if (!fog_scope_changed && TIMER_DIFF(last_scan) < 1000) return;
+    if (!FogBakeFinished() && TIMER_DIFF(last_scan) < 1000) return;
     last_scan = TIMER_INIT();
 
     CartoGrid grid;
@@ -1848,7 +1725,7 @@ void CartographerWidget::Update(float)
     const bool rebuild_all = coverage_stale || sweep_finished;
     if (rebuild_all) {
         if (grid.bits && grid.dword_count) carto_snapshot.assign(grid.bits, grid.bits + grid.dword_count);
-        RecomputeCoverage(grid, map_info);
+        RecomputeCoverage(grid);
     }
     else {
         if (sweeping) {
@@ -1857,9 +1734,10 @@ void CartographerWidget::Update(float)
         else if (!changed.empty()) {
             RescoreAround(grid, changed);
         }
-        if (!changed.empty()) RebuildFog(grid, map_info);
     }
-    if (rebuild_all || !changed.empty()) RecountExploration(grid);
+    const bool fog_changed = SyncFogLayer(grid, map_info);
+    if (rebuild_all || fog_changed) RefreshFogSummary(map_info);
+    if (rebuild_all || fog_changed || !changed.empty()) RecountExploration(grid);
     carto_dirty = false;
     coverage_stale = false;
     PruneUncoveredPoints(grid);
@@ -2162,6 +2040,7 @@ void CartographerWidget::SetEnabled(const bool on)
     if (!on) {
         ReleaseQuestMarker();
         ResetState();
+        ReleaseFog();
     }
     CARTO_LOG("[cartographer] %s", on ? "enabled" : "disabled");
 }

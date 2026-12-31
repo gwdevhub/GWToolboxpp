@@ -14,6 +14,7 @@
 #include <Logger.h>
 
 #include <Widgets/CartographyData.h>
+#include <Widgets/MapOverlay.h>
 #include <Widgets/WorldMapWidget.h>
 #include <Windows/Pathfinding/Pathing.h>
 
@@ -147,13 +148,6 @@ namespace Carto {
         FogSkip why = FogSkip::NoGroundInRange;
     };
 
-    // Corner alphas are baked on the game thread so the overlay never reads the live bitmap.
-    struct FogCell {
-        int cx = 0, cy = 0;
-        uint8_t corner_alpha[kFogSubdivisions + 1][kFogSubdivisions + 1] = {};
-    };
-
-    extern std::vector<FogCell> fog_cells;
     extern std::vector<UncoverableCell> uncoverable_cells;
     extern int explored_tiles;
     extern int unexpected_tiles;
@@ -191,6 +185,41 @@ namespace Carto {
     };
 
     extern ContinentMask continent_mask;
+
+    struct FogRect {
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+
+        bool operator==(const FogRect&) const = default;
+        bool Empty() const { return x1 <= x0 || y1 <= y0; }
+        bool Contains(const int cx, const int cy) const { return cx >= x0 && cy >= y0 && cx < x1 && cy < y1; }
+
+        void Add(const int cx, const int cy)
+        {
+            if (Empty()) *this = {cx, cy, cx + 1, cy + 1};
+            else *this = {std::min(x0, cx), std::min(y0, cy), std::max(x1, cx + 1), std::max(y1, cy + 1)};
+        }
+    };
+
+    struct FogKey {
+        int continent = -1;
+        int radius = 0;
+        bool glitch = false;
+        uint32_t grid_width = 0, grid_height = 0;
+        FogRect region;
+
+        bool operator==(const FogKey&) const = default;
+    };
+
+    bool StandableWithin(const ContinentMask& mask, int cx, int cy, int radius, bool permissive = false);
+    bool SyncFog(const FogKey& key, const CartoGrid& grid);
+    bool FogBakeFinished();
+    bool FogReady(int continent);
+    bool FogAt(int cx, int cy);
+    int FogCoverableTotal();
+    void SummariseFog(const FogRect& map, bool whole_continent, int& fog_on_map, int& uncoverable_on_map,
+                      std::vector<UncoverableCell>& uncoverable, size_t uncoverable_max);
+    void DrawFogLayer(ImDrawList* dl, MapOverlay::Project project, const FogRect& visible);
+    void ReleaseFog();
 
     // The live navmesh grid, kept private to the widget; this is all the probe log needs of it.
     struct NavGridInfo {

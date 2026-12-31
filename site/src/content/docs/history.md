@@ -8,10 +8,11 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.37
+* [Fix] Cartographer no longer shows uncovered areas of the Eye of the North explorables, such as Jaga Moraine and Bjora Marches, as unexpected, and now helps you map them.
 * [Fix] Launcher: fixed it staying on "Starting..." with an "invalid UTF-8 byte" error when a folder name has accented or non-Latin letters.
 * [Fix] Fixed a crash on alliance chat messages when alliance chat toast notifications were enabled.
 * [Fix] Cartographer now works in festival outposts, such as Droknar's Forge during Wintersday.
-* [Perf] Cartographer: much less lag when a lot of fog is shown zoomed out on the world map.
+* [Perf] Cartographer: showing fog for the whole continent no longer lowers your frame rate when opening or zooming the world map.
 * [Perf] Vanquish Overlay: fixed repeated stutter while standing in some spots.
 * [Perf] Less memory churn while a map picker is open or the market item list is being searched.
 

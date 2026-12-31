@@ -221,8 +221,8 @@ namespace Carto {
                  cx, cy, static_cast<int>(ThisMapCanCredit(cx, cy)));
         Log::Log("[carto-bake] (%d,%d) explored_tiles=%d unexpected_tiles=%d coverable_tiles=%d",
                  cx, cy, explored_tiles, unexpected_tiles, coverable_tiles);
-        Log::Log("[carto-bake] (%d,%d) fog_cells=%u uncoverable_cells=%u drawn_grey=%d why=%d",
-                 cx, cy, static_cast<unsigned>(fog_cells.size()), static_cast<unsigned>(uncoverable_cells.size()),
+        Log::Log("[carto-bake] (%d,%d) uncoverable_cells=%u drawn_grey=%d why=%d",
+                 cx, cy, static_cast<unsigned>(uncoverable_cells.size()),
                  static_cast<int>(listed != uncoverable_cells.end()),
                  listed != uncoverable_cells.end() ? static_cast<int>(listed->why) : -1);
         Log::FlushFile();

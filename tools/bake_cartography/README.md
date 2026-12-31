@@ -31,6 +31,6 @@ tile and clipped to that map's world-map rectangle plus one tile. Edge-only foot
 the client's cell-boundary ownership. The debug in-game bake uses the same GWCA pathing types
 and remains available for comparing results against a live map.
 
-`placed_maps.txt` holds the 350 world-map map IDs, continents and world-map rectangles extracted
-from the client's AreaInfo table. Of those, 331 have a map file ID in `maps_constant_data.h`;
+`placed_maps.txt` holds the 365 world-map map IDs, continents and world-map rectangles extracted
+from the client's AreaInfo table. Of those, 347 have a map file ID in `maps_constant_data.h`;
 the remaining PvP, dev, event and special mission maps have no pathing data to bake.

@@ -1,4 +1,5 @@
 file(READ "${PROJECT_SOURCE_DIR}/tools/bake_cartography/placed_maps.txt" PLACED_MAPS)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/tools/bake_cartography/placed_maps.txt")
 configure_file(PlacedMaps.h.in "${CMAKE_CURRENT_BINARY_DIR}/PlacedMaps.h" @ONLY)
 
 add_executable(bake_pathing EXCLUDE_FROM_ALL
