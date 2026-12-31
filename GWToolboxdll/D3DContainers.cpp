@@ -78,6 +78,7 @@ void D3DVertexBuffer::Terminate()
     if (buffer) buffer->Release();
     buffer = nullptr;
     buffer_byte_size = 0;
+    initialized = false;
 }
 void D3DVertexBuffer::UploadVertices(IDirect3DDevice9* device)
 {

@@ -8,6 +8,10 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.37
+* [Perf] Less processor time spent moving capes and other cloth, which helps in crowded places.
+* [Perf] Less processor time spent working out the size of models, which helps a little in crowded places.
+* [Perf] Less processor time spent putting the game's see-through triangles in drawing order.
+* [Perf] Minimap: stopped rebuilding the quest and north markers every frame.
 * [Perf] Minimap: much smaller frame rate cost when a quest path or playbook is shown, or when the mission map draws range rings.
 * [Perf] World map: fixed stutter when hovering over fog with Cartographer on, and made elite capture locations and minimap lines cheaper to draw.
 * [Fix] Lines and shapes drawn in the game world no longer disturb the game's SSAO shading.
