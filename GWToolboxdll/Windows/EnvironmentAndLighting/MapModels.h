@@ -60,7 +60,7 @@ namespace EnvironmentAndLighting::MapModels {
     // The bulbs on lamp strings in reach, posed as the game draws them now; a bulb hidden for its blink is left out.
     void CollectLamps(const CameraBasis& camera, float reach, float z_near, std::vector<Glow>* out);
     [[nodiscard]] bool HasAgentPoses();
-    bool AnyPosedAgent(const AgentFilter& wanted);
+    bool AnyPosedAgent(IDirect3DDevice9* device, const AgentFilter& wanted);
     void DrawAgents(IDirect3DDevice9* device, const std::array<float, 16>& clip, const AgentFilter& wanted);
     [[nodiscard]] bool HasCasters();
     [[nodiscard]] bool HasAnimatedCasters();

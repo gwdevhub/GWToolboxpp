@@ -35,6 +35,8 @@ namespace {
     constexpr uint32_t kPendingRefreshFrames = 600;
     constexpr size_t kGroupOffset = 12;
     constexpr uint32_t kMaxBones = 40;
+    constexpr uint32_t kMaxSkinBones = 80;
+    constexpr size_t kMaxMergedPages = 4;
     constexpr UINT kBoneRegister = 4;
     constexpr float kSameInstance = 50.f;
     constexpr float kAgentReach = 400.f;
@@ -73,6 +75,7 @@ namespace {
         uint32_t groups = 0, anchor_group = 0;
         Vector3 anchor;
         bool glows = false;
+        bool merged = false;
         bool lamps_bound = false;
         bool texture_file_known = false;
         bool lamps_known = false;
@@ -141,9 +144,16 @@ namespace {
         uint32_t render_model = 0;
     };
 
+    struct PartMesh {
+        uint32_t serial = 0;
+        std::vector<CasterVertex> vertices;
+        std::vector<uint16_t> indices;
+    };
+
     struct SkinnedPart {
         Submesh submesh;
         std::vector<uint32_t> bones;
+        std::shared_ptr<const PartMesh> mesh;
     };
 
     struct SkinnedMesh {
@@ -189,14 +199,25 @@ namespace {
     // Submeshes point into a copy's node, so a copy whose texture died is set aside until the casters are cleared.
     std::unordered_map<uint32_t, MapModels::FlameSource> flame_shapes;
     std::unordered_map<uint32_t, uint32_t> agent_posed_frame;
-    struct PosedPart {
+    struct PosedDraw {
         Submesh submesh;
         std::vector<float> palette;
     };
     struct PosedAgent {
         Vector3 position;
-        std::vector<PosedPart> parts;
+        std::vector<PosedDraw> draws;
     };
+    struct PosedPiece {
+        uint32_t agent_id;
+        const SkinnedPart* part;
+        const GW::GrBone* bones;
+        Vector3 position, moved;
+    };
+    std::vector<PosedPiece> posed_pieces;
+    std::vector<Page> merged_pages;
+    std::map<std::vector<uint32_t>, Submesh> merged_meshes;
+    bool merged_full = false;
+    uint32_t next_part_serial = 0;
     std::vector<PosedAgent> posed_agents;
     uint32_t posed_agents_frame = 0;
     uint32_t frame = 0;
@@ -361,6 +382,17 @@ namespace {
         return true;
     }
 
+    void ClearMergedMeshes()
+    {
+        for (auto& page : merged_pages) {
+            ReleaseObject(page.vertices);
+            ReleaseObject(page.indices);
+        }
+        merged_pages.clear();
+        merged_meshes.clear();
+        merged_full = false;
+    }
+
     void ClearCasters()
     {
         for (auto& page : pages) {
@@ -368,6 +400,7 @@ namespace {
             ReleaseObject(page.indices);
         }
         pages.clear();
+        ClearMergedMeshes();
         geometries.clear();
         geometry_index.clear();
         instances.clear();
@@ -394,26 +427,22 @@ namespace {
         ++generation;
     }
 
-    Page* PageWithRoom(IDirect3DDevice9* device, const UINT vertex_count, const UINT index_count)
+    Page* PageWithRoom(IDirect3DDevice9* device, std::vector<Page>& pool, const size_t max_pages, const UINT vertex_count, const UINT index_count)
     {
-        if (!pages.empty()) {
-            auto& last = pages.back();
+        if (!pool.empty()) {
+            auto& last = pool.back();
             if (last.used_vertices + vertex_count <= kPageVertices && last.used_indices + index_count <= kPageIndices) return &last;
         }
-        if (pages.size() >= kMaxPages) {
-            full = true;
-            return nullptr;
-        }
+        if (pool.size() >= max_pages) return nullptr;
         Page page;
         constexpr DWORD usage = D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC;
         if (!EventLog.Check(device->CreateVertexBuffer(kPageVertices * sizeof(CasterVertex), usage, 0, D3DPOOL_DEFAULT, &page.vertices, nullptr), "a model shadow vertex page") ||
             !EventLog.Check(device->CreateIndexBuffer(kPageIndices * sizeof(uint16_t), usage, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &page.indices, nullptr), "a model shadow index page")) {
             ReleaseObject(page.vertices);
             ReleaseObject(page.indices);
-            full = true;
             return nullptr;
         }
-        return &pages.emplace_back(page);
+        return &pool.emplace_back(page);
     }
 
     uint64_t Identity(const GW::ModelGeometry& geometry)
@@ -507,11 +536,15 @@ namespace {
         return true;
     }
 
-    bool Upload(IDirect3DDevice9* device, const std::span<const CasterVertex> vertices, const std::span<const uint16_t> indices, Submesh* out)
+    bool Upload(IDirect3DDevice9* device, const std::span<const CasterVertex> vertices, const std::span<const uint16_t> indices, Submesh* out, const bool merged = false)
     {
+        auto& pool = merged ? merged_pages : pages;
         const auto vertex_count = static_cast<UINT>(vertices.size()), index_count = static_cast<UINT>(indices.size());
-        const auto page = PageWithRoom(device, vertex_count, index_count);
-        if (!page) return false;
+        const auto page = PageWithRoom(device, pool, merged ? kMaxMergedPages : kMaxPages, vertex_count, index_count);
+        if (!page) {
+            (merged ? merged_full : full) = true;
+            return false;
+        }
         void* mapped = nullptr;
         // Pages only ever grow, so a new mesh never touches bytes an earlier draw may still be reading.
         if (FAILED(page->vertices->Lock(page->used_vertices * sizeof(CasterVertex), vertex_count * sizeof(CasterVertex), &mapped, D3DLOCK_NOOVERWRITE))) return false;
@@ -520,7 +553,8 @@ namespace {
         if (FAILED(page->indices->Lock(page->used_indices * sizeof(uint16_t), index_count * sizeof(uint16_t), &mapped, D3DLOCK_NOOVERWRITE))) return false;
         memcpy(mapped, indices.data(), index_count * sizeof(uint16_t));
         page->indices->Unlock();
-        out->page = static_cast<size_t>(page - pages.data());
+        out->page = static_cast<size_t>(page - pool.data());
+        out->merged = merged;
         out->base_vertex = page->used_vertices;
         out->vertex_count = vertex_count;
         out->start_index = page->used_indices;
@@ -725,6 +759,7 @@ namespace {
             if (part_indices.empty()) return true;
             if (!Upload(device, part_vertices, part_indices, &part.submesh)) return false;
             part.submesh.groups = static_cast<uint32_t>(part.bones.size());
+            part.mesh = std::make_shared<const PartMesh>(PartMesh{++next_part_serial, part_vertices, part_indices});
             out->parts.push_back(std::move(part));
             part = {};
             part_group.clear();
@@ -733,13 +768,13 @@ namespace {
             part_indices.clear();
             return true;
         };
-        // The sway shader holds kMaxBones bones, so a mesh with more is split into parts that each need no more.
+        // The sway shader holds kMaxSkinBones bones, so a mesh with more is split into parts that each need no more.
         for (size_t t = 0; t + 2 < indices.size(); t += 3) {
             std::array triangle_groups = {groups[indices[t]], groups[indices[t + 1]], groups[indices[t + 2]]};
             std::ranges::sort(triangle_groups);
             const auto distinct = std::ranges::unique(triangle_groups).begin() - triangle_groups.begin();
             const auto added = std::count_if(triangle_groups.begin(), triangle_groups.begin() + distinct, [&](const uint32_t group) { return !part_group.contains(group); });
-            if (part.bones.size() + added > kMaxBones && !flush()) return false;
+            if (part.bones.size() + added > kMaxSkinBones && !flush()) return false;
             for (size_t k = 0; k < 3; ++k) {
                 const auto vertex = indices[t + k];
                 const auto [slot, added_vertex] = part_vertex.try_emplace(vertex, static_cast<uint16_t>(part_vertices.size()));
@@ -1093,10 +1128,11 @@ namespace {
     {
         const auto texture = submesh.cutout ? *submesh.cutout : nullptr;
         if (submesh.glows || (submesh.cutout && !texture)) return;
-        if (submesh.page != *bound_page) {
-            *bound_page = submesh.page;
-            device->SetStreamSource(0, pages[submesh.page].vertices, 0, sizeof(CasterVertex));
-            device->SetIndices(pages[submesh.page].indices);
+        if (const auto wanted_page = submesh.page + (submesh.merged ? kMaxPages : 0); wanted_page != *bound_page) {
+            *bound_page = wanted_page;
+            const auto& page = (submesh.merged ? merged_pages : pages)[submesh.page];
+            device->SetStreamSource(0, page.vertices, 0, sizeof(CasterVertex));
+            device->SetIndices(page.indices);
         }
         const std::array cutout = {submesh.cutout_reference, texture ? 1.f : 0.f, 0.f, 0.f};
         device->SetTexture(0, texture);
@@ -1762,9 +1798,91 @@ namespace EnvironmentAndLighting::MapModels {
         }
     }
 
-    void PoseAgents()
+    const Submesh* MergedMesh(IDirect3DDevice9* device, const std::span<const PosedPiece> pieces)
     {
-        size_t used = 0;
+        static std::vector<uint32_t> key;
+        key.clear();
+        for (const auto& piece : pieces) key.push_back(piece.part->mesh->serial);
+        if (const auto found = merged_meshes.find(key); found != merged_meshes.end()) return &found->second;
+        std::vector<CasterVertex> vertices;
+        std::vector<uint16_t> indices;
+        uint32_t bone_base = 0;
+        for (const auto& piece : pieces) {
+            const auto vertex_base = vertices.size();
+            for (auto vertex : piece.part->mesh->vertices) {
+                vertex.group += static_cast<float>(bone_base);
+                vertices.push_back(vertex);
+            }
+            for (const auto index : piece.part->mesh->indices) indices.push_back(static_cast<uint16_t>(vertex_base + index));
+            bone_base += static_cast<uint32_t>(piece.part->bones.size());
+        }
+        Submesh merged;
+        if (!Upload(device, vertices, indices, &merged, true)) return nullptr;
+        merged.groups = bone_base;
+        return &merged_meshes.emplace(key, merged).first->second;
+    }
+
+    void AddPosedDraw(PosedAgent& agent, size_t& used, const Submesh& submesh, const std::span<const PosedPiece> pieces)
+    {
+        if (used == agent.draws.size()) agent.draws.emplace_back();
+        auto& draw = agent.draws[used++];
+        draw.submesh = submesh;
+        draw.palette.clear();
+        for (const auto& piece : pieces) {
+            for (const auto index : piece.part->bones) {
+                const auto at = draw.palette.size();
+                draw.palette.resize(at + 12);
+                const auto bone = draw.palette.data() + at;
+                memcpy(bone, piece.bones[index].rows, sizeof(GW::GrBone::rows));
+                bone[3] += piece.moved.x;
+                bone[7] += piece.moved.y;
+                bone[11] += piece.moved.z;
+            }
+        }
+    }
+
+    // A character's solid parts share one draw while their bones fit the shader; a see-through part needs its own texture.
+    void BuildAgentDraws(IDirect3DDevice9* device)
+    {
+        if (merged_full) ClearMergedMeshes();
+        std::ranges::sort(posed_pieces, {}, [](const PosedPiece& piece) { return std::tuple(piece.agent_id, static_cast<bool>(piece.part->submesh.cutout), piece.part->mesh->serial); });
+        size_t agents = 0;
+        for (size_t first = 0; first < posed_pieces.size();) {
+            if (agents == posed_agents.size()) posed_agents.emplace_back();
+            auto& agent = posed_agents[agents++];
+            agent.position = posed_pieces[first].position;
+            const auto agent_id = posed_pieces[first].agent_id;
+            size_t used = 0;
+            while (first < posed_pieces.size() && posed_pieces[first].agent_id == agent_id) {
+                const auto& head = *posed_pieces[first].part;
+                auto last = first + 1;
+                auto bones = head.bones.size();
+                auto vertices = head.mesh->vertices.size();
+                while (!head.submesh.cutout && last < posed_pieces.size() && posed_pieces[last].agent_id == agent_id) {
+                    const auto& next = *posed_pieces[last].part;
+                    if (next.submesh.cutout || bones + next.bones.size() > kMaxSkinBones || vertices + next.mesh->vertices.size() > UINT16_MAX) break;
+                    bones += next.bones.size();
+                    vertices += next.mesh->vertices.size();
+                    ++last;
+                }
+                const std::span group(posed_pieces.data() + first, last - first);
+                const auto merged = group.size() > 1 ? MergedMesh(device, group) : nullptr;
+                if (merged) {
+                    AddPosedDraw(agent, used, *merged, group);
+                }
+                else {
+                    for (size_t i = 0; i < group.size(); ++i) AddPosedDraw(agent, used, group[i].part->submesh, group.subspan(i, 1));
+                }
+                first = last;
+            }
+            agent.draws.resize(used);
+        }
+        posed_agents.resize(agents);
+    }
+
+    void PoseAgents(IDirect3DDevice9* device)
+    {
+        posed_pieces.clear();
         for (auto& pose : agent_poses | std::views::values) {
             const auto last = agent_posed_frame.find(pose.agent_id);
             if (last == agent_posed_frame.end() || pose.frame != last->second) continue;
@@ -1780,37 +1898,19 @@ namespace EnvironmentAndLighting::MapModels {
             if (Dot(offset, offset) >= kAgentReach * kAgentReach) continue;
             if (live.fresh) pose.position = position;
             const auto moved = position - pose.position;
-            if (used == posed_agents.size()) posed_agents.emplace_back();
-            auto& posed = posed_agents[used++];
-            posed.position = position;
-            const auto& parts = mesh->second.parts;
-            posed.parts.resize(parts.size());
-            for (size_t p = 0; p < parts.size(); ++p) {
-                auto& drawn = posed.parts[p];
-                drawn.submesh = parts[p].submesh;
-                const auto& bones = parts[p].bones;
-                drawn.palette.resize(bones.size() * 12);
-                const auto out = drawn.palette.data();
-                for (size_t b = 0; b < bones.size(); ++b) {
-                    const auto bone = out + b * 12;
-                    memcpy(bone, live.first[bones[b]].rows, sizeof(GW::GrBone::rows));
-                    bone[3] += moved.x;
-                    bone[7] += moved.y;
-                    bone[11] += moved.z;
-                }
-            }
+            for (const auto& part : mesh->second.parts) posed_pieces.push_back({pose.agent_id, &part, live.first, position, moved});
         }
-        posed_agents.resize(used);
+        BuildAgentDraws(device);
     }
 
     bool HasAgentPoses() { return !agent_poses.empty(); }
 
-    bool AnyPosedAgent(const AgentFilter& wanted)
+    bool AnyPosedAgent(IDirect3DDevice9* device, const AgentFilter& wanted)
     {
         if (agent_poses.empty()) return false;
         if (posed_agents_frame != frame) {
             posed_agents_frame = frame;
-            PoseAgents();
+            PoseAgents(device);
         }
         return std::ranges::any_of(posed_agents, [&](const PosedAgent& agent) { return wanted(agent.position); });
     }
@@ -1820,15 +1920,15 @@ namespace EnvironmentAndLighting::MapModels {
         if (agent_poses.empty() || !EnsureSwayProgram(device)) return;
         if (posed_agents_frame != frame) {
             posed_agents_frame = frame;
-            PoseAgents();
+            PoseAgents(device);
         }
         const SwayProgram program(device, clip);
         auto bound_page = SIZE_MAX;
         for (const auto& agent : posed_agents) {
             if (!wanted(agent.position)) continue;
-            for (const auto& part : agent.parts) {
-                device->SetVertexShaderConstantF(kBoneRegister, part.palette.data(), static_cast<UINT>(part.palette.size() / 4));
-                DrawSubmesh(device, part.submesh, &bound_page);
+            for (const auto& draw : agent.draws) {
+                device->SetVertexShaderConstantF(kBoneRegister, draw.palette.data(), static_cast<UINT>(draw.palette.size() / 4));
+                DrawSubmesh(device, draw.submesh, &bound_page);
             }
         }
     }

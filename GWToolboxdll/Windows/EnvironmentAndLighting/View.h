@@ -72,6 +72,19 @@ namespace EnvironmentAndLighting {
         return !outside(Dot(center, camera.right), camera.scale_x) && !outside(Dot(center, camera.up), camera.scale_y);
     }
 
+    // start is relative to the eye, z up. A sphere swept along sweep, so a caster out of sight keeps a shadow that reaches into it.
+    inline bool SweptSphereInView(const CameraBasis& camera, const Vector3& start, const Vector3& sweep, const float radius, const float z_near)
+    {
+        const auto end = start + sweep;
+        const auto start_w = Dot(start, camera.ahead), end_w = Dot(end, camera.ahead);
+        if (std::max(start_w, end_w) + radius < z_near) return false;
+        const std::pair<Vector3, float> sides[] = {{camera.right, camera.scale_x}, {camera.right * -1.f, camera.scale_x}, {camera.up, camera.scale_y}, {camera.up * -1.f, camera.scale_y}};
+        return std::ranges::none_of(sides, [&](const auto& side) {
+            const auto limit = radius * std::sqrt(side.second * side.second + 1.f);
+            return Dot(start, side.first) * side.second - start_w > limit && Dot(end, side.first) * side.second - end_w > limit;
+        });
+    }
+
     inline bool ReadCamera(const UINT width, const UINT height, CameraBasis* out)
     {
         const auto camera = GW::CameraMgr::GetCamera();

@@ -1,5 +1,5 @@
 float4 Clip[4] : register(c0);
-float4 Bones[120] : register(c4);
+float4 Bones[240] : register(c4);
 
 struct Output
 {

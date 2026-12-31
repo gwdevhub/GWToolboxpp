@@ -5,6 +5,7 @@
 #include <GWCA/Managers/AgentMgr.h>
 #include <GWCA/Managers/CameraMgr.h>
 
+#include <Utils/GameWorldCompositor.h>
 #include <Windows/EnvironmentAndLighting/CasterCache.h>
 #include <Windows/EnvironmentAndLighting/D3DResources.h>
 #include <Windows/EnvironmentAndLighting/MapModels.h>
@@ -20,6 +21,7 @@ namespace {
     constexpr float kSceneCameraReach = 3000.f;
     constexpr UINT kCharacterSize = 2048;
     constexpr float kLightDepth = 4000.f;
+    constexpr float kCharacterShadowReach = 500.f;
     constexpr float kFarHalf = 10000.f;
     // Ten units a texel is finer than a screen pixel where the far map takes over, and every map's memory stalls Wine as it is created.
     constexpr UINT kFarSize = 2048;
@@ -416,13 +418,16 @@ namespace {
         return std::abs(Dot(offset, character_view.right)) <= reach && std::abs(Dot(offset, character_view.up)) <= reach;
     }
 
-    void DrawPosedAgents(IDirect3DDevice9* device)
+    void DrawPosedAgents(IDirect3DDevice9* device, const CameraBasis& camera)
     {
         if (!settings.characters || !character_fitted || !MapModels::HasAgentPoses()) return;
         const MapDraw draw(device, character_map, .00008f);
         if (!character_valid) draw.Clear(WholeMap(character_map));
         draw.Use(WholeMap(character_map));
-        CasterCache::DrawAgents(device, character_view.game.m, InCharacterView);
+        const auto eye = ZUp(camera.eye);
+        CasterCache::DrawAgents(device, character_view.game.m, [&](const Vector3& position) {
+            return InCharacterView(position) && SweptSphereInView(camera, ZUp(position) - eye, Normalize(sun) * -kLightDepth, kCharacterShadowReach, GameWorldCompositor::kZNear);
+        });
         character_valid = true;
     }
 
@@ -517,7 +522,7 @@ namespace {
                 const auto offset = position - slot.position;
                 return Dot(offset, offset) <= reach * reach;
             };
-            if (!MapModels::AnyPosedAgent(near_light)) continue;
+            if (!MapModels::AnyPosedAgent(device, near_light)) continue;
             const MapDraw draw(device, light_actor_map, .0002f);
             if (!light_actors_drawn) draw.Clear(WholeMap(light_actor_map));
             light_actors_drawn = true;
@@ -694,7 +699,7 @@ namespace EnvironmentAndLighting::SunShadows {
     {
         if (!active || !world_valid || !apply_shader) return false;
         DrawSwayMap(device);
-        DrawPosedAgents(device);
+        DrawPosedAgents(device, camera);
         character_valid = character_valid && character_fitted;
         const auto eye = ZUp(camera.eye);
         FillEyeRows(world_view, eye);
