@@ -44,6 +44,7 @@ private:
 
     void Initialize(IDirect3DDevice9* device) override;
     void Enqueue(const GW::Agent* agent);
+    void Enqueue(const GW::Agent* agent, const std::vector<const AgentAppearanceWindow::AppearanceRule*>* rules);
     void Enqueue(const GW::Agent* agent, const MarkerAppearance& marker);
     void Enqueue(Shape_e shape, const GW::MapProp* agent, float size, Color color, const CircleStyle& circle);
     void Enqueue(Shape_e shape, const RenderPosition& pos, float size, Color color, Color modifier = 0, const CircleStyle& circle = {});

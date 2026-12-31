@@ -19,11 +19,13 @@ public:
         float line_thickness = 1.f;
         Colors::SettingColor color = 0xFF888888;
         bool visible = true;
-        bool on_target = false; // false = player origin, true = current target origin
+        bool on_target = false;
     };
 
     void Render(IDirect3DDevice9* device) override { Render(device, gwinches_per_pixel); }
     void Render(IDirect3DDevice9* device, float _gwinches_per_pixel);
+    void Invalidate() override;
+    void Terminate() override;
     void SetDrawCenter(const bool b) { draw_center_ = b; }
 
     void DrawSettings();
@@ -43,13 +45,13 @@ private:
 
     bool draw_center_ = false;
 
-    // This gets set at runtime when Render() is called
     float gwinches_per_pixel = 1.f;
+    // The mission map draws these at its own zoom, so each of the two views keeps its own rings.
+    D3DVertexBuffer other_view_buffer;
+    float other_view_gwinches_per_pixel = 1.f;
 
-    // User-configurable range circles
     std::vector<RangeCircle> circles_;
 
-    // Special-case circles with conditional rendering logic (not user-configurable)
     Color color_range_hos = 0xFF881188;
     Color color_range_chain_aggro = 0x00994444;
     Color color_range_res_aggro = 0x64D6D6D6;

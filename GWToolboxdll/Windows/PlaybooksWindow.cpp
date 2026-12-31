@@ -170,30 +170,38 @@ namespace {
         }
     }
 
-    std::vector<D3DVertex> BuildMinimapTriangles(const float min_thickness)
-    {
-        std::vector<D3DVertex> triangles;
-        for (const auto* entry : ApplicablePlaybooks()) {
-            for (const auto& card : entry->playbook.cards) {
-                if (card.enabled) AddCardGeometry(triangles, card, min_thickness);
-            }
-        }
-        return triangles;
-    }
-
     class PlaybookMinimapRenderer : public MinimapRenderer {
     public:
         void RenderMinimap(IDirect3DDevice9* device, const MinimapRenderContext& context) override
         {
             if (!PlaybooksWindow::Instance().draw_on_minimap || context.view_override) return;
             const auto pixels_per_gwinch = context.PixelsPerGwinch();
-            const auto triangles = BuildMinimapTriangles(pixels_per_gwinch > 0.f ? 1.f / pixels_per_gwinch : 0.f);
+            const auto min_thickness = pixels_per_gwinch > 0.f ? 1.f / pixels_per_gwinch : 0.f;
+            auto applicable = ApplicablePlaybooks();
+            const auto revision = PlaybookFile::Revision();
+            if (revision != cached_revision || min_thickness != cached_min_thickness || applicable != cached_playbooks) {
+                cached_revision = revision;
+                cached_min_thickness = min_thickness;
+                cached_playbooks = std::move(applicable);
+                triangles.clear();
+                for (const auto* entry : cached_playbooks) {
+                    for (const auto& card : entry->playbook.cards) {
+                        if (card.enabled) AddCardGeometry(triangles, card, min_thickness);
+                    }
+                }
+            }
             if (triangles.size() < 3) return;
             const auto identity = DirectX::XMMatrixIdentity();
             device->SetTransform(D3DTS_WORLD, reinterpret_cast<const D3DMATRIX*>(&identity));
             device->SetFVF(D3DFVF_CUSTOMVERTEX);
             device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(triangles.size() / 3), triangles.data(), sizeof(D3DVertex));
         }
+
+    private:
+        std::vector<const PlaybookFile::Entry*> cached_playbooks;
+        std::vector<D3DVertex> triangles;
+        uint32_t cached_revision = std::numeric_limits<uint32_t>::max();
+        float cached_min_thickness = 0.f;
     };
 
     PlaybookMinimapRenderer minimap_renderer;

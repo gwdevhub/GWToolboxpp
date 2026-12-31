@@ -77,7 +77,6 @@ void RangeRenderer::LoadSettings(const SettingsDoc& doc, const ToolboxIni* ini, 
             }
         }
         else {
-            // Migrate colors from the old per-name format
             if (circles_.size() >= 5) {
                 circles_[0].color = Colors::Load(ini, section, "color_range_compass", circles_[0].color);
                 circles_[1].color = Colors::Load(ini, section, "color_range_spirit_extended", circles_[1].color);
@@ -219,10 +218,8 @@ void RangeRenderer::Initialize(IDirect3DDevice9* device)
     havehos_ = false;
 
     clear();
-    // configurable circles + 4 special circles (HoS, chain aggro, res aggro, shadowstep)
     vertices.reserve(circle_points * (circles_.size() + 4) + 6);
 
-    // xdiff/ydiff convert px thickness → game units using current zoom
     auto CreateCircle = [&](const float radius, const DWORD color, const float thickness_px) {
         const float diff = thickness_px / gwinches_per_pixel;
         for (auto i = 0; i <= static_cast<int>(circle_triangles); i += 2) {
@@ -236,13 +233,11 @@ void RangeRenderer::Initialize(IDirect3DDevice9* device)
         CreateCircle(c.radius, c.color, c.line_thickness);
     }
 
-    // Special circles (conditionally rendered)
-    CreateCircle(360.f, color_range_hos, 1.f);                                  // HoS
-    CreateCircle(700.f, color_range_chain_aggro, 1.f);                          // Chain aggro
-    CreateCircle(GW::Constants::Range::Earshot, color_range_res_aggro, 1.f);    // Res aggro
-    CreateCircle(GW::Constants::Range::Earshot, color_range_shadowstep_aggro, 1.f); // Shadowstep
+    CreateCircle(360.f, color_range_hos, 1.f);
+    CreateCircle(700.f, color_range_chain_aggro, 1.f);
+    CreateCircle(GW::Constants::Range::Earshot, color_range_res_aggro, 1.f);
+    CreateCircle(GW::Constants::Range::Earshot, color_range_shadowstep_aggro, 1.f);
 
-    // HoS line (2 vertices) + draw_center cross (4 vertices)
     vertices.push_back({260.f, 0.f, 0.f, color_range_hos});
     vertices.push_back({460.f, 0.f, 0.f, color_range_hos});
     vertices.push_back({-150.f, 0.f, 0.f, color_range_hos});
@@ -253,11 +248,29 @@ void RangeRenderer::Initialize(IDirect3DDevice9* device)
     D3DVertexBuffer::Initialize(device);
 }
 
+void RangeRenderer::Invalidate()
+{
+    D3DVertexBuffer::Invalidate();
+    other_view_buffer.Invalidate();
+}
+
+void RangeRenderer::Terminate()
+{
+    D3DVertexBuffer::Terminate();
+    other_view_buffer.Terminate();
+    D3DVertexBuffer::Invalidate();
+    other_view_buffer.Invalidate();
+}
+
 void RangeRenderer::Render(IDirect3DDevice9* device, float _gwinches_per_pixel)
 {
     if (_gwinches_per_pixel != gwinches_per_pixel) {
-        Invalidate();
-        gwinches_per_pixel = _gwinches_per_pixel;
+        std::swap(static_cast<D3DVertexBuffer&>(*this), other_view_buffer);
+        std::swap(gwinches_per_pixel, other_view_gwinches_per_pixel);
+        if (_gwinches_per_pixel != gwinches_per_pixel) {
+            D3DVertexBuffer::Invalidate();
+            gwinches_per_pixel = _gwinches_per_pixel;
+        }
     }
 
     if (!initialized) {
@@ -309,7 +322,6 @@ void RangeRenderer::Render(IDirect3DDevice9* device, float _gwinches_per_pixel)
 
     size_t offset = 0;
 
-    // User-configurable circles
     for (const auto& c : circles_) {
         if (!c.visible || (c.color & IM_COL32_A_MASK) == 0) {
             SkipCircle(offset);
@@ -325,11 +337,9 @@ void RangeRenderer::Render(IDirect3DDevice9* device, float _gwinches_per_pixel)
         }
     }
 
-    // HoS circle (only when player has HoS/Viper's)
     if (havehos_) DrawCircle(offset);
     else SkipCircle(offset);
 
-    // Chain aggro — on enemy target
     if ((color_range_chain_aggro & IM_COL32_A_MASK) && target && target->allegiance == GW::Constants::Allegiance::Enemy) {
         DrawCircleAt(offset, target->x, target->y);
     }
@@ -337,7 +347,6 @@ void RangeRenderer::Render(IDirect3DDevice9* device, float _gwinches_per_pixel)
         SkipCircle(offset);
     }
 
-    // Res aggro — on dead ally in explorable
     if ((color_range_res_aggro & IM_COL32_A_MASK) && target && GW::Map::GetInstanceType() == GW::Constants::InstanceType::Explorable && target->allegiance == GW::Constants::Allegiance::Ally_NonAttackable && target->GetIsDead()) {
         DrawCircleAt(offset, target->x, target->y);
     }
@@ -345,7 +354,6 @@ void RangeRenderer::Render(IDirect3DDevice9* device, float _gwinches_per_pixel)
         SkipCircle(offset);
     }
 
-    // Shadowstep aggro
     const GW::Vec2f& shadowstep_location = Minimap::Instance().ShadowstepLocation();
     if ((color_range_shadowstep_aggro & IM_COL32_A_MASK) && (shadowstep_location.x != 0.f || shadowstep_location.y != 0.f)) {
         DrawCircleAt(offset, shadowstep_location.x, shadowstep_location.y);
@@ -354,7 +362,6 @@ void RangeRenderer::Render(IDirect3DDevice9* device, float _gwinches_per_pixel)
         SkipCircle(offset);
     }
 
-    // HoS line
     if (havehos_) {
         const auto me = target ? GW::Agents::GetControlledCharacter() : nullptr;
         if (me && me != target && !me->GetIsDead() && !target->GetIsDead() && GetSquareDistance(target->pos, me->pos) < GW::Constants::SqrRange::Spellcast) {

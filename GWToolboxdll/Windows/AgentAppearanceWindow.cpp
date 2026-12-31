@@ -811,7 +811,7 @@ namespace {
         if (properties & PropBrightness) marker.brightness = source.brightness;
     }
 
-    size_t ResolveAppearance(const GW::Agent* agent, AgentAppearance& appearance)
+    size_t ResolveAppearance(const GW::Agent* agent, const std::vector<const AppearanceRule*>* matches, AgentAppearance& appearance)
     {
         appearance = {};
         if (!agent) return 0;
@@ -822,7 +822,6 @@ namespace {
         std::array<const AppearanceRule*, LayerCount> color_rules{};
         uint8_t stopped_layers = 0;
         size_t applied_rules = 0;
-        const auto* matches = AgentAppearanceWindow::GetAppearanceRules(agent);
         if (matches) for (const auto* rule : *matches) {
             auto applied = !appearance.name_tag_color && rule->override_text_color;
             if (applied) appearance.name_tag_color = rule->color_text.value;
@@ -1000,9 +999,9 @@ void AgentAppearanceWindow::ResetAppearanceCache()
     marked_targets.clear();
 }
 
-void AgentAppearanceWindow::GetAgentAppearance(const GW::Agent* agent, AgentAppearance& appearance)
+void AgentAppearanceWindow::GetAgentAppearance(const GW::Agent* agent, const std::vector<const AppearanceRule*>* rules, AgentAppearance& appearance)
 {
-    ResolveAppearance(agent, appearance);
+    ResolveAppearance(agent, rules, appearance);
 }
 
 void AgentAppearanceWindow::RegisterSettings(ToolboxModule* module)
@@ -1260,7 +1259,7 @@ void AgentAppearanceWindow::DrawSettings()
     std::vector<const AppearanceRule*> target_rules;
     size_t applied_rules = 0;
     if (target) {
-        applied_rules = ResolveAppearance(target, target_appearance);
+        applied_rules = ResolveAppearance(target, GetAppearanceRules(target), target_appearance);
         if (const auto* matches = GetAppearanceRules(target)) target_rules = *matches;
     }
     bool changed = false;

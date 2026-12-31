@@ -647,26 +647,18 @@ namespace {
             if (pixels_per_gwinch <= 0.f) return;
             const float thickness = std::max(ShapeGeometry::ToGwinches(settings.line_width, pixels_per_gwinch), 1.f / pixels_per_gwinch);
 
-            std::vector<QuestSegment> game;
-            CollectGameSegments(game);
-            std::vector<QuestWorldSegment> world;
-            CollectWorldSegments(world);
-
-            std::vector<D3DVertex> triangles;
-            const auto add_segment = [&](const GW::GamePos& a, const GW::GamePos& b, const Color color) {
-                for (const auto& triangle : ShapeGeometry::Stroke({a, b}, thickness)) {
-                    for (const auto& corner : triangle.corners) {
-                        triangles.emplace_back(corner.x, corner.y, color);
-                    }
-                }
-            };
-            for (const auto& s : game) {
-                add_segment(s.a, s.b, s.color);
+            const CacheKey key{route_revision, GW::Map::GetMapID(), GW::Map::GetInstanceType(), GW::QuestMgr::GetActiveQuestId(), settings.quest_path_color.value, QuestModule::GetQuestLineColor(static_cast<GW::Constants::QuestID>(0xfff)), thickness};
+            if (!cache_valid || cache_key != key) {
+                cache_key = key;
+                cache_valid = BuildRoute(thickness);
             }
-            for (const auto& s : world) {
-                GW::GamePos a, b;
-                if (!WorldMapWidget::WorldMapToGamePos(s.a, a) || !WorldMapWidget::WorldMapToGamePos(s.b, b)) continue;
-                add_segment(a, b, s.color);
+
+            triangles = route_triangles;
+            if (const auto player = GW::PlayerMgr::GetPlayerPosition()) {
+                for (const auto& cqp : calculated_quest_paths | std::views::values) {
+                    if (cqp->route_map.size() < 2) continue;
+                    AddSegment(triangles, *player, cqp->route_map[1], QuestModule::GetQuestLineColor(cqp->quest_id), thickness);
+                }
             }
             if (triangles.empty()) return;
             const auto identity = DirectX::XMMatrixIdentity();
@@ -674,6 +666,55 @@ namespace {
             device->SetFVF(D3DFVF_CUSTOMVERTEX);
             device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(triangles.size() / 3), triangles.data(), sizeof(D3DVertex));
         }
+
+    private:
+        struct CacheKey {
+            uint32_t revision;
+            GW::Constants::MapID map_id;
+            GW::Constants::InstanceType instance_type;
+            GW::Constants::QuestID active_quest_id;
+            Color active_color;
+            Color other_color;
+            float thickness;
+            bool operator==(const CacheKey&) const = default;
+        };
+
+        static void AddSegment(std::vector<D3DVertex>& out, const GW::GamePos& a, const GW::GamePos& b, const Color color, const float thickness)
+        {
+            for (const auto& triangle : ShapeGeometry::Stroke({a, b}, thickness)) {
+                for (const auto& corner : triangle.corners) {
+                    out.emplace_back(corner.x, corner.y, color);
+                }
+            }
+        }
+
+        bool BuildRoute(const float thickness)
+        {
+            route_triangles.clear();
+            std::vector<QuestSegment> game;
+            CollectGameSegments(game);
+            for (const auto& s : game) {
+                if (!s.from_player) AddSegment(route_triangles, s.a, s.b, s.color, thickness);
+            }
+            std::vector<QuestWorldSegment> world;
+            CollectWorldSegments(world);
+            bool complete = true;
+            for (const auto& s : world) {
+                GW::GamePos a, b;
+                if (WorldMapWidget::WorldMapToGamePos(s.a, a) && WorldMapWidget::WorldMapToGamePos(s.b, b)) {
+                    AddSegment(route_triangles, a, b, s.color, thickness);
+                }
+                else {
+                    complete = false;
+                }
+            }
+            return complete;
+        }
+
+        CacheKey cache_key{};
+        bool cache_valid = false;
+        std::vector<D3DVertex> route_triangles;
+        std::vector<D3DVertex> triangles;
     };
 
     QuestPathMinimapRenderer quest_minimap_renderer;

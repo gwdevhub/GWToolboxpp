@@ -174,7 +174,7 @@ public:
 
     static const std::vector<const AppearanceRule*>* GetAppearanceRules(const GW::Agent* agent);
     static bool IsSelectable(const GW::Agent* agent);
-    static void GetAgentAppearance(const GW::Agent* agent, AgentAppearance& appearance);
+    static void GetAgentAppearance(const GW::Agent* agent, const std::vector<const AppearanceRule*>* rules, AgentAppearance& appearance);
     static bool IsMarked(uint32_t agent_id);
     static void ResetAppearanceCache();
     static void RebuildRuleMatchers();

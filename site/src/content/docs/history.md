@@ -8,6 +8,7 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.37
+* [Perf] Minimap: much smaller frame rate cost when a quest path or playbook is shown, or when the mission map draws range rings.
 * [Perf] World map: fixed stutter when hovering over fog with Cartographer on, and made elite capture locations and minimap lines cheaper to draw.
 * [Fix] Lines and shapes drawn in the game world no longer disturb the game's SSAO shading.
 * [Fix] Cartographer no longer shows uncovered areas of the Eye of the North explorables, such as Jaga Moraine and Bjora Marches, as unexpected, and now helps you map them.
