@@ -18,6 +18,7 @@
 #include "LauncherSettings.h"
 #include "LauncherUpdate.h"
 #include "Page.h"
+#include "PathText.h"
 #include "ScanResult.h"
 #include "SettingsWindow.h"
 #include "WebViewWindow.h"
@@ -51,7 +52,7 @@ std::string characterLabel(const ScanTarget& target)
     std::string label = target.character;
     if (!target.prefix.empty()) {
         const fs::path prefix(target.prefix);
-        label += " [" + (prefix.parent_path().filename() / prefix.filename()).string() + "]";
+        label += " [" + PathText(prefix.parent_path().filename() / prefix.filename()) + "]";
     }
     if (target.injected) {
         label += " (injected)";
@@ -163,7 +164,7 @@ private:
         {
             std::lock_guard lock(mutex_);
             installed_ = !dll.empty();
-            dll_path_ = dll.string();
+            dll_path_ = PathText(dll);
             dll_version_ = dll.empty() ? std::string() : PeFileVersion(dll);
         }
         startUpdateCheck();
@@ -333,7 +334,7 @@ private:
         }
         updateWindow_ = std::make_unique<InstallWindow>(
             InstallKind::Launcher,
-            RunningLauncherPath().parent_path().string(),
+            PathText(RunningLauncherPath().parent_path()),
             nullptr,
             [this, alive = alive_] {
                 runOnUiThread([this, alive] {
@@ -363,13 +364,13 @@ private:
 
     void browseDll(const Reply& reply)
     {
-        const std::optional<std::string> picked = ChooseDllFile(SuggestedInstallDirectory().string());
+        const std::optional<std::string> picked = ChooseDllFile(PathText(SuggestedInstallDirectory()));
         if (!picked) {
             reply.result(Json{{"ok", false}, {"message", std::string()}});
             return;
         }
         std::string error;
-        if (!UseDll(*picked, error)) {
+        if (!UseDll(PathFromText(*picked), error)) {
             reply.result(Json{{"ok", false}, {"message", error}});
             return;
         }

@@ -1,4 +1,5 @@
 #include "LauncherUpdate.h"
+#include "PathText.h"
 
 #include <filesystem>
 #include <string>
@@ -42,7 +43,7 @@ bool InstallLauncherRelease(const fs::path& current, const fs::path& staged, std
         fs::remove(staged, cleanup);
         error = "The update couldn't be put in place: " + failure;
         if (restore) {
-            error += " The previous launcher is still at " + old.string() + " and couldn't be moved back to " + current.string() + ": " + restore.message() + ".";
+            error += " The previous launcher is still at " + PathText(old) + " and couldn't be moved back to " + PathText(current) + ": " + restore.message() + ".";
         }
         return false;
     }

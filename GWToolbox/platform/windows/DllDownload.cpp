@@ -9,6 +9,7 @@
 #include "FileWrite.h"
 #include "Install.h"
 #include "Installation.h"
+#include "PathText.h"
 #include "Releases.h"
 
 namespace fs = std::filesystem;
@@ -44,7 +45,7 @@ bool DownloadDllFile(const DllRelease& release, const fs::path& directory, const
     if (!MoveFileExW(partial.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
         std::error_code ignored;
         fs::remove(partial, ignored);
-        error = std::format("GWToolboxdll.dll couldn't replace {} (error {}). Close any game using it and try again.", target.string(), GetLastError());
+        error = std::format("GWToolboxdll.dll couldn't replace {} (error {}). Close any game using it and try again.", PathText(target), GetLastError());
         return false;
     }
     try {

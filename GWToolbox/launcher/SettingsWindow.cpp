@@ -11,6 +11,7 @@
 #include "Installation.h"
 #include "LauncherSettings.h"
 #include "Page.h"
+#include "PathText.h"
 
 namespace fs = std::filesystem;
 
@@ -40,7 +41,7 @@ SettingsWindow::SettingsWindow(std::function<void()> changed, std::function<void
     handler().on("getState", [](WebViewWindow&, const Json&, const Reply& reply) {
         const fs::path dll = FindInstalledDll();
         reply.result(Json{{"noUpdate", LauncherSettingEnabled("noUpdate")},
-                          {"dllPath", dll.string()},
+                          {"dllPath", PathText(dll)},
                           {"dllVersion", dll.empty() ? std::string() : PeFileVersion(dll)},
                           {"canRestartAsAdmin", CanRestartLauncherAsAdmin()}});
     });
@@ -54,13 +55,13 @@ SettingsWindow::SettingsWindow(std::function<void()> changed, std::function<void
         stopEventLoop();
     });
     handler().on("browseDll", [this](WebViewWindow&, const Json&, const Reply& reply) {
-        const std::optional<std::string> picked = ChooseDllFile(SuggestedInstallDirectory().string());
+        const std::optional<std::string> picked = ChooseDllFile(PathText(SuggestedInstallDirectory()));
         if (!picked) {
             reply.result(Json{{"ok", false}, {"message", std::string()}});
             return;
         }
         std::string error;
-        if (!UseDll(*picked, error)) {
+        if (!UseDll(PathFromText(*picked), error)) {
             reply.result(Json{{"ok", false}, {"message", error}});
             return;
         }

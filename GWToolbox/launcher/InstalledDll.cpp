@@ -7,6 +7,7 @@
 #include <system_error>
 
 #include "DllVersion.h"
+#include "PathText.h"
 
 namespace fs = std::filesystem;
 
@@ -57,7 +58,7 @@ bool PrepareInstallDirectory(const fs::path& directory, std::string& error)
     std::error_code ec;
     fs::create_directories(directory, ec);
     if (ec || !fs::is_directory(directory, ec)) {
-        error = "The folder " + directory.string() + " couldn't be created.";
+        error = "The folder " + PathText(directory) + " couldn't be created.";
         return false;
     }
     const fs::path probe = directory / ".gwtoolbox-write-test";
@@ -65,7 +66,7 @@ bool PrepareInstallDirectory(const fs::path& directory, std::string& error)
     const bool writable = fs::exists(probe, ec);
     fs::remove(probe, ec);
     if (!writable) {
-        error = "The folder " + directory.string() + " isn't writable.";
+        error = "The folder " + PathText(directory) + " isn't writable.";
         return false;
     }
     return true;

@@ -27,5 +27,6 @@ set(GWTB_LAUNCHER_HEADERS
     "${GWTB_LAUNCHER_DIR}/LauncherSettings.h"
     "${GWTB_LAUNCHER_DIR}/LauncherUpdate.h"
     "${GWTB_LAUNCHER_DIR}/Page.h"
+    "${GWTB_LAUNCHER_DIR}/PathText.h"
     "${GWTB_LAUNCHER_DIR}/ScanResult.h"
     "${GWTB_LAUNCHER_DIR}/SettingsWindow.h")

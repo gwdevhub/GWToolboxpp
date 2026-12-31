@@ -9,6 +9,7 @@
 #include "FileDialog.h"
 #include "LauncherUpdate.h"
 #include "Page.h"
+#include "PathText.h"
 
 namespace fs = std::filesystem;
 
@@ -45,7 +46,7 @@ InstallWindow::InstallWindow(const InstallKind kind, std::string preselected, st
     , closed_(std::move(closed))
 {
     handler().on("getState", [this](WebViewWindow&, const Json&, const Reply& reply) {
-        const std::string suggested = preselected_.empty() ? SuggestedInstallDirectory().string() : preselected_;
+        const std::string suggested = preselected_.empty() ? PathText(SuggestedInstallDirectory()) : preselected_;
         reply.result(Json{{"suggested", suggested}});
     });
     handler().on("chooseFolder", [this](WebViewWindow&, const Json&, const Reply& reply) {
@@ -122,7 +123,7 @@ std::string InstallWindow::html() const
 
 void InstallWindow::chooseFolder(const Reply& reply)
 {
-    const std::string start = preselected_.empty() ? SuggestedInstallDirectory().string() : preselected_;
+    const std::string start = preselected_.empty() ? PathText(SuggestedInstallDirectory()) : preselected_;
     const std::string picked = ChooseFolder(start).value_or(std::string());
     reply.result(Json{{"path", picked}});
 }
@@ -135,11 +136,11 @@ void InstallWindow::install(const std::string& directory, const Reply& reply)
         return;
     }
     std::string error;
-    if (!PrepareInstallDirectory(directory, error)) {
+    if (!PrepareInstallDirectory(PathFromText(directory), error)) {
         reply.result(Json{{"ok", false}, {"message", error}});
         return;
     }
-    if (fs::exists(fs::path(directory) / "GWToolboxdll.dll")) {
+    if (fs::exists(PathFromText(directory) / "GWToolboxdll.dll")) {
         confirmReplace(directory, reply);
         return;
     }
@@ -149,7 +150,7 @@ void InstallWindow::install(const std::string& directory, const Reply& reply)
 
 void InstallWindow::confirmReplace(const std::string& directory, const Reply& reply)
 {
-    const std::string current = PeFileVersion(fs::path(directory) / "GWToolboxdll.dll");
+    const std::string current = PeFileVersion(PathFromText(directory) / "GWToolboxdll.dll");
     const std::string existing = current.empty() ? std::string() : " (version " + current + ")";
     const std::string message = "A GWToolboxdll.dll" + existing + " is already in\n" + directory + "\n\nReplace it with the latest release?";
     choice_ = std::make_unique<ChoiceWindow>("Replace GWToolboxdll.dll?", message, std::vector<std::string>{"Replace", "Cancel"},
@@ -197,7 +198,7 @@ void InstallWindow::startDownload(const std::string& directory)
                     }
                 });
             };
-            ok = kind_ == InstallKind::Dll ? DownloadDllFile(release, directory, progress, failure)
+            ok = kind_ == InstallKind::Dll ? DownloadDllFile(release, PathFromText(directory), progress, failure)
                                            : DownloadAndInstallLauncher(release, progress, failure);
         }
         runOnUiThread([this, alive, ok, failure] {

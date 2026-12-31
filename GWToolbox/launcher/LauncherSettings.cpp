@@ -11,6 +11,7 @@
 #include "FileWrite.h"
 #include "Installation.h"
 #include "Messages.h"
+#include "PathText.h"
 
 namespace fs = std::filesystem;
 
@@ -53,15 +54,13 @@ std::optional<fs::path> savedDllPath()
     if (!saved.contains("dll") || !saved["dll"].is_string()) {
         return std::nullopt;
     }
-    const std::string utf8 = saved["dll"].get<std::string>();
-    return fs::path(std::u8string(utf8.begin(), utf8.end()));
+    return PathFromText(saved["dll"].get<std::string>());
 }
 
 void RecordInstalledDll(const fs::path& dll)
 {
     Json saved = readSettings();
-    const std::u8string utf8 = dll.u8string();
-    saved["dll"] = std::string(utf8.begin(), utf8.end());
+    saved["dll"] = PathText(dll);
     writeSettings(saved);
 }
 
