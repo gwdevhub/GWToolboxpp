@@ -126,6 +126,11 @@ namespace Carto {
         }
     }
 
+    GW::Constants::MapID CurrentMapId()
+    {
+        return GW::Map::GetFestivalOutpostOriginal(GW::Map::GetMapID());
+    }
+
     void SelectProbe(const GW::Constants::MapID map_id)
     {
         const auto* ctx = GW::GetCharContext();
@@ -159,7 +164,7 @@ namespace Carto {
 
     bool EnsureMapRect()
     {
-        const auto map_id = GW::Map::GetMapID();
+        const auto map_id = CurrentMapId();
         if (map_id == map_rect_id) return map_rect_valid;
         map_rect_id = map_id;
         map_rect_valid = false;
@@ -534,7 +539,7 @@ namespace Carto {
 
     bool EnsureNavCells()
     {
-        const auto map_id = GW::Map::GetMapID();
+        const auto map_id = CurrentMapId();
         std::vector<uint32_t> blocked;
         // Rebuilding against an empty gate state on every call is how this became a per-frame full-map sweep.
         if (!Pathing::CopyBlockedPlanes(blocked)) return false;
@@ -888,7 +893,7 @@ namespace Carto {
         if (grid.IsExplored(fx, fy)) return GoalKind::Waypoint;
         bool any_navmesh = false;
         if (ResolveStandWorldPos(point_wm, from, goal_wm, goal_cell, any_navmesh)) return GoalKind::Stand;
-        return WorldMapWidget::GetMapIdForLocation(point_wm) == GW::Map::GetMapID() ? GoalKind::None : GoalKind::Elsewhere;
+        return GW::Map::GetFestivalOutpostOriginal(WorldMapWidget::GetMapIdForLocation(point_wm)) == CurrentMapId() ? GoalKind::None : GoalKind::Elsewhere;
     }
 
     // Re-resolved every scan: the sweep keeps learning, and a gate moving can take the answer away.
@@ -1438,7 +1443,8 @@ namespace Carto {
         return rect.Contains(mouse);
     }
 
-    // One quad per fog texel, so ImGui interpolates them as the GPU does when it samples the texture.
+    constexpr float kFogSubdividedMinPixels = 24.f;
+
     void DrawFog(ImDrawList* dl, const ProjectToScreen project, const ImVec2& mouse,
                  std::string& tooltip_out, std::string& warning_out)
     {
@@ -1449,15 +1455,16 @@ namespace Carto {
             if (!ProjectCell(project, f.cx, f.cy, cell_min, cell_max)) continue;
             if (!clip.Overlaps(ImRect(cell_min, cell_max))) continue;
             if (ImRect(cell_min, cell_max).Contains(mouse)) hovered = &f;
+            const int step = cell_max.x - cell_min.x < kFogSubdividedMinPixels ? kFogSubdivisions : 1;
             const float w = (cell_max.x - cell_min.x) / kFogSubdivisions;
             const float h = (cell_max.y - cell_min.y) / kFogSubdivisions;
-            for (int j = 0; j < kFogSubdivisions; j++) {
-                for (int i = 0; i < kFogSubdivisions; i++) {
+            for (int j = 0; j < kFogSubdivisions; j += step) {
+                for (int i = 0; i < kFogSubdivisions; i += step) {
                     const ImVec2 t_min{cell_min.x + i * w, cell_min.y + j * h};
-                    const ImVec2 t_max{t_min.x + w, t_min.y + h};
+                    const ImVec2 t_max{t_min.x + step * w, t_min.y + step * h};
                     dl->AddRectFilledMultiColor(t_min, t_max,
-                                                WithAlpha(kFogColor, f.corner_alpha[j][i]), WithAlpha(kFogColor, f.corner_alpha[j][i + 1]),
-                                                WithAlpha(kFogColor, f.corner_alpha[j + 1][i + 1]), WithAlpha(kFogColor, f.corner_alpha[j + 1][i]));
+                                                WithAlpha(kFogColor, f.corner_alpha[j][i]), WithAlpha(kFogColor, f.corner_alpha[j][i + step]),
+                                                WithAlpha(kFogColor, f.corner_alpha[j + step][i + step]), WithAlpha(kFogColor, f.corner_alpha[j + step][i]));
                 }
             }
         }
@@ -1761,7 +1768,7 @@ void CartographerWidget::Update(float)
         return;
     }
     StepOwnerQuery();
-    const auto map_id = GW::Map::GetMapID();
+    const auto map_id = CurrentMapId();
     const auto instance_type = GW::Map::GetInstanceType();
     if (instance_type == GW::Constants::InstanceType::Loading || !GW::Map::GetIsMapLoaded()) {
         if (state_instance_type != GW::Constants::InstanceType::Loading) {

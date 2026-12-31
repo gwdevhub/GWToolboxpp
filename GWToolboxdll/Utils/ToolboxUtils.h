@@ -153,6 +153,7 @@ namespace GW {
         GW::Constants::TitleID GetTitleForMap(GW::Constants::MapID map_id);
 
         bool IsFestivalOutpost(const GW::Constants::MapID map_id);
+        GW::Constants::MapID GetFestivalOutpostOriginal(const GW::Constants::MapID map_id);
 
         void PingCompass(const GW::GamePos& position);
 
@@ -257,7 +258,6 @@ namespace ToolboxUtils {
     std::wstring TimeToEncString(clock_t time_in_seconds);
 
     bool ArrayBoolAt(const GW::Array<uint32_t>&, uint32_t);
-    // Map
 
     bool IsOutpost();
     bool IsExplorable();
@@ -268,14 +268,10 @@ namespace ToolboxUtils {
         Master = 0x4
     };
 
-    // Returns bitwise state of MissionState enum
     uint8_t GetMissionState(GW::Constants::MapID map_id, const GW::Array<uint32_t>& missions_completed, const GW::Array<uint32_t>& missions_bonus);
-    // Returns bitwise state of MissionState enum
     uint8_t GetMissionState(GW::Constants::MapID map_id, bool is_hard_mode = false);
-    // Returns bitwise state of MissionState enum
     uint8_t GetMissionState();
 
-    // Player
 
     // Return player name without guild tag or player number
     std::wstring GetPlayerName(uint32_t player_number = 0);
@@ -284,7 +280,6 @@ namespace ToolboxUtils {
     // Pass GW::AgentLiving** to also grab the Agent info for this player
     GW::Player* GetPlayerByAgentId(uint32_t agent_id, GW::AgentLiving** info_out = nullptr);
 
-    // Messages
 
     // Get buffer from world context for incoming chat message
     GW::Array<wchar_t>* GetMessageBuffer();
@@ -295,13 +290,11 @@ namespace ToolboxUtils {
     // Find the name of the player related to the incoming packet e.g. trade partner, chat message sender
     const std::wstring GetSenderFromPacket(GW::Packet::StoC::PacketBase* packet);
 
-    // Heros
     bool IsHenchman(uint32_t agent_id);
     bool IsHero(uint32_t agent_id, GW::HeroInfo** info_out = nullptr);
 
     bool IsHeroUnlocked(GW::Constants::HeroID hero_id);
 
-    // Party related
 
     // Find HenchmanPartyMember by agent_id, pass GW::PartyInfo** to also grab the party this henchman belongs to
     const GW::HenchmanPartyMember* GetHenchmanPartyMember(uint32_t, GW::PartyInfo** = nullptr);
@@ -316,12 +309,10 @@ namespace ToolboxUtils {
     bool IsAgentInOtherParty(uint32_t);
     bool IsAgentInMyParty(uint32_t);
 
-    // Skills
 
     // Get skill range in gwinches
     float GetSkillRange(GW::Constants::SkillID skill_id);
 
-    // Friends
     GW::Friend* GetFriend(const wchar_t* account, const wchar_t* playing, GW::FriendType type, GW::FriendStatus status);
 
     std::wstring ShorthandItemDescription(GW::Item* item);

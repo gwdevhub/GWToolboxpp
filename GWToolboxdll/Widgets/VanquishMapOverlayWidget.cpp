@@ -24,7 +24,6 @@
 
 namespace {
     VanquishMapOverlayWidget::Settings settings;
-    // VQ overlay colours not exposed as settings
     Color vq_color_blocked = IM_COL32(60, 20, 20, 170);
     Color vq_color_blocked_border = IM_COL32(180, 100, 100, 140);
 
@@ -47,7 +46,6 @@ namespace {
 
     float cached_px_to_game = 1.f;
 
-    // Fog buffer with pre-allocated quads per walkable cell
     class D3DFogBuffer : public D3DTriangleBuffer {
     public:
         static constexpr size_t VERTS_PER_CELL = sizeof(D3DQuad) / sizeof(D3DVertex);
@@ -73,7 +71,6 @@ namespace {
         }
     };
 
-    // Thin wrapper to allow direct vertex/dirty access for bulk flush.
     class FrontierBuffer : public D3DTriangleBuffer {
     public:
         void FlushFrom(const std::unordered_map<int, std::vector<D3DVertex>>& cell_edges)
@@ -85,7 +82,6 @@ namespace {
         }
     };
 
-    // Thin wrapper to adopt vertex data built on a worker thread.
     class AdoptableBuffer : public D3DTriangleBuffer {
     public:
         void Adopt(std::vector<D3DVertex>&& verts)
@@ -126,10 +122,10 @@ namespace {
     // rebuilds, then swapped into the global map_grid on the game thread.
     struct MapGridData {
         std::unique_ptr<bool[]> walkable;
-        std::unique_ptr<bool[]> blocked; // cells with unreachable trapezoids
+        std::unique_ptr<bool[]> blocked;
         int x0 = 0, y0 = 0, w = 0, h = 0, size = 0;
         std::vector<BorderSegment> border_segments;
-        std::vector<D3DVertex> static_vertices; // inaccessible area + borders
+        std::vector<D3DVertex> static_vertices;
         std::vector<int> fog_cell_index;
         std::vector<D3DVertex> fog_vertices;
 
@@ -151,7 +147,6 @@ namespace {
     GW::Constants::MapID border_map_id = static_cast<GW::Constants::MapID>(0);
     float border_cached_zoom = 0.0f;
 
-    // Snapshot of blockedPlanes to detect runtime changes (gates opening/closing)
     std::vector<uint32_t> cached_blocked_planes;
     bool force_exploration_update = false;
 
@@ -317,11 +312,9 @@ namespace {
             }
         }
 
-        // Borders around walkable area
         for (const auto& seg : data.border_segments)
             AppendShape(out, D3DLine(seg.p1, seg.p2, border_thickness_game, settings.vq_color_border));
 
-        // Borders around blocked (unreachable) areas
         if (data.blocked) {
             for (int cy = 0; cy < data.h; cy++) {
                 for (int cx = 0; cx < data.w; cx++) {
@@ -343,7 +336,6 @@ namespace {
         }
     }
 
-    // Game thread: rebuild static geometry for the current grid.
     void BuildStaticMapGeometry()
     {
         std::vector<D3DVertex> verts;
@@ -351,8 +343,6 @@ namespace {
         inaccessible_area_and_borders.Adopt(std::move(verts));
     }
 
-    // Per-cell frontier edge storage for incremental updates.
-    // Key = local cell index of an unexplored walkable cell that borders explored cells.
     std::unordered_map<int, std::vector<D3DVertex>> frontier_cell_edges;
 
     void ComputeCellFrontierEdges(int idx, std::vector<D3DVertex>& out)
@@ -402,8 +392,6 @@ namespace {
     {
         if (!explored_cells || !map_grid.walkable) return;
 
-        // Collect cells that need re-evaluation: each newly explored cell
-        // plus its 4 neighbors.
         std::unordered_set<int> dirty_cells;
         for (const int idx : newly_explored_cells) {
             const int ly = idx / map_grid.w;
@@ -534,7 +522,6 @@ namespace {
     // Game thread only: swap in a computed grid and adopt its vertex data.
     void ApplyMapGrid(MapGridData& data)
     {
-        // Save old exploration state so we can restore it after swapping grids
         bool* old_explored = explored_cells;
         const int old_x0 = map_grid.x0, old_y0 = map_grid.y0;
         const int old_w = map_grid.w, old_h = map_grid.h;
@@ -546,7 +533,6 @@ namespace {
         fog_buffer.Adopt(std::move(data.fog_cell_index), std::move(data.fog_vertices));
         map_grid = std::move(data);
 
-        // Restore exploration state from the old grid
         if (old_explored && map_grid.size > 0) {
             if (!explored_cells) explored_cells = new bool[map_grid.size]();
             explored_map_id = GW::Map::GetMapID();
@@ -568,6 +554,7 @@ namespace {
     }
 
     bool grid_rebuild_pending = false;
+    bool player_was_off_grid = false;
 
     void QueueRebuildMapBorder(bool force = false)
     {
@@ -581,7 +568,6 @@ namespace {
             const auto data = std::make_shared<MapGridData>(ComputeMapGrid(*snapshot, px_to_game));
             Resources::EnqueueMainTask([data, map_id, instance_type] {
                 grid_rebuild_pending = false;
-                // Discard stale results if the instance changed mid-compute
                 if (map_id == GW::Map::GetMapID() && instance_type == GW::Map::GetInstanceType())
                     ApplyMapGrid(*data);
             });
@@ -939,10 +925,11 @@ void VanquishMapOverlayWidget::Update(float)
                 border_map_id = map_id;
                 border_instance_type = instance_type;
                 cached_blocked_planes.clear();
+                player_was_off_grid = false;
                 QueueRebuildMapBorder(true); // off-thread: the synchronous rebuild here froze the map load
             }
             else {
-                BuildStaticMapGeometry(); // zoom changed, rebuild with new thickness
+                BuildStaticMapGeometry();
                 RebuildFrontierBorder();
             }
         }
@@ -950,13 +937,16 @@ void VanquishMapOverlayWidget::Update(float)
             QueueRebuildMapBorder();
         }
         else if (map_grid.walkable && map_grid.size > 0) {
-            // Detect teleport: if the player is standing on a cell that isn't
-            // walkable, the reachability set is stale (e.g. UW teleports).
+            // A teleport (e.g. UW) leaves reachability stale; rebuild once per step off the grid, as some spots never join it.
             const auto* player = GW::Agents::GetControlledCharacter();
             if (player) {
                 const int px = static_cast<int>(floorf(player->pos.x / EXPLORE_CELL_SIZE));
                 const int py = static_cast<int>(floorf(player->pos.y / EXPLORE_CELL_SIZE));
-                if (!map_grid.IsWalkable(px, py)) {
+                if (map_grid.IsWalkable(px, py)) {
+                    player_was_off_grid = false;
+                }
+                else if (!player_was_off_grid && !grid_rebuild_pending) {
+                    player_was_off_grid = true;
                     QueueRebuildMapBorder();
                 }
             }

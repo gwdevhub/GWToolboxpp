@@ -260,28 +260,40 @@ namespace GW {
             return p ? &p->propArray : nullptr;
         }
 
-        bool IsFestivalOutpost(const GW::Constants::MapID map_id)
+        GW::Constants::MapID GetFestivalOutpostOriginal(const GW::Constants::MapID map_id)
         {
             using namespace GW::Constants;
             switch (map_id) {
                 case MapID::Kamadan_Jewel_of_Istan_Halloween_outpost:
                 case MapID::Kamadan_Jewel_of_Istan_Wintersday_outpost:
                 case MapID::Kamadan_Jewel_of_Istan_Canthan_New_Year_outpost:
+                    return MapID::Kamadan_Jewel_of_Istan_outpost;
                 case MapID::Lions_Arch_Halloween_outpost:
                 case MapID::Lions_Arch_Wintersday_outpost:
                 case MapID::Lions_Arch_Canthan_New_Year_outpost:
+                    return MapID::Lions_Arch_outpost;
                 case MapID::Ascalon_City_Wintersday_outpost:
+                    return MapID::Ascalon_City_outpost;
                 case MapID::Droknars_Forge_Halloween_outpost:
                 case MapID::Droknars_Forge_Wintersday_outpost:
+                    return MapID::Droknars_Forge_outpost;
                 case MapID::Tomb_of_the_Primeval_Kings_Halloween_outpost:
+                    return MapID::Tomb_of_the_Primeval_Kings;
                 case MapID::Shing_Jea_Monastery_Dragon_Festival_outpost:
                 case MapID::Shing_Jea_Monastery_Canthan_New_Year_outpost:
+                    return MapID::Shing_Jea_Monastery_outpost;
                 case MapID::Kaineng_Center_Canthan_New_Year_outpost:
+                    return MapID::Kaineng_Center_outpost;
                 case MapID::Eye_of_the_North_outpost_Wintersday_outpost:
-                    return true;
+                    return MapID::Eye_of_the_North_outpost;
                 default:
-                    return false;
+                    return map_id;
             }
+        }
+
+        bool IsFestivalOutpost(const GW::Constants::MapID map_id)
+        {
+            return GetFestivalOutpostOriginal(map_id) != map_id;
         }
 
     } // namespace Map
@@ -335,7 +347,7 @@ namespace GW {
             bool chosen = false;
             for (size_t i = 0; !chosen && i < len; i++) {
                 const auto c = ctx->chars[i];
-                if (!(c && wcscmp(c->name, name) == 0)) continue; // Not this character
+                if (!(c && wcscmp(c->name, name) == 0)) continue;
                 target_idx = i;
                 break;
             }
@@ -363,15 +375,14 @@ namespace GW {
                 return selected_idx == idx;
             };
 
-            // Navigate to target character by selecting previous/next until we reach it
             while (target_idx < selected_idx) {
-                if (selected_idx == 0) break; // Can't go before first character
+                if (selected_idx == 0) break;
                 if (!select_char(selected_idx - 1)) return false;
             }
 
             while (target_idx > selected_idx) {
                 const auto chars_size = ctx->chars.size();
-                if (!chars_size || selected_idx + 1 >= chars_size) break; // Can't go past last character
+                if (!chars_size || selected_idx + 1 >= chars_size) break;
                 if (!select_char(selected_idx + 1)) return false;
             }
             chosen = selected_idx == target_idx;

@@ -7,6 +7,11 @@ section: meta
 Previous releases are available on Github as dll files. There is no support for older releases. If you are looking for
 the latest version, go to the [Home Page](./) instead.
 
+## Version 8.37
+* [Fix] Cartographer now works in festival outposts, such as Droknar's Forge during Wintersday.
+* [Perf] Cartographer: much less lag when a lot of fog is shown zoomed out on the world map.
+* [Perf] Vanquish Overlay: fixed repeated stutter while standing in some spots.
+
 ## Version 8.36
 * [Fix] [Environment and Lighting](/docs/environment_and_lighting/): effects, and quest paths and other lines drawn in the game world, no longer fail to start on some Windows graphics drivers with "Could not create a pixel shader".
 * [Fix] Confirmation dialogs opened by a chat command no longer flash up and answer themselves from the Enter that sent the command.
