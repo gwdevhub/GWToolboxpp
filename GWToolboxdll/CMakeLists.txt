@@ -177,7 +177,8 @@ file(GLOB SOURCES CONFIGURE_DEPENDS
     
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${SOURCES})
 # Per-frame code is built for speed in GWToolboxdll_per_frame and GWToolboxdll_pathfinding below.
-file(GLOB PER_FRAME_SOURCES CONFIGURE_DEPENDS "Widgets/Minimap/*.cpp" "Utils/GameWorldCompositor.cpp")
+# Size optimisation zeroes a field with a read-modify-write, which stalls on imgui_impl_dx9's mapped vertex buffer.
+file(GLOB PER_FRAME_SOURCES CONFIGURE_DEPENDS "Widgets/Minimap/*.cpp" "Utils/GameWorldCompositor.cpp" "imgui_impl_dx9.cpp")
 file(GLOB PATHFINDING_SOURCES CONFIGURE_DEPENDS "Windows/Pathfinding/*.cpp")
 list(REMOVE_ITEM SOURCES ${PER_FRAME_SOURCES} ${PATHFINDING_SOURCES})
 # These catch C++ exceptions, so they keep them: the crash handler reports one that escaped, SearchPattern rejects a

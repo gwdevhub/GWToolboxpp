@@ -8,6 +8,7 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.37
+* [Perf] The Toolbox interface takes far less time to draw each frame, measured with DXVK under Wine.
 * [Perf] Less processor time spent moving capes and other cloth, which helps in crowded places.
 * [Perf] Less processor time spent working out the size of models, which helps a little in crowded places.
 * [Perf] Less processor time spent putting the game's see-through triangles in drawing order.
