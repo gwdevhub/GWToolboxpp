@@ -51,7 +51,6 @@ namespace {
 
     clock_t last_shop_refresh_sent = 0;
 
-    // Connection rate limiting
     constexpr uint32_t COST_PER_CONNECTION_MS = 30 * 1000;
     constexpr uint32_t COST_PER_CONNECTION_MAX_MS = 60 * 1000;
 
@@ -105,7 +104,6 @@ namespace {
         }
     }
 
-    // String interning to reduce memory footprint
     std::unordered_set<std::string> string_pool;
 
     const std::string* InternString(const std::string& str)
@@ -127,63 +125,53 @@ namespace {
     GW::Constants::Attribute AttributeFromString(const std::string& str)
     {
         using namespace GW::Constants;
-        // Mesmer
         if (str == "Fast Casting") return Attribute::FastCasting;
         if (str == "Illusion Magic") return Attribute::IllusionMagic;
         if (str == "Domination Magic") return Attribute::DominationMagic;
         if (str == "Inspiration Magic") return Attribute::InspirationMagic;
 
-        // Necromancer
         if (str == "Blood Magic") return Attribute::BloodMagic;
         if (str == "Death Magic") return Attribute::DeathMagic;
         if (str == "Soul Reaping") return Attribute::SoulReaping;
         if (str == "Curses") return Attribute::Curses;
 
-        // Elementalist
         if (str == "Air Magic") return Attribute::AirMagic;
         if (str == "Earth Magic") return Attribute::EarthMagic;
         if (str == "Fire Magic") return Attribute::FireMagic;
         if (str == "Water Magic") return Attribute::WaterMagic;
         if (str == "Energy Storage") return Attribute::EnergyStorage;
 
-        // Monk
         if (str == "Healing Prayers") return Attribute::HealingPrayers;
         if (str == "Smiting Prayers") return Attribute::SmitingPrayers;
         if (str == "Protection Prayers") return Attribute::ProtectionPrayers;
         if (str == "Divine Favor") return Attribute::DivineFavor;
 
-        // Warrior
         if (str == "Strength") return Attribute::Strength;
         if (str == "Axe Mastery") return Attribute::AxeMastery;
         if (str == "Hammer Mastery") return Attribute::HammerMastery;
         if (str == "Swordsmanship") return Attribute::Swordsmanship;
         if (str == "Tactics") return Attribute::Tactics;
 
-        // Ranger
         if (str == "Beast Mastery") return Attribute::BeastMastery;
         if (str == "Expertise") return Attribute::Expertise;
         if (str == "Wilderness Survival") return Attribute::WildernessSurvival;
         if (str == "Marksmanship") return Attribute::Marksmanship;
 
-        // Assassin
         if (str == "Dagger Mastery") return Attribute::DaggerMastery;
         if (str == "Deadly Arts") return Attribute::DeadlyArts;
         if (str == "Shadow Arts") return Attribute::ShadowArts;
         if (str == "Critical Strikes") return Attribute::CriticalStrikes;
 
-        // Ritualist
         if (str == "Communing") return Attribute::Communing;
         if (str == "Restoration Magic") return Attribute::RestorationMagic;
         if (str == "Channeling Magic") return Attribute::ChannelingMagic;
         if (str == "Spawning Power") return Attribute::SpawningPower;
 
-        // Paragon
         if (str == "Spear Mastery") return Attribute::SpearMastery;
         if (str == "Command") return Attribute::Command;
         if (str == "Motivation") return Attribute::Motivation;
         if (str == "Leadership") return Attribute::Leadership;
 
-        // Dervish
         if (str == "Scythe Mastery") return Attribute::ScytheMastery;
         if (str == "Wind Prayers") return Attribute::WindPrayers;
         if (str == "Earth Prayers") return Attribute::EarthPrayers;
@@ -311,7 +299,7 @@ namespace {
             j["description"] = description;
             j["orderType"] = static_cast<int>(orderType);
             j["quantity"] = quantity;
-            j["lastRefresh"] = static_cast<uint64_t>(lastRefresh) * 1000; // Convert to milliseconds
+            j["lastRefresh"] = static_cast<uint64_t>(lastRefresh) * 1000;
 
             if (has_weapon_details()) {
                 j["weaponDetails"] = weaponDetails.ToJson();
@@ -521,9 +509,7 @@ namespace {
 
             std::vector<std::wstring> parts;
 
-            // Remove anything else that doesn't describe damage, requirement or armor
             parts.push_back(TextUtils::Replace(description_decoded, LR"(^(?!.*(Dmg:|Damage:|\(Requires \d|Armor:)).*$)", L""));
-            // Remove any @ItemBasic or @ItemDull lines
             parts.push_back(TextUtils::Replace(description_decoded, LR"(^<c=@Item(Basic|Dull).*$\n?)", L""));
 
             std::vector<std::wstring> extras;
@@ -541,10 +527,8 @@ namespace {
         if (item->type == GW::Constants::ItemType::Rune_Mod) {
             description = description_decoded;
 
-            // Remove any @ItemBasic or @ItemDull lines
             description = TextUtils::Replace(description, LR"(^<c=@Item(Basic|Dull).*$\n?)", L"");
         }
-        // Specifically remove inscription detail
         description = TextUtils::Replace(description, LR"(^.*Inscription:.*$)", L"");
         description = TextUtils::Replace(description, LR"(\n+)", L"\n");
         return TextUtils::StripTags(description);
@@ -928,17 +912,12 @@ namespace {
             available_items_needs_sort = false;
         }
 
+        const std::string_view search = search_buffer;
         for (const auto& item : available_items) {
             if (filter_mode == SHOW_SELL_ONLY && item.sellOrders == 0) continue;
             if (filter_mode == SHOW_BUY_ONLY && item.buyOrders == 0) continue;
 
-            if (search_buffer[0] != '\0') {
-                std::string search_lower = search_buffer;
-                std::string name_lower = *item.name;
-                std::transform(search_lower.begin(), search_lower.end(), search_lower.begin(), ::tolower);
-                std::transform(name_lower.begin(), name_lower.end(), name_lower.begin(), ::tolower);
-                if (name_lower.find(search_lower) == std::string::npos) continue;
-            }
+            if (!search.empty() && std::ranges::search(*item.name, search, {}, ::tolower, ::tolower).empty()) continue;
 
             ImGui::PushID(item.name->c_str());
 
@@ -1401,7 +1380,7 @@ namespace {
             ImGui::Separator();
             if (ImGui::Button("Add Item", ImVec2(120, 0))) {
                 editing_item.Reset();
-                editing_item_index = 0xffffffff; // Set to end of list (new item)
+                editing_item_index = 0xffffffff;
                 show_edit_item_window = true;
             }
             ImGui::SameLine();
@@ -1442,7 +1421,7 @@ namespace {
             }
 
             const float available_width = ImGui::GetContentRegionAvail().x;
-            const float available_height = ImGui::GetContentRegionAvail().y - 40.f; // Leave space for buttons
+            const float available_height = ImGui::GetContentRegionAvail().y - 40.f;
             const float left_column_width = available_width * 0.5f - ImGui::GetStyle().ItemSpacing.x * 0.5f;
             const float right_column_width = available_width * 0.5f - ImGui::GetStyle().ItemSpacing.x * 0.5f;
 
@@ -1464,7 +1443,6 @@ namespace {
 
             ImGui::EndChild();
 
-            // Right column - Matching market orders
             ImGui::SameLine();
             ImGui::BeginChild("MatchingOrders", ImVec2(right_column_width, available_height), true);
             DrawEditWindowMatchingOrders();
@@ -1541,7 +1519,6 @@ namespace {
     GW::HookEntry OnPostUIMessage_HookEntry;
     void OnPostUIMessage(GW::HookStatus*, GW::UI::UIMessage, void*, void*)
     {
-        //
     }
 
     AsyncRestClient purchase_analytics_client;
@@ -1700,9 +1677,7 @@ void GWMarketWindow::Update(float delta)
 {
     ToolboxWindow::Update(delta);
 
-    // Join worker thread if it finished (e.g. after a Disconnect())
     if (market_ws.Update()) {
-        // Thread just stopped cleanly; re-init callbacks for next connect
         InitWebSocket();
     }
 
@@ -1711,7 +1686,6 @@ void GWMarketWindow::Update(float delta)
         return;
     }
 
-    // Ensure the socket is connecting/connected whenever the window is visible
     if (market_ws.IsIdle()) {
         InitWebSocket();
         market_ws.Connect();
@@ -1768,7 +1742,6 @@ void GWMarketWindow::LoadSettings(SettingsDoc& doc, ToolboxIni* legacy)
         }
         return;
     }
-    // Legacy INI fallback: pipe-separated string
     const char* favorites_str = legacy->GetValue(Name(), "favorite_items", "");
     if (favorites_str && strlen(favorites_str) > 0) {
         std::string favorites(favorites_str);
@@ -1781,7 +1754,6 @@ void GWMarketWindow::LoadSettings(SettingsDoc& doc, ToolboxIni* legacy)
             }
             start = pos + 1;
         }
-        // Add the last item (or only item if no pipes found)
         if (start < favorites.length()) {
             std::string item = favorites.substr(start);
             if (!item.empty()) {

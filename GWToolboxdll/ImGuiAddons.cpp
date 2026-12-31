@@ -85,26 +85,32 @@ namespace {
             changed = true;
         }
 
-        std::vector<std::pair<uint32_t, std::string>> maps;
-        for (auto i = 1u; i < static_cast<uint32_t>(GW::Constants::MapID::Count); ++i) {
-            const auto map_id = static_cast<GW::Constants::MapID>(i);
-            const auto* area = GW::Map::GetMapInfo(map_id);
-            if (!options.include_unavailable_maps && (!area || !area->name_id || GW::Map::IsExcludedMapInfo(area)
-                || area->type == GW::RegionType::Unknown || area->type == GW::RegionType::DevRegion))
-                continue;
-            if (options.filter && !options.filter(map_id))
-                continue;
-            maps.emplace_back(i, MapPickerLabel(i));
-        }
-        if (multi_select) {
-            for (const auto map_id : selected) {
-                if (std::ranges::none_of(maps, [map_id](const auto& map) { return map.first == map_id; }))
-                    maps.emplace_back(map_id, std::format("{} (unavailable)", MapPickerLabel(map_id)));
+        static std::vector<std::pair<uint32_t, std::string>> maps;
+        static bool maps_stale = false;
+        if (appearing || maps_stale) {
+            maps.clear();
+            maps_stale = false;
+            for (auto i = 1u; i < static_cast<uint32_t>(GW::Constants::MapID::Count); ++i) {
+                const auto map_id = static_cast<GW::Constants::MapID>(i);
+                const auto* area = GW::Map::GetMapInfo(map_id);
+                if (!options.include_unavailable_maps && (!area || !area->name_id || GW::Map::IsExcludedMapInfo(area)
+                    || area->type == GW::RegionType::Unknown || area->type == GW::RegionType::DevRegion))
+                    continue;
+                if (options.filter && !options.filter(map_id))
+                    continue;
+                maps.emplace_back(i, MapPickerLabel(i));
+                maps_stale |= area && area->name_id && Resources::GetMapName(map_id)->IsDecoding();
             }
+            if (multi_select) {
+                for (const auto map_id : selected) {
+                    if (std::ranges::none_of(maps, [map_id](const auto& map) { return map.first == map_id; }))
+                        maps.emplace_back(map_id, std::format("{} (unavailable)", MapPickerLabel(map_id)));
+                }
+            }
+            std::ranges::sort(maps, [](const auto& lhs, const auto& rhs) {
+                return lhs.second == rhs.second ? lhs.first < rhs.first : lhs.second < rhs.second;
+            });
         }
-        std::ranges::sort(maps, [](const auto& lhs, const auto& rhs) {
-            return lhs.second == rhs.second ? lhs.first < rhs.first : lhs.second < rhs.second;
-        });
 
         if (ImGui::BeginChild("##maps", ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 12))) {
             if (appearing || search_changed)
@@ -152,6 +158,7 @@ namespace {
         }
         ImGui::EndChild();
         ImGui::EndCombo();
+        maps_stale |= changed;
         return changed;
     }
 
@@ -694,7 +701,7 @@ namespace ImGui {
                  void* data, const int items_count)
     {
         ImGuiContext& g = *GImGui;
-        constexpr float word_building_delay = .5f; // after this many seconds, typing will make a new search
+        constexpr float word_building_delay = .5f;
 
         if (*current_item >= 0 && *current_item < items_count) {
             items_getter(data, *current_item, &preview_text);
@@ -866,7 +873,7 @@ namespace ImGui {
         if (FAILED(texture->GetLevelDesc(0, &desc)) || !desc.Width || !desc.Height)
             return false;
         if (desc.Format != D3DFMT_A8R8G8B8 && desc.Format != D3DFMT_A8B8G8R8)
-            return false; // no alpha in the top byte
+            return false;
         D3DLOCKED_RECT locked;
         if (FAILED(texture->LockRect(0, &locked, nullptr, D3DLOCK_READONLY)) || !locked.pBits)
             return false;
@@ -885,7 +892,7 @@ namespace ImGui {
         }
         texture->UnlockRect(0);
         if (min_x > max_x || min_y > max_y)
-            return false; // fully transparent
+            return false;
 
         const float w = static_cast<float>(desc.Width);
         const float h = static_cast<float>(desc.Height);
@@ -1139,7 +1146,6 @@ namespace ImGui {
             RenderTextRotated(dl, {tl.x + tab_w * 0.5f, tl.y + btn_h * 0.5f},
                 GetColorU32(selected ? ImGuiCol_Text : ImGuiCol_TextDisabled), label, IM_PI * 0.5f);
 
-            // Small dot on the right edge marks the currently-active mode tab
             if (i == highlighted_tab) {
                 constexpr float r = 3.f;
                 dl->AddCircleFilled(

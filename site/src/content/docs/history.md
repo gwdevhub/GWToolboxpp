@@ -12,6 +12,7 @@ the latest version, go to the [Home Page](./) instead.
 * [Fix] Cartographer now works in festival outposts, such as Droknar's Forge during Wintersday.
 * [Perf] Cartographer: much less lag when a lot of fog is shown zoomed out on the world map.
 * [Perf] Vanquish Overlay: fixed repeated stutter while standing in some spots.
+* [Perf] Less memory churn while a map picker is open or the market item list is being searched.
 
 ## Version 8.36
 * [Fix] [Environment and Lighting](/docs/environment_and_lighting/): effects, and quest paths and other lines drawn in the game world, no longer fail to start on some Windows graphics drivers with "Could not create a pixel shader".
