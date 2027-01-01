@@ -1480,6 +1480,14 @@ namespace EnvironmentAndLighting::MapModels {
         return true;
     }
 
+    int CurrentDrawSortGroup()
+    {
+        if (!draw_context || draw_context->drawing != 1 || !draw_context->current_command) return -1;
+        const auto command = draw_context->current_command;
+        const auto model = LiveObject<GW::GrModel>(IdManager(GW::GrObjectType::Model), command->model_id, GW::GrObjectType::Model);
+        return model && model->submodels && command->submodel < model->submodel_count ? static_cast<int>(model->submodels[command->submodel].h0010[0]) : -1;
+    }
+
     bool CurrentDrawIsMarker()
     {
         if (!draw_context || draw_context->drawing != 1 || !draw_context->current_command) return false;

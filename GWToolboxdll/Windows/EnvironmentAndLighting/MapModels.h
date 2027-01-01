@@ -49,6 +49,7 @@ namespace EnvironmentAndLighting::MapModels {
     // The game draws its sky dome and cloud layers through cameras thousands of units from the scene's.
     // A world marker is not lit: the click-to-move arrow in the game's target cursor layer, or a ground decal such as the target ring.
     [[nodiscard]] bool CurrentDrawIsMarker();
+    [[nodiscard]] int CurrentDrawSortGroup();
     // Settled once per map part, from its texture file, and kept for its later draws.
     [[nodiscard]] bool CurrentDrawHasLamps(IDirect3DDevice9* device, IDirect3DPixelShader9* shader);
     [[nodiscard]] bool CurrentDrawIsSky(const Vector3& scene_eye);

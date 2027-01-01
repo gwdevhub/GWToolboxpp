@@ -49,6 +49,8 @@ namespace {
         Fn original = nullptr;
     };
 
+    constexpr int kFirstEffectSortGroup = 15;
+
     DeviceHook<HRESULT(WINAPI*)(IDirect3DDevice9*, DWORD, IDirect3DSurface9*)> set_target;
     DeviceHook<HRESULT(WINAPI*)(IDirect3DDevice9*, IDirect3DSurface9*)> set_depth;
     DeviceHook<HRESULT(WINAPI*)(IDirect3DDevice9*, IDirect3DSurface9**)> get_depth;
@@ -90,7 +92,8 @@ namespace {
     DepthBuffer water_depth;
     IDirect3DSurface9* water_target = nullptr;
     bool water_depth_drawn = false;
-    RenderTexture unlit;
+    RenderTexture unlit, early_shadow;
+    bool shadows_applied = false;
     IDirect3DStateBlock9* saved_state = nullptr;
 
     IDirect3DPixelShader9* sky_light_shaders[2][2] = {};
@@ -125,7 +128,7 @@ namespace {
     void ReleaseDeviceResources()
     {
         ReleaseObject(saved_state);
-        for (auto* target : {&unlit, &shadow_half, &point_light, &own_light}) target->Release();
+        for (auto* target : {&unlit, &early_shadow, &shadow_half, &point_light, &own_light}) target->Release();
         world_depth.Release();
         ReleaseObject(world_depth.game_surface);
         game_readable_depth.Release();
@@ -641,12 +644,17 @@ namespace {
 
     constexpr auto kDepthScale = GameWorldCompositor::kZFar / (GameWorldCompositor::kZFar - GameWorldCompositor::kZNear);
 
+    bool ApplySunShadows(IDirect3DDevice9* device, const CameraBasis& camera, RenderTexture& coarse)
+    {
+        coarse.Create(device, (width + 1) / 2, (height + 1) / 2, D3DUSAGE_RENDERTARGET, D3DFMT_R16F);
+        return SunShadows::Apply(device, camera, scene_depth->texture, water_depth_drawn ? water_depth.texture : nullptr, width, height, coarse.texture, coarse.surface, kDepthScale, kDepthScale * GameWorldCompositor::kZNear);
+    }
+
     bool LightScene(IDirect3DDevice9* device, const CameraBasis& camera, bool* shadowed)
     {
         *shadowed = false;
         point_light.Create(device, (width + 1) / 2, (height + 1) / 2, D3DUSAGE_RENDERTARGET, D3DFMT_A16B16G16R16F);
         own_light.Create(device, (width + 1) / 2, (height + 1) / 2, D3DUSAGE_RENDERTARGET, D3DFMT_R16F);
-        shadow_half.Create(device, (width + 1) / 2, (height + 1) / 2, D3DUSAGE_RENDERTARGET, D3DFMT_R16F);
         point_lights_drawn = false;
         SkyOpenness::Measure(device, {environment.light_direction.r, environment.light_direction.g, environment.light_direction.b});
         IDirect3DSurface9* scene = nullptr;
@@ -657,7 +665,7 @@ namespace {
         }
         device->SetRenderTarget(0, unlit.surface);
         device->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_ALPHA);
-        *shadowed = SunShadows::Apply(device, camera, scene_depth->texture, water_depth_drawn ? water_depth.texture : nullptr, width, height, shadow_half.texture, shadow_half.surface, kDepthScale, kDepthScale * GameWorldCompositor::kZNear);
+        *shadowed = !shadows_applied && ApplySunShadows(device, camera, shadow_half);
         device->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
         DrawLights(device, camera);
         device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xf);
@@ -691,13 +699,14 @@ namespace {
         }
         constants.shaft.z = shafts ? constants.shaft.z : 0.f;
         constants.point_lights.y = bloom ? 1.f : 0.f;
-        constants.point_lights.z = shadowed ? 1.f : 0.f;
+        constants.point_lights.z = shadows_applied ? 2.f : shadowed ? 1.f : 0.f;
         const auto gloss = Gloss::GetMask();
         constants.point_lights.w = gloss ? highlight_strength : 0.f;
         BindTexture(device, 0, unlit.texture, D3DTEXF_POINT);
         BindTexture(device, 1, scene_depth->texture, D3DTEXF_POINT);
         BindTexture(device, 2, Glow::GetRadiance(), D3DTEXF_POINT);
         BindTexture(device, 3, point_lights_drawn ? point_light.texture : nullptr, D3DTEXF_POINT);
+        BindTexture(device, 4, shadows_applied ? early_shadow.texture : nullptr, D3DTEXF_POINT);
         BindTexture(device, 5, bloom, D3DTEXF_LINEAR);
         BindTexture(device, 6, gloss, D3DTEXF_POINT);
         BindTexture(device, 7, point_lights_drawn ? own_light.texture : nullptr, D3DTEXF_POINT);
@@ -765,6 +774,50 @@ namespace {
         status = environment.cycle ? RendererStatus::Rendering : RendererStatus::OwnSky;
     }
 
+    // See-through effects such as falling snow write no depth, so the sun's shadows must be down before the game draws them.
+    void ShadeBeforeEffects(IDirect3DDevice9* device)
+    {
+        if (!environment.active || !UseDrawnCamera() || !EnsureResources(device)) return;
+        if (FAILED(saved_state->Capture())) return;
+        IDirect3DSurface9 *scene = nullptr, *game_depth = nullptr;
+        if (FAILED(device->GetRenderTarget(0, &scene))) return;
+        rendering = true;
+        get_depth.original(device, &game_depth);
+        SetPassStates(device);
+        set_depth.original(device, nullptr);
+        if (SUCCEEDED(device->StretchRect(scene, nullptr, unlit.surface, nullptr, D3DTEXF_NONE))) {
+            device->SetRenderTarget(0, unlit.surface);
+            device->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_ALPHA);
+            // Its half-resolution first pass is kept, so the finish still knows where the shade fell.
+            shadows_applied = ApplySunShadows(device, frame_camera, early_shadow);
+            device->SetRenderTarget(0, scene);
+        }
+        if (shadows_applied) {
+            const auto radiance = Glow::GetRadiance();
+            auto constants = BuildFinishConstants(frame_camera);
+            constants.detail = {0.f, 0.f, 0.f, radiance ? 1.f : 0.f};
+            constants.point_lights = {0.f, 0.f, 1.f, 0.f};
+            constants.shaft.z = 0.f;
+            constants.shelter.x = 1.f;
+            constants.game_sky_horizon.w = 0.f;
+            SetPassStates(device);
+            device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
+            device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+            BindTexture(device, 0, unlit.texture, D3DTEXF_POINT);
+            BindTexture(device, 1, scene_depth->texture, D3DTEXF_POINT);
+            BindTexture(device, 2, radiance, D3DTEXF_POINT);
+            device->SetPixelShader(finish_shader);
+            device->SetPixelShaderConstantF(0, &constants.screen.x, sizeof(constants) / sizeof(Float4));
+            DrawFullscreen(device, 0.f);
+        }
+        for (auto stage = 0u; stage < 9; ++stage) device->SetTexture(stage, nullptr);
+        saved_state->Apply();
+        set_depth.original(device, game_depth);
+        ReleaseObject(game_depth);
+        ReleaseObject(scene);
+        rendering = false;
+    }
+
     template <typename Call>
     void DrawWaterDepth(IDirect3DDevice9* device, Call&& call)
     {
@@ -824,6 +877,7 @@ namespace {
                 if (!world_drawn && depth_is_ready && depth_bound) world_drawn = true;
                 // With SSAO on the game draws the world into a target of its own, so the world is told by its depth, not the back buffer.
                 const auto drawing_world = depth_bound && IsDrawingAtScreenSize(device);
+                if (world_drawn && drawing_world && !shadows_applied && MapModels::CurrentDrawSortGroup() >= kFirstEffectSortGroup) ShadeBeforeEffects(device);
                 const auto map_part = MapModels::CurrentDrawIsMapPart();
                 device->GetPixelShader(&game_pixel_shader);
                 is_water = world_drawn && WaterMaterial::Bind(device, game_pixel_shader);
@@ -1139,7 +1193,7 @@ namespace EnvironmentAndLighting::SceneRenderer {
         const auto waiting = status == RendererStatus::WaitingForWorld || status == RendererStatus::Preparing || status == RendererStatus::NoDepthSurface || status == RendererStatus::NoWorldDraw;
         if (environment.active && waiting) status = !HasSceneDepth() ? RendererStatus::NoDepthSurface : resources_ready ? RendererStatus::NoWorldDraw : RendererStatus::Preparing;
         composed = !map_loaded;
-        sky_drawn = game_sky_drawn = false;
+        sky_drawn = game_sky_drawn = shadows_applied = false;
         ForgetBindings();
     }
 

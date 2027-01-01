@@ -2,6 +2,7 @@ sampler2D Scene : register(s0);
 sampler2D Depth : register(s1);
 sampler2D Radiance : register(s2);
 sampler2D PointLight : register(s3);
+sampler2D AppliedShade : register(s4);
 sampler2D Bloom : register(s5);
 sampler2D Gloss : register(s6);
 sampler2D OwnLight : register(s7);
@@ -253,7 +254,10 @@ float4 main(float2 pixel : VPOS) : COLOR0
     float own;
     float4 pointSample = pointAt(pixel, ViewDistance(depth, DepthRange), own);
     float3 pointLight = pointSample.rgb;
-    [branch] if (PointLights.z > .5) mask = LightMask(tex2Dlod(Scene, float4(uv, 0, 0)).a);
+    bool applied = PointLights.z > 1.5;
+    bool shadowing = PointLights.z > .5 && !applied;
+    [branch] if (shadowing) mask = LightMask(tex2Dlod(Scene, float4(uv, 0, 0)).a);
+    [branch] if (applied) mask = tex2Dlod(AppliedShade, float4(uv, 0, 0)).r;
     [branch] if (Detail.w > .5) {
         float4 radiance = tex2Dlod(Radiance, float4(uv, 0, 0));
         flame = radiance.rgb;
@@ -264,8 +268,9 @@ float4 main(float2 pixel : VPOS) : COLOR0
         pointLight = pointSample.rgb;
     }
     [branch] if (Detail.x > 0) c = lerp(sharpen(c, uv), c, sky);
-    [branch] if (PointLights.z > .5) c = saturate(c * lightAt(uv, mask, dist, flame));
-    float3 pointAdded = unlit * pointLight;
+    [branch] if (shadowing) c = saturate(c * lightAt(uv, mask, dist, flame));
+    // Point light falls on the surface's own colour, so a shadow applied earlier is divided back out.
+    float3 pointAdded = unlit * pointLight / max(.05, lerp(1, ShadeColor.rgb, applied ? shadeOf(mask) : 0));
     [branch] if (PointLights.y > .5) {
         float3 bloom = tex2Dlod(Bloom, float4(uv, 0, 0)).rgb;
         c = bloom + c * (1 - bloom);
