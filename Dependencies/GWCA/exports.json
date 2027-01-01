@@ -1,6 +1,6 @@
 {
-  "abi": "0x040D0700u",
-  "schema": "3d350a2e47d742fb",
+  "abi": "0x040D0800u",
+  "schema": "a45efa7895259f12",
   "validation_export": "GWCA_ValidateApi",
   "exports": [
     {

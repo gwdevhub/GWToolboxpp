@@ -3,8 +3,8 @@
 #include <cstdint>
 namespace GW::Runtime {
 inline constexpr size_t ExportCount = 579;
-inline constexpr uint64_t Schema = 0x3d350a2e47d742fbULL;
-inline constexpr uint32_t AbiVersion = 0x040D0700u;
+inline constexpr uint64_t Schema = 0xa45efa7895259f12ULL;
+inline constexpr uint32_t AbiVersion = 0x040D0800u;
 enum class Export : size_t {
 GW_GetAccountContext,
 GW_GetAgentContext,
