@@ -372,6 +372,149 @@ namespace {
         return same;
     }
 
+    struct Particle {
+        float position[3], velocity[3], acceleration[3];
+        float h0024, age, lifetime, h0030;
+    };
+    static_assert(sizeof(Particle) == 0x34);
+
+    struct Cloud {
+        uint8_t h0000[0x68];
+        float drag;
+        uint8_t h006c[0x28];
+        Particle* particles;
+        uint32_t capacity;
+        uint32_t particle_count;
+        uint8_t h00a0[0xc];
+        uint32_t obstacle_count;
+    };
+    static_assert(offsetof(Cloud, drag) == 0x68);
+    static_assert(offsetof(Cloud, particles) == 0x94);
+    static_assert(offsetof(Cloud, particle_count) == 0x9c);
+    static_assert(offsetof(Cloud, obstacle_count) == 0xac);
+
+    bool speed_up_particles = true;
+
+    __m128 LoadThree(const float* values) { return _mm_movelh_ps(_mm_castsi128_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(values))), _mm_load_ss(values + 2)); }
+
+    void StoreThree(float* out, const __m128 values)
+    {
+        _mm_storel_pi(reinterpret_cast<__m64*>(out), values);
+        _mm_store_ss(out + 2, _mm_movehl_ps(values, values));
+    }
+
+    // The game rounds to single precision after every step here, so plain float vector maths gives the same bits.
+    void MoveParticles(Cloud* cloud, const uint32_t first, const float elapsed, float* min, float* max)
+    {
+        if (!cloud->particle_count) return;
+        const auto particles = cloud->particles;
+        if (!first) {
+            memcpy(max, particles->position, sizeof(particles->position));
+            memcpy(min, particles->position, sizeof(particles->position));
+        }
+        const auto step = _mm_set1_ps(elapsed), drag = _mm_set1_ps(cloud->drag), half = _mm_set1_ps(.5f);
+        auto low = LoadThree(min), high = LoadThree(max);
+        for (auto i = cloud->particle_count; i-- > first;) {
+            auto& particle = particles[i];
+            particle.age += elapsed;
+            if (particle.age > particle.lifetime) {
+                particle = particles[--cloud->particle_count];
+                continue;
+            }
+            const auto velocity = LoadThree(particle.velocity);
+            const auto change = _mm_mul_ps(_mm_sub_ps(LoadThree(particle.acceleration), _mm_mul_ps(drag, velocity)), step);
+            const auto travel = _mm_mul_ps(_mm_add_ps(_mm_mul_ps(change, half), velocity), step);
+            const auto position = _mm_add_ps(travel, LoadThree(particle.position));
+            StoreThree(particle.position, position);
+            StoreThree(particle.velocity, _mm_add_ps(velocity, change));
+            low = _mm_min_ps(position, low);
+            high = _mm_max_ps(position, high);
+        }
+        StoreThree(min, low);
+        StoreThree(max, high);
+    }
+
+    typedef void(__fastcall* MoveParticles_pt)(Cloud* cloud, void* edx, uint32_t first, float elapsed, const void* frame, float* min, float* max);
+    MoveParticles_pt MoveParticles_Func = nullptr, MoveParticles_Ret = nullptr;
+
+    void __fastcall OnMoveParticles(Cloud* cloud, void* edx, const uint32_t first, const float elapsed, const void* frame, float* min, float* max)
+    {
+        GW::Hook::EnterHook();
+        if (speed_up_particles && !cloud->obstacle_count) {
+            MoveParticles(cloud, first, elapsed, min, max);
+        }
+        else {
+            MoveParticles_Ret(cloud, edx, first, elapsed, frame, min, max);
+        }
+        GW::Hook::LeaveHook();
+    }
+
+    bool MovesParticlesLikeTheGame(const MoveParticles_pt original)
+    {
+        constexpr Particle start[4] = {{{1234.5f, -87.25f, 3.125f}, {10.3f, -4.7f, -120.9f}, {.3f, .1f, -9.8f}, 0.f, .2f, 5.f, 0.f},
+                                       {{-5000.75f, .3f, 999.9f}, {-33.1f, 0.f, -55.5f}, {0.f, 2.2f, -1.7f}, 0.f, 4.999f, 5.f, 0.f},
+                                       {{.001f, 2048.6f, -7.f}, {1.5f, 2.5f, -3.5f}, {-.25f, .75f, -40.f}, 0.f, 1.f, 9.f, 0.f},
+                                       {{77.7f, -66.6f, 55.5f}, {-.1f, .2f, -.3f}, {100.1f, -200.2f, 300.3f}, 0.f, 2.f, 3.f, 0.f}};
+        Particle expected[4], actual[4];
+        float expected_bounds[6]{}, actual_bounds[6]{};
+        Cloud cloud{};
+        cloud.drag = .37f;
+        cloud.particle_count = 4;
+        cloud.particles = expected;
+        memcpy(expected, start, sizeof(start));
+        original(&cloud, nullptr, 0, .0167f, nullptr, expected_bounds, expected_bounds + 3);
+        const auto expected_count = cloud.particle_count;
+        cloud.particle_count = 4;
+        cloud.particles = actual;
+        memcpy(actual, start, sizeof(start));
+        MoveParticles(&cloud, 0, .0167f, actual_bounds, actual_bounds + 3);
+        return cloud.particle_count == expected_count && memcmp(expected, actual, sizeof(expected)) == 0 && memcmp(expected_bounds, actual_bounds, sizeof(expected_bounds)) == 0;
+    }
+
+    constexpr uint32_t kSortParticles = kSortByNearestVertex | kSortByVertexSum | kSortByFarthestVertex;
+
+    typedef void(__fastcall* DrawCloud_pt)(Cloud* cloud, void* edx, uint32_t vertex_count, void* vertices, uint32_t fvf, uint32_t index_count, void* indices, const float* view, const float* camera, uint32_t* out, uint32_t flags);
+    DrawCloud_pt DrawCloud_Func = nullptr, DrawCloud_Ret = nullptr;
+
+    void SortParticles(const Cloud* cloud, const float* view, const float* camera)
+    {
+        struct Key {
+            float depth;
+            uint32_t index;
+            bool operator<(const Key& other) const { return depth != other.depth ? depth > other.depth : index < other.index; }
+        };
+        static std::vector<Key> keys;
+        static std::vector<Particle> sorted;
+        const float a = camera[8], b = camera[9], c = camera[10];
+        const float x = view[0] * a + view[4] * b + view[8] * c;
+        const float y = view[1] * a + view[5] * b + view[9] * c;
+        const float z = view[2] * a + view[6] * b + view[10] * c;
+        const auto particles = cloud->particles;
+        keys.resize(cloud->particle_count);
+        for (uint32_t i = 0; i < cloud->particle_count; ++i) {
+            const auto position = particles[i].position;
+            keys[i] = {position[0] * x + position[1] * y + position[2] * z, i};
+        }
+        if (std::is_sorted(keys.begin(), keys.end())) return;
+        std::sort(keys.begin(), keys.end());
+        sorted.resize(keys.size());
+        for (size_t i = 0; i < keys.size(); ++i) {
+            sorted[i] = particles[keys[i].index];
+        }
+        memcpy(particles, sorted.data(), sorted.size() * sizeof(Particle));
+    }
+
+    void __fastcall OnDrawCloud(Cloud* cloud, void* edx, const uint32_t vertex_count, void* vertices, const uint32_t fvf, const uint32_t index_count, void* indices, const float* view, const float* camera, uint32_t* out, uint32_t flags)
+    {
+        GW::Hook::EnterHook();
+        if (speed_up_particles && flags & kSortParticles && cloud->particle_count > 1) {
+            SortParticles(cloud, view, camera);
+            flags &= ~kSortParticles;
+        }
+        DrawCloud_Ret(cloud, edx, vertex_count, vertices, fvf, index_count, indices, view, camera, out, flags);
+        GW::Hook::LeaveHook();
+    }
+
     uint32_t ComputeCRC32(uint32_t crc_init, const void* data, uint32_t bytes) {
         GW::Hook::EnterHook();
         const uint32_t result = crc32_process(~crc_init, data, bytes);
@@ -450,7 +593,24 @@ void CodeOptimiserModule::CreateHooks()
         GW::Hook::CreateHook((void**)&BlendRotation_Func, OnBlendRotation, (void**)&BlendRotation_Ret);
     }
 
+    DrawCloud_Func = (DrawCloud_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("GrCloud.cpp", "vertexFvf == CloudVertex::Fvf", 0, 0), 0x100);
+    if (DrawCloud_Func) {
+        GW::Hook::CreateHook((void**)&DrawCloud_Func, OnDrawCloud, (void**)&DrawCloud_Ret);
+    }
+
+    // The movement loop has no assertion of its own; these bytes add the elapsed time to a particle's age.
+    const auto particle_age = GW::Scanner::Find("\xd9\x41\x14\xd8\xc2", "xxxxx");
+    if (particle_age) {
+        const auto start = (MoveParticles_pt)GW::Scanner::ToFunctionStart(particle_age, 0x100);
+        if (start && MovesParticlesLikeTheGame(start)) MoveParticles_Func = start;
+    }
+    if (MoveParticles_Func) {
+        GW::Hook::CreateHook((void**)&MoveParticles_Func, OnMoveParticles, (void**)&MoveParticles_Ret);
+    }
+
     ParallelAnimation::CreateHooks();
+    SCAN_ASSERT(DrawCloud_Func);
+    SCAN_ASSERT(MoveParticles_Func);
     SCAN_ASSERT(SkinVertices_Func);
     SCAN_ASSERT(BlendRotation_Func);
     SCAN_ASSERT(reciprocal_table);
@@ -465,6 +625,9 @@ void CodeOptimiserModule::Initialize() {
     SettingsRegistry::RegisterField(this, "parallel_animation", &animate_on_other_cores);
     SettingsRegistry::RegisterField(this, "sse_skinning", &skin_in_sse);
     SettingsRegistry::RegisterField(this, "sse_rotation_blend", &blend_rotations_in_sse);
+    SettingsRegistry::RegisterField(this, "fast_particles", &speed_up_particles);
+    if (DrawCloud_Func) GW::Hook::EnableHooks(DrawCloud_Func);
+    if (MoveParticles_Func) GW::Hook::EnableHooks(MoveParticles_Func);
     if (ComputeCRC32_func) GW::Hook::EnableHooks(ComputeCRC32_func);
     if (SortTriangles_Func) GW::Hook::EnableHooks(SortTriangles_Func);
     if (BoundSpheres_Func) GW::Hook::EnableHooks(BoundSpheres_Func);
@@ -476,6 +639,8 @@ void CodeOptimiserModule::Initialize() {
 
 void CodeOptimiserModule::SignalTerminate() {
     GW::Hook::RemoveHook(ComputeCRC32_func);
+    GW::Hook::RemoveHook(DrawCloud_Func);
+    GW::Hook::RemoveHook(MoveParticles_Func);
     GW::Hook::RemoveHook(SortTriangles_Func);
     GW::Hook::RemoveHook(BoundSpheres_Func);
     GW::Hook::RemoveHook(RelaxCloth_Func);
@@ -494,4 +659,5 @@ void CodeOptimiserModule::DrawSettingsInternal()
     ImGui::CheckboxWithHelp("Animate models on other processor cores", &animate_on_other_cores, "Reads the next frame's animation keys on up to three spare cores, with the same result as the game. Needs a processor with four or more threads.");
     ImGui::CheckboxWithHelp("Faster character skinning", &skin_in_sse, "Poses the vertices of detailed characters with the processor's vector instructions, with the same result as the game.");
     ImGui::CheckboxWithHelp("Faster animation blending", &blend_rotations_in_sse, "Blends bone rotations between animation frames with vector instructions, with the same result as the game.");
+    ImGui::CheckboxWithHelp("Faster snow and other particle effects", &speed_up_particles, "Moves and depth-sorts particles with less processor work. Looks the same.");
 }
