@@ -39,6 +39,7 @@ GWToolbox++ adds a wide variety of chat commands that you trigger by typing them
 - `/saveprefs` / `/loadprefs`: Save or restore your Guild Wars in-game preferences to/from disk.
 - `/spawnblockeditems`: Re-spawn any item drops that Toolbox previously suppressed by your drop filter, so you can pick them up.
 - `/resignlog [pending]`: Print the resign status of every player in your party. With `pending` (or `notresigned`), only list players who haven't resigned yet.
+- `/wiki [page]`: Open a page on the official Guild Wars wiki, or its home page if no page is given.
 - `/scwiki [search terms]`: Open the Speed Clear Wiki in your browser. Optional search terms run a wiki search instead of opening the home page.
 - `/hom [player_name|me]`: Open a player's Hall of Monuments page in your browser. With no argument it uses your current target; `/hom me` uses yourself.
 - `/observer:reset`: Reset all data collected by the [Observer Mode](/docs/info/) module in the current instance.
