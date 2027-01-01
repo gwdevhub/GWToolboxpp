@@ -18,6 +18,8 @@ namespace {
     using namespace EnvironmentAndLighting;
 
     constexpr auto kNullColor = static_cast<D3DFORMAT>(MAKEFOURCC('N', 'U', 'L', 'L'));
+    // Half the memory of INTZ, and every shadow bias is many 16-bit depth steps wide. NVIDIA's Windows driver lacks it.
+    constexpr auto kSmallDepthFormat = static_cast<D3DFORMAT>(MAKEFOURCC('D', 'F', '1', '6'));
     constexpr float kSceneCameraReach = 3000.f;
     constexpr UINT kCharacterSize = 2048;
     constexpr float kLightDepth = 4000.f;
@@ -221,16 +223,21 @@ namespace {
         }
     }
 
-    IDirect3DSurface9* CreateColorTarget(IDirect3DDevice9* device, const UINT width, const UINT height)
+    bool Supports(IDirect3DDevice9* device, const DWORD usage, const D3DRESOURCETYPE type, const D3DFORMAT format)
     {
-        IDirect3DSurface9* surface = nullptr;
         IDirect3D9* d3d = nullptr;
         D3DDEVICE_CREATION_PARAMETERS creation{};
         D3DDISPLAYMODE mode{};
-        const auto null_supported = SUCCEEDED(device->GetDirect3D(&d3d)) && SUCCEEDED(device->GetCreationParameters(&creation)) && SUCCEEDED(device->GetDisplayMode(0, &mode)) &&
-                                    SUCCEEDED(d3d->CheckDeviceFormat(creation.AdapterOrdinal, creation.DeviceType, mode.Format, D3DUSAGE_RENDERTARGET, D3DRTYPE_SURFACE, kNullColor));
+        const auto supported = SUCCEEDED(device->GetDirect3D(&d3d)) && SUCCEEDED(device->GetCreationParameters(&creation)) && SUCCEEDED(device->GetDisplayMode(0, &mode)) &&
+                               SUCCEEDED(d3d->CheckDeviceFormat(creation.AdapterOrdinal, creation.DeviceType, mode.Format, usage, type, format));
         ReleaseObject(d3d);
-        if (null_supported && SUCCEEDED(device->CreateRenderTarget(width, height, kNullColor, D3DMULTISAMPLE_NONE, 0, FALSE, &surface, nullptr))) return surface;
+        return supported;
+    }
+
+    IDirect3DSurface9* CreateColorTarget(IDirect3DDevice9* device, const UINT width, const UINT height)
+    {
+        IDirect3DSurface9* surface = nullptr;
+        if (Supports(device, D3DUSAGE_RENDERTARGET, D3DRTYPE_SURFACE, kNullColor) && SUCCEEDED(device->CreateRenderTarget(width, height, kNullColor, D3DMULTISAMPLE_NONE, 0, FALSE, &surface, nullptr))) return surface;
         if (EventLog.Check(device->CreateRenderTarget(width, height, D3DFMT_R5G6B5, D3DMULTISAMPLE_NONE, 0, FALSE, &surface, nullptr), "a %ux%u shadow colour target", width, height)) return surface;
         return nullptr;
     }
@@ -238,7 +245,8 @@ namespace {
     bool CreateMap(IDirect3DDevice9* device, const UINT width, const UINT height, ShadowMap* map)
     {
         const auto previous_width = map->width, previous_height = map->height;
-        if (!map->Create(device, width, height, D3DUSAGE_DEPTHSTENCIL, kReadableDepthFormat)) return false;
+        const auto format = Supports(device, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE, kSmallDepthFormat) ? kSmallDepthFormat : kReadableDepthFormat;
+        if (!map->Create(device, width, height, D3DUSAGE_DEPTHSTENCIL, format)) return false;
         if (map->width != previous_width || map->height != previous_height) ReleaseObject(map->color);
         if (map->color) return true;
         map->color = CreateColorTarget(device, width, height);

@@ -8,6 +8,7 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.37
+* [Perf] [Environment and Lighting](/docs/environment_and_lighting/): shadows take half as much graphics memory where the driver allows it, which NVIDIA's Windows driver does not.
 * [Fix] [Environment and Lighting](/docs/environment_and_lighting/): falling snow and other see-through effects are no longer darkened by the shadow of whatever is behind them.
 * [Perf] A higher frame rate in snow and other heavy particle effects.
 * [Perf] A higher frame rate from cheaper per-frame mouse, keyboard and screen scaling checks, most noticeably under Wine.
