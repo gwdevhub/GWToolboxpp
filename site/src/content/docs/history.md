@@ -8,6 +8,8 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.37
+* [New] [Splits](/docs/splits/): a speedrun timer that splits automatically on missions, vanquishes, titles, quests, dungeons, elite areas and more, with personal best comparisons, run history and LiveSplit support.
+* [New] Chat command: `/wiki [page]` opens a page on the official Guild Wars wiki.
 * [Perf] The Toolbox interface takes far less time to draw each frame, measured with DXVK under Wine.
 * [Perf] [Environment and Lighting](/docs/environment_and_lighting/): character shadows cost much less in crowded places.
 * [Perf] Less processor time spent moving capes and other cloth, which helps in crowded places.
