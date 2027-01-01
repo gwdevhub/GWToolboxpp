@@ -155,6 +155,7 @@ public:
 
     };
 
+    void CreateHooks() override;
     void Initialize() override;
     void Terminate() override;
     void LoadSettings(SettingsDoc& doc, ToolboxIni* legacy) override;

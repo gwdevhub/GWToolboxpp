@@ -103,14 +103,18 @@ std::wstring ItemDescriptionHandler::GetItemEncNameWithoutMods(const GW::Item* _
     }
     return out;
 }
-void ItemDescriptionHandler::Initialize()
+void ItemDescriptionHandler::CreateHooks()
 {
     GetItemDescription_Func = (GetItemDescriptionCallback)GW::Scanner::ToFunctionStart(GW::Scanner::Find("\x25\xfd\x00\x00\x00\x3c\xfd", "xxxxxxx"));
     if (GetItemDescription_Func) {
         GW::Hook::CreateHook((void**) & GetItemDescription_Func, OnGetItemDescription, (void**)&GetItemDescription_Ret);
-        GW::Hook::EnableHooks(GetItemDescription_Func);
     }
     SCAN_ASSERT(GetItemDescription_Func);
+}
+
+void ItemDescriptionHandler::Initialize()
+{
+    if (GetItemDescription_Func) GW::Hook::EnableHooks(GetItemDescription_Func);
 }
 
 void ItemDescriptionHandler::SignalTerminate()

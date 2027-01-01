@@ -75,6 +75,7 @@ public:
     static void RemovePlaySoundCallback(GW::HookEntry* hook_entry);
     static void BlockSoundForMs(const wchar_t* filename, clock_t ms);
 
+    void CreateHooks() override;
     void Initialize() override;
     void SignalTerminate() override;
     void Update(float) override;

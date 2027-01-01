@@ -20,6 +20,7 @@ public:
     const char* Description() const override { return "Optimises some internal GW functions to improve in-game performance"; }
     static uint32_t Crc32(const void* data, size_t bytes, uint32_t seed = 0);
 
+    void CreateHooks() override;
     void Initialize() override;
     void SignalTerminate() override;
 };

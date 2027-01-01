@@ -24,6 +24,7 @@ public:
         return w;
     }
 
+    void CreateHooks() override;
     void Initialize() override;
 
     void SignalTerminate() override;

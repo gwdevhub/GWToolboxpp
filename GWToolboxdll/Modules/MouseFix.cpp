@@ -168,10 +168,6 @@ namespace {
         if (gw_mouse_move) {
             return true;
         }
-        const auto hwnd = GW::MemoryMgr::GetGWWindowHandle();
-        if (!hwnd) {
-            return false;
-        }
         uintptr_t address = GW::Scanner::Find("\xc7\x45\xf0\x10\x00\x00\x00\xc7\x45\xf4\x02\x00\x00\x00", "xx?xxxxxx?xxxx", 0x15);
         SCAN_ASSERT(address);
         if(address && GW::Scanner::IsValidPtr(*(uintptr_t*)address)) {
@@ -183,7 +179,7 @@ namespace {
                 gw_mouse_move = (GwMouseMove*)(HasRegisteredTrackMouseEvent - 0x28);
             }
         }
-        mouse_look_event_id = 0x11; // AI thought it would be a good idea to scan for this...
+        mouse_look_event_id = 0x11;
         SetCursorPosCenter_Func = (SetCursorPosCenter_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("OsInput.cpp", "basis", 0, 0));
         SCAN_ASSERT(ProcessInput_Func);
         SCAN_ASSERT(SetCursorPosCenter_Func);
@@ -196,8 +192,6 @@ namespace {
         GWCA_INFO("[SCAN] SetCursorPosCenter_Func = %p", SetCursorPosCenter_Func);
         GWCA_INFO("[SCAN] mouse_look_event_id = 0x%02x", mouse_look_event_id);
 
-#ifdef _DEBUG
-#endif
         if (ProcessInput_Func && HasRegisteredTrackMouseEvent && gw_mouse_move && SetCursorPosCenter_Func && mouse_look_event_id) {
             GW::Hook::CreateHook((void**)&ProcessInput_Func, OnProcessInput, reinterpret_cast<void**>(&ProcessInput_Ret));
             GW::Hook::CreateHook((void**)&SetCursorPosCenter_Func, OnSetCursorPosCenter, reinterpret_cast<void**>(&SetCursorPosCenter_Ret));
@@ -455,18 +449,22 @@ namespace {
 
 } // namespace
 
+void MouseFix::CreateHooks()
+{
+    ChangeCursorIcon_Func = (ChangeCursorIcon_pt)GW::Scanner::ToFunctionStart(GW::Scanner::Find("\x80\x7e\x01\x80", "xxxx"));
+    if (ChangeCursorIcon_Func) {
+        GW::Hook::CreateHook((void**)&ChangeCursorIcon_Func, OnChangeCursorIcon, (void**)&ChangeCursorIcon_Ret);
+    }
+    SCAN_ASSERT(ChangeCursorIcon_Func);
+#if MOUSEFIX_ENABLE_CAMERA_FIX
+    CursorFixInitialise();
+#endif
+}
+
 void MouseFix::Initialize()
 {
     ToolboxModule::Initialize();
     SettingsRegistry::Register(this, settings);
-
-    ChangeCursorIcon_Func = (ChangeCursorIcon_pt)GW::Scanner::ToFunctionStart(GW::Scanner::Find("\x80\x7e\x01\x80", "xxxx"));
-    if (ChangeCursorIcon_Func) {
-        GW::Hook::CreateHook((void**)&ChangeCursorIcon_Func, OnChangeCursorIcon, (void**)&ChangeCursorIcon_Ret);
-        GW::Hook::EnableHooks(ChangeCursorIcon_Func);
-    }
-
-    SCAN_ASSERT(ChangeCursorIcon_Func);
 
 #if MOUSEFIX_ENABLE_CAMERA_FIX
     const GW::UI::UIMessage ui_messages[] = {
@@ -478,6 +476,7 @@ void MouseFix::Initialize()
         RegisterUIMessageCallback(&UIMessage_HookEntry, ui_message, OnUIMessage);
     }
 #endif // MOUSEFIX_ENABLE_CAMERA_FIX
+    if (ChangeCursorIcon_Func) GW::Hook::EnableHooks(ChangeCursorIcon_Func);
 }
 
 void MouseFix::LoadSettings(SettingsDoc& doc, ToolboxIni* legacy)

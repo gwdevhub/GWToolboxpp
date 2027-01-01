@@ -192,6 +192,17 @@ void Log::ScanFailed(const char* expr, const char* file, const unsigned line)
     unreported_scan_failures += "\n" + entry;
 }
 
+#ifdef _DEBUG
+std::string Log::GetScanFailures()
+{
+    std::string failures;
+    for (const auto& failure : seen_scan_failures) {
+        failures += failure + "\n";
+    }
+    return failures;
+}
+#endif
+
 void Log::ReportScanFailures()
 {
     if (!gwca_scan_failures_read) {
@@ -274,6 +285,13 @@ bool Log::InitializeGWCALog() {
     gwca_log_initialized = true;
     return true;
 }
+
+#ifdef _DEBUG
+void Log::CreateHooks()
+{
+    HookGWLogger();
+}
+#endif
 
 void Log::InitializeChat()
 {

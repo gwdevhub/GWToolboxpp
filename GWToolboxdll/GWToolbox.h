@@ -26,6 +26,7 @@ public:
     static bool ShouldDisableToolbox(GW::Constants::MapID = (GW::Constants::MapID)0);
 
     static HMODULE GetDLLModule();
+    static std::vector<ToolboxModule*> GetEveryModule();
     static DWORD __stdcall MainLoop(LPVOID module) noexcept;
 
     static void Draw(IDirect3DDevice9* device);

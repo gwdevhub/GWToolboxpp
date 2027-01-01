@@ -21,6 +21,7 @@ public:
         std::string own_player_name;
     };
 
+    void CreateHooks() override;
     void Initialize() override;
     void Update(float) override;
     void SignalTerminate() override;

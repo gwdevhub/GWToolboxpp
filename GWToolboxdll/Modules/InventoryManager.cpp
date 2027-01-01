@@ -1550,6 +1550,23 @@ namespace {
 
 } // namespace
 
+void InventoryManager::CreateHooks()
+{
+    AddItemRowToWindow_Func = reinterpret_cast<AddItemRowToWindow_pt>(GW::Scanner::Find(
+        "\x83\xc4\x04\x80\x78\x04\x06\x0f\x84\xd3\x00\x00\x00\x6a\x02\xff\x37", nullptr, -0x10));
+    SCAN_ASSERT(AddItemRowToWindow_Func);
+    if (AddItemRowToWindow_Func) {
+        GW::Hook::CreateHook((void**)&AddItemRowToWindow_Func, OnAddItemToWindow, reinterpret_cast<void**>(&RetAddItemRowToWindow));
+    }
+
+    UICallback_ChooseQuantityPopup_Func = (GW::UI::UIInteractionCallback)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("GmItemSplit.cpp", "inventorySlot", 0, 0));
+    if (UICallback_ChooseQuantityPopup_Func) {
+        GW::Hook::CreateHook((void**)&UICallback_ChooseQuantityPopup_Func, OnChooseQuantityPopupUIMessage, reinterpret_cast<void**>(&UICallback_ChooseQuantityPopup_Ret));
+    }
+
+    SCAN_ASSERT(UICallback_ChooseQuantityPopup_Func);
+}
+
 void InventoryManager::Initialize()
 {
     ToolboxUIElement::Initialize();
@@ -1576,25 +1593,9 @@ void InventoryManager::Initialize()
         RegisterUIMessageCallback(&OnPostUIMessage_HookEntry, message_id, OnPostUIMessage, 0x8000);
     }
 
-
     inventory_bags_window_position = GetWindowPosition(GW::UI::WindowID::WindowID_InventoryBags);
-
-    AddItemRowToWindow_Func = reinterpret_cast<AddItemRowToWindow_pt>(GW::Scanner::Find(
-        "\x83\xc4\x04\x80\x78\x04\x06\x0f\x84\xd3\x00\x00\x00\x6a\x02\xff\x37", nullptr, -0x10));
-    SCAN_ASSERT(AddItemRowToWindow_Func);
-    if (AddItemRowToWindow_Func) {
-        GW::Hook::CreateHook((void**)&AddItemRowToWindow_Func, OnAddItemToWindow, reinterpret_cast<void**>(&RetAddItemRowToWindow));
-        GW::Hook::EnableHooks(AddItemRowToWindow_Func);
-    }
-
-    UICallback_ChooseQuantityPopup_Func = (GW::UI::UIInteractionCallback)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("GmItemSplit.cpp", "inventorySlot", 0, 0));
-    if (UICallback_ChooseQuantityPopup_Func) {
-        GW::Hook::CreateHook((void**)&UICallback_ChooseQuantityPopup_Func, OnChooseQuantityPopupUIMessage, reinterpret_cast<void**>(&UICallback_ChooseQuantityPopup_Ret));
-        GW::Hook::EnableHooks(UICallback_ChooseQuantityPopup_Func);
-    }
-
-    SCAN_ASSERT(UICallback_ChooseQuantityPopup_Func);
-
+    if (AddItemRowToWindow_Func) GW::Hook::EnableHooks(AddItemRowToWindow_Func);
+    if (UICallback_ChooseQuantityPopup_Func) GW::Hook::EnableHooks(UICallback_ChooseQuantityPopup_Func);
 }
 
 void InventoryManager::Terminate()

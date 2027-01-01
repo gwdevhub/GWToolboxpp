@@ -1557,14 +1557,8 @@ bool PendingChatMessage::PrintMessage()
     return printed;
 };
 
-void GameSettings::Initialize()
+void GameSettings::CreateHooks()
 {
-    ToolboxModule::Initialize();
-    SettingsRegistry::Register(this, settings);
-    AgentAppearanceWindow::RegisterSettings(this);
-    SettingsRegistry::Describe(this, "automatically_flag_pet_to_fight_called_target", "Automatically lock heroes and pets onto your called target");
-    SettingsRegistry::Describe(this, "combine_overhead_numbers", "Combine floating numbers above character", combine_overhead_numbers_help);
-
     OnSkillTomeWindow_UIMessage_Func = (GW::UI::UIInteractionCallback)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("GmSkTome.cpp", "selection.skillId", 0, 0), 0xfff);
     SCAN_ASSERT(OnSkillTomeWindow_UIMessage_Func);
     Log::Log("[GameSettings] OnSkillTomeWindow_UIMessage_Func = %p\n", OnSkillTomeWindow_UIMessage_Func);
@@ -1581,29 +1575,32 @@ void GameSettings::Initialize()
     if (address) remove_skill_warmup_duration_patch.SetPatch(address, "\x90\x90", 2);
     Log::Log("[GameSettings] remove_skill_warmup_duration_patch = %p\n", remove_skill_warmup_duration_patch.GetAddress());
 
-    // Call our CreateCodedTextLabel function instead of default CreateCodedTextLabel for patching skill descriptions
     SetFrameSkillDescription_Func = (SetFrameSkillDescription_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("GmTipSkill.cpp", "No valid case for switch variable \'m_powerType\'", 0, 0));
     SCAN_ASSERT(SetFrameSkillDescription_Func);
 
     Log::Log("[GameSettings] SetFrameSkillDescription_Func = %p\n", SetFrameSkillDescription_Func);
-
-    GW::StoC::RegisterPostPacketCallback<GW::Packet::StoC::AgentUpdateAllegiance>(&PartyDefeated_Entry, &OnAgentAllegianceChanged);
-
     SCAN_ASSERT(remove_skill_warmup_duration_patch.IsValid());
     SCAN_ASSERT(gold_confirm_patch.IsValid());
-
     if (OnSkillTomeWindow_UIMessage_Func) {
         GW::Hook::CreateHook((void**)&OnSkillTomeWindow_UIMessage_Func, OnSkillTomeWindow_UIMessage, reinterpret_cast<void**>(&OnSkillTomeWindow_UIMessage_Ret));
-        GW::Hook::EnableHooks(OnSkillTomeWindow_UIMessage_Func);
     }
     if (SetFrameSkillDescription_Func) {
         GW::Hook::CreateHook((void**)&SetFrameSkillDescription_Func, OnSetFrameSkillDescription, reinterpret_cast<void**>(&SetFrameSkillDescription_Ret));
-        GW::Hook::EnableHooks(SetFrameSkillDescription_Func);
     }
     if (SkillList_UICallback_Func) {
         GW::Hook::CreateHook((void**)&SkillList_UICallback_Func, OnSkillList_UICallback, reinterpret_cast<void**>(&SkillList_UICallback_Ret));
-        GW::Hook::EnableHooks(SkillList_UICallback_Func);
     }
+}
+
+void GameSettings::Initialize()
+{
+    ToolboxModule::Initialize();
+    SettingsRegistry::Register(this, settings);
+    AgentAppearanceWindow::RegisterSettings(this);
+    SettingsRegistry::Describe(this, "automatically_flag_pet_to_fight_called_target", "Automatically lock heroes and pets onto your called target");
+    SettingsRegistry::Describe(this, "combine_overhead_numbers", "Combine floating numbers above character", combine_overhead_numbers_help);
+
+    GW::StoC::RegisterPostPacketCallback<GW::Packet::StoC::AgentUpdateAllegiance>(&PartyDefeated_Entry, &OnAgentAllegianceChanged);
 
     RegisterUIMessageCallback(&OnDialog_Entry, GW::UI::UIMessage::kSendLoadSkillTemplate, &OnPreLoadSkillBar);
     GW::StoC::RegisterPacketCallback(&OnDialog_Entry, GAME_SMSG_SKILL_UPDATE_SKILL_COUNT_1, OnUpdateSkillCount, -0x3000);
@@ -1699,7 +1696,6 @@ void GameSettings::Initialize()
         RegisterUIMessageCallback(&OnPostUIMessage_HookEntry, message_id, OnPostUIMessage, 0x8000);
     }
 
-
     GW::Chat::CreateCommand(&ChatCmd_HookEntry, L"reinvite", CmdReinvite);
 
     set_window_title_delay = TIMER_INIT();
@@ -1709,6 +1705,9 @@ void GameSettings::Initialize()
 #ifdef APRIL_FOOLS
     AF::ApplyPatchesIfItsTime();
 #endif
+    if (OnSkillTomeWindow_UIMessage_Func) GW::Hook::EnableHooks(OnSkillTomeWindow_UIMessage_Func);
+    if (SetFrameSkillDescription_Func) GW::Hook::EnableHooks(SetFrameSkillDescription_Func);
+    if (SkillList_UICallback_Func) GW::Hook::EnableHooks(SkillList_UICallback_Func);
 }
 
 

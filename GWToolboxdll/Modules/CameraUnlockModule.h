@@ -33,6 +33,7 @@ public:
         float rotation_speed_multiplier = 1.f;
     };
 
+    void CreateHooks() override;
     void Initialize() override;
 
     void Terminate() override;

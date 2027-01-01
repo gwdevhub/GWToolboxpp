@@ -1071,11 +1071,8 @@ void InfoWindow::SignalTerminate()
     visible = false;
 }
 
-void InfoWindow::Initialize()
+void InfoWindow::CreateHooks()
 {
-    ToolboxWindow::Initialize();
-    SettingsRegistry::Register(this, settings);
-
     validate_async_decode_str_address = GW::Scanner::ToFunctionStart(GW::Scanner::FindUseOfString("(codedString[0] & ~WORD_BIT_MORE) >= WORD_VALUE_BASE"));
     create_texture_address = GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("GrTex2d.cpp", "!(flags & GR_TEXTURE_TRANSFER_OWNERSHIP)", 0, 0));
     set_fps_limits_address = GW::Scanner::ToFunctionStart(GW::Scanner::Find("\x68\x40\x42\x0f\x00\xe8", "xxxxxx"));
@@ -1084,6 +1081,12 @@ void InfoWindow::Initialize()
     SCAN_ASSERT(create_texture_address);
     SCAN_ASSERT(set_fps_limits_address);
     SCAN_ASSERT(file_id_table_operand);
+}
+
+void InfoWindow::Initialize()
+{
+    ToolboxWindow::Initialize();
+    SettingsRegistry::Register(this, settings);
 
     ui_message_packets_recorded = CircularBuffer<UIMessagePacket>(512);
     event_message_packets_recorded = CircularBuffer<EventPacket>(512);

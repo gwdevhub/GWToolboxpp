@@ -614,12 +614,10 @@ bool GwDatModule::ReadDatFile(const wchar_t* file_name, std::vector<uint8_t>* by
     return file_id && ReadFile(file_id, *bytes_out, stream_id);
 }
 
-void GwDatModule::Initialize()
+void GwDatModule::CreateHooks()
 {
     using namespace Downloads;
-    ToolboxModule::Initialize();
     ItemDye::Initialize();
-    stopping.store(false, std::memory_order_release);
     const auto assertion = GW::Scanner::FindAssertion("DnApi.cpp", "count && DownloadIsEnabled()", 0, 0);
     const auto function = assertion ? GW::Scanner::ToFunctionStart(assertion) : 0;
     const auto guard = function ? GW::Scanner::FindInRange("\x83\x3d????\x00", "xx????x", 2, function, function + 0x30) : 0;
@@ -634,6 +632,13 @@ void GwDatModule::Initialize()
     SCAN_ASSERT(submit_files);
     if (!submit_files)
         Log::Log("[file-server] Client download submission unavailable; standalone downloads remain enabled");
+}
+
+void GwDatModule::Initialize()
+{
+    using namespace Downloads;
+    ToolboxModule::Initialize();
+    stopping.store(false, std::memory_order_release);
     {
         const auto lock = std::scoped_lock(mutex);
         accepting = true;

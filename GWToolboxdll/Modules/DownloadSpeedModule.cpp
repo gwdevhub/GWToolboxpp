@@ -10,10 +10,8 @@ namespace {
     GW::MemoryPatcher chunk_patches[4];
 }
 
-void DownloadSpeedModule::Initialize()
+void DownloadSpeedModule::CreateHooks()
 {
-    ToolboxModule::Initialize();
-
     const auto file_client_begin = GW::Scanner::FindAssertion("FcSrv.cpp", "dnsIndex < arrsize(s_dns2dc)", 0, 0);
     const auto file_client_end = GW::Scanner::FindAssertion("FcSrv.cpp", "s_currSrv != this", 0, 0);
     SCAN_ASSERT(file_client_begin);
@@ -46,7 +44,14 @@ void DownloadSpeedModule::Initialize()
     const uintptr_t operands[] = {foreground_default, background_default, minimum_comparison, minimum_assignment};
     for (size_t i = 0; i < _countof(chunk_patches); ++i) {
         chunk_patches[i].SetPatch(operands[i], reinterpret_cast<const char*>(&maximum_chunk_size), sizeof(maximum_chunk_size));
-        chunk_patches[i].TogglePatch(true);
+    }
+}
+
+void DownloadSpeedModule::Initialize()
+{
+    ToolboxModule::Initialize();
+    for (auto& patch : chunk_patches) {
+        if (patch.IsValid()) patch.TogglePatch(true);
     }
 }
 

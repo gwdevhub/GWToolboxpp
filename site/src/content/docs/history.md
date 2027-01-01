@@ -8,6 +8,10 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.37
+* [Perf] [Environment and Lighting](/docs/environment_and_lighting/): the effects cost far less frame rate, especially character shadows in crowded places.
+* [Fix] Settings no longer shows an empty "Fps Fix" section; its background frame limit is under Game Settings.
+* [Developers] Debug builds use `gwcad.dll` when it is already loaded, for example from a launcher mod list.
+* [Developers] `tools/runtime_test.py` checks every GWToolbox game scan against the latest Guild Wars client without starting the game.
 * [Developers] Scans for game code that fail, such as after a game update, are all listed in the log, and Debug builds then stop with an assert naming them.
 * [Perf] Character animation now uses spare processor cores, for a higher frame rate in crowded places.
 * [Perf] Less processor time spent animating and posing characters, which helps in crowded places.

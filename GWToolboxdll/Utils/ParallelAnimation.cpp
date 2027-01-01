@@ -281,11 +281,8 @@ namespace {
     }
 }
 
-void ParallelAnimation::Initialize()
+void ParallelAnimation::CreateHooks()
 {
-    const auto cores = std::thread::hardware_concurrency();
-    if (cores < 4) return;
-
     const auto assertion = GW::Scanner::FindAssertion("MdlAnim.cpp", "skel1&&skel2", 0, 0);
     if (assertion) Evaluate_Func = (Evaluate_pt)GW::Scanner::ToFunctionStart(assertion, 0x200);
 
@@ -300,16 +297,22 @@ void ParallelAnimation::Initialize()
     SCAN_ASSERT(Evaluate_Func);
     if (!(Evaluate_Func && sample_func[Rotation] && sample_func[Vector])) return;
 
+    GW::Hook::CreateHook((void**)&sample_func[Rotation], OnSampleRotation, (void**)&sample_ret[Rotation]);
+    GW::Hook::CreateHook((void**)&sample_func[Vector], OnSampleVector, (void**)&sample_ret[Vector]);
+    GW::Hook::CreateHook((void**)&Evaluate_Func, OnEvaluate, (void**)&Evaluate_Ret);
+}
+
+void ParallelAnimation::Initialize()
+{
+    const auto cores = std::thread::hardware_concurrency();
+    if (cores < 4 || !(Evaluate_Func && sample_func[Rotation] && sample_func[Vector])) return;
+
     jobs = std::make_unique<Job[]>(kMaxReads);
     reads.reserve(kMaxReads);
     previous_reads.reserve(kMaxReads);
     quit = false;
     for (auto i = 0u; i < std::min(cores - 2, 3u); ++i)
         workers.emplace_back(Work);
-
-    GW::Hook::CreateHook((void**)&sample_func[Rotation], OnSampleRotation, (void**)&sample_ret[Rotation]);
-    GW::Hook::CreateHook((void**)&sample_func[Vector], OnSampleVector, (void**)&sample_ret[Vector]);
-    GW::Hook::CreateHook((void**)&Evaluate_Func, OnEvaluate, (void**)&Evaluate_Ret);
     GW::Hook::EnableHooks(sample_func[Rotation]);
     GW::Hook::EnableHooks(sample_func[Vector]);
     GW::Hook::EnableHooks(Evaluate_Func);

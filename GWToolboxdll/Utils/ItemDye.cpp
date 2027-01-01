@@ -12,10 +12,10 @@ namespace {
 
     DyeColourFn GameDyeColour()
     {
-        static const DyeColourFn fn = reinterpret_cast<DyeColourFn>(GW::Scanner::ToFunctionStart(
+        static const DyeColourFn game_dye_colour_func = reinterpret_cast<DyeColourFn>(GW::Scanner::ToFunctionStart(
             GW::Scanner::FindAssertion("ConstItemColor.cpp", "packed != ITEM_COLOR_IDENTITY", 0, 0)));
-        SCAN_ASSERT(fn);
-        return fn;
+        SCAN_ASSERT(game_dye_colour_func);
+        return game_dye_colour_func;
     }
 
     // GW's draw parameters for the applied dye slots. nibbles packs the four dye slots, dye 1 lowest, as the game expects.

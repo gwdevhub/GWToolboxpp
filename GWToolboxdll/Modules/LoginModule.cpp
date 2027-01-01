@@ -57,16 +57,20 @@ void LoginModule::Update(float)
         pending_char_select = 0;
     }
 }
-void LoginModule::Initialize()
+void LoginModule::CreateHooks()
 {
-    ToolboxModule::Initialize();
-    RegisterUIMessageCallback(&UIMessage_HookEntry,GW::UI::UIMessage::kSetPreGameContext_Value1, OnPostUIMessage, 0x8000);
     GetStringParameter_Func = (GetStringParameter_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("Param.cpp", "string - PARAM_STRING_FIRST < (sizeof(s_strings) / sizeof((s_strings)[0]))", 0, 0));
     SCAN_ASSERT(GetStringParameter_Func);
     if (GetStringParameter_Func) {
         GW::Hook::CreateHook((void**)&GetStringParameter_Func, OnGetStringParameter, (void**)&GetStringParameter_Ret);
-        GW::Hook::EnableHooks(GetStringParameter_Func);
     }
+}
+
+void LoginModule::Initialize()
+{
+    ToolboxModule::Initialize();
+    RegisterUIMessageCallback(&UIMessage_HookEntry,GW::UI::UIMessage::kSetPreGameContext_Value1, OnPostUIMessage, 0x8000);
+    if (GetStringParameter_Func) GW::Hook::EnableHooks(GetStringParameter_Func);
 }
 
 void LoginModule::Terminate()

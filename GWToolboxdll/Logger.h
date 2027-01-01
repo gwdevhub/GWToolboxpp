@@ -54,4 +54,8 @@ namespace Log {
     void ScanFailed(const char* expr, const char* file, unsigned line);
     // Logs any scans that failed since the last call; Debug builds then assert with the whole list.
     void ReportScanFailures();
+#ifdef _DEBUG
+    std::string GetScanFailures();
+    void CreateHooks();
+#endif
 }

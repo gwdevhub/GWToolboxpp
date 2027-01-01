@@ -15,6 +15,7 @@ public:
     [[nodiscard]] const char* Name() const override { return "Crash Handler"; }
     bool HasSettings() override { return false; }
 
+    void CreateHooks() override;
     void Initialize() override;
 
     void Terminate() override;

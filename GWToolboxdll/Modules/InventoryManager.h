@@ -87,6 +87,7 @@ public:
     };
 
     void Draw(IDirect3DDevice9* device) override;
+    void CreateHooks() override;
     void Initialize() override;
     void Terminate() override;
     void Update(float delta) override;

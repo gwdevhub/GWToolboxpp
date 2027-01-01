@@ -1482,6 +1482,15 @@ void TextToSpeechModule::Update(float delta)
     }
 }
 
+void TextToSpeechModule::CreateHooks()
+{
+    OnAgentSpeechBubble_UICallback_Func = (GW::UI::UIInteractionCallback)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("AtMonolog.cpp", "msg.createParam", 0, 0), 0xfff);
+    if (OnAgentSpeechBubble_UICallback_Func) {
+        GW::Hook::CreateHook((void**)&OnAgentSpeechBubble_UICallback_Func, OnAgentSpeechBubble_UICallback, (void**)&OnAgentSpeechBubble_UICallback_Ret);
+    }
+    SCAN_ASSERT(OnAgentSpeechBubble_UICallback_Func);
+}
+
 void TextToSpeechModule::Initialize()
 {
     ToolboxModule::Initialize();
@@ -1769,13 +1778,7 @@ void TextToSpeechModule::Initialize()
     }
     AudioSettings::RegisterPlaySoundCallback(&UIMessage_HookEntry, OnPlaySound);
     GW::UI::RegisterFrameUIMessageCallback(&FrameUIMessage_HookEntry, GW::UI::UIMessage::kDestroyFrame, OnDialogFrameDestroyed);
-
-    OnAgentSpeechBubble_UICallback_Func = (GW::UI::UIInteractionCallback)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("AtMonolog.cpp", "msg.createParam", 0, 0), 0xfff);
-    if (OnAgentSpeechBubble_UICallback_Func) {
-        GW::Hook::CreateHook((void**)&OnAgentSpeechBubble_UICallback_Func, OnAgentSpeechBubble_UICallback, (void**)&OnAgentSpeechBubble_UICallback_Ret);
-        GW::Hook::EnableHooks(OnAgentSpeechBubble_UICallback_Func);
-    }
-    SCAN_ASSERT(OnAgentSpeechBubble_UICallback_Func);
+    if (OnAgentSpeechBubble_UICallback_Func) GW::Hook::EnableHooks(OnAgentSpeechBubble_UICallback_Func);
 }
 
 void TextToSpeechModule::Terminate()

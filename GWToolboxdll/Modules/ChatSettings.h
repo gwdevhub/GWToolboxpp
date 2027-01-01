@@ -90,6 +90,7 @@ public:
         Colors::SettingColor timestamps_color = Colors::RGB(0xc0, 0xc0, 0xbf);
     };
 
+    void CreateHooks() override;
     void Initialize() override;
     void Terminate() override;
     void Update(float) override;

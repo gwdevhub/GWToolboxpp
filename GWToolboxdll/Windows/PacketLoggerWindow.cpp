@@ -801,12 +801,16 @@ void PacketLoggerWindow::Draw(IDirect3DDevice9*)
     return ImGui::End();
 }
 
+void PacketLoggerWindow::CreateHooks()
+{
+    stoc_handler_operand = GW::Scanner::Find("\x75\x04\x33\xC0\x5D\xC3\x8B\x41\x08\xA8\x01\x75", "xxxxxxxxxxxx", -6);
+    SCAN_ASSERT(stoc_handler_operand);
+}
+
 void PacketLoggerWindow::Initialize()
 {
     ToolboxWindow::Initialize();
     SettingsRegistry::Register(this, settings);
-    stoc_handler_operand = GW::Scanner::Find("\x75\x04\x33\xC0\x5D\xC3\x8B\x41\x08\xA8\x01\x75", "xxxxxxxxxxxx", -6);
-    SCAN_ASSERT(stoc_handler_operand);
     GW::GameThread::Enqueue([] {
         InitStoC();
         },true);

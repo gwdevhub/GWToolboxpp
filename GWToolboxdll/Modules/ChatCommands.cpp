@@ -598,13 +598,12 @@ namespace {
 
         uint32_t* values = nullptr;
         const auto available = GetPreferenceOptions(pref, &values);
-        wchar_t available_vals_buffer[120];
-        uint32_t offset = 0;
-        offset += swprintf(&available_vals_buffer[offset], offset - _countof(available_vals_buffer), L"Available values for %ls: ", argv[1]);
+        auto available_values = std::format(L"Available values for {}: ", argv[1]);
         for (size_t i = 0; i < available; i++) {
-            offset += swprintf(&available_vals_buffer[offset], offset - _countof(available_vals_buffer), i > 0 ? L", %d" : L"%d", values[i]);
+            if (i > 0) available_values += L", ";
+            available_values += std::to_wstring(static_cast<int>(values[i]));
         }
-        Log::InfoW(available_vals_buffer);
+        Log::InfoW(L"%ls", available_values.c_str());
     }
 
     // ReSharper disable once CppParameterMayBeConst

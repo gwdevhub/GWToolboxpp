@@ -16,5 +16,6 @@ public:
 
     bool HasSettings() override { return false; }
 
+    void CreateHooks() override;
     void Initialize() override;
 };

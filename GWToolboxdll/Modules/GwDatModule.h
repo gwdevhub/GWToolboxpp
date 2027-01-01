@@ -27,6 +27,7 @@ public:
 
     const char* Name() const override { return "GW Dat Module"; };
     bool HasSettings() override { return false; }
+    void CreateHooks() override;
     void Initialize() override;
     void Update(float) override;
     void SignalTerminate() override;

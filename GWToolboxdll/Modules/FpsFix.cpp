@@ -51,22 +51,25 @@ namespace {
         });
     }
 }
-void FpsFix::Initialize() {
-    ToolboxModule::Initialize();
-
+void FpsFix::CreateHooks()
+{
     SetFrameLimit_Func = (SetFrameLimit_pt)GW::Scanner::ToFunctionStart(GW::Scanner::Find("\x6a\x00\x68\x40\x42\x0f\x00\xe8", "xxxxxxxx", 0));
     if (SetFrameLimit_Func) {
         GW::Hook::CreateHook((void**)&SetFrameLimit_Func, OnSetFrameLimit, (void**)&SetFrameLimit_Ret);
-        GW::Hook::EnableHooks(SetFrameLimit_Func);
     }
     ApplyFrameLimit_Func = (ApplyFrameLimit_pt)GW::Scanner::Find("\x55\x8b\xec\x56\x8b\x75\x08\x85\xf6\x75\x05\xbe\x90\x01\x00\x00", "xxxxxxxxxxxxxxxx", 0);
     if (ApplyFrameLimit_Func) {
         GW::Hook::CreateHook((void**)&ApplyFrameLimit_Func, OnApplyFrameLimit, (void**)&ApplyFrameLimit_Ret);
-        GW::Hook::EnableHooks(ApplyFrameLimit_Func);
-        ReapplyFrameLimit();
     }
     SCAN_ASSERT(SetFrameLimit_Func);
     SCAN_ASSERT(ApplyFrameLimit_Func);
+}
+
+void FpsFix::Initialize() {
+    ToolboxModule::Initialize();
+    if (SetFrameLimit_Func) GW::Hook::EnableHooks(SetFrameLimit_Func);
+    if (ApplyFrameLimit_Func) GW::Hook::EnableHooks(ApplyFrameLimit_Func);
+    if (ApplyFrameLimit_Func) ReapplyFrameLimit();
 }
 void FpsFix::Terminate()
 {

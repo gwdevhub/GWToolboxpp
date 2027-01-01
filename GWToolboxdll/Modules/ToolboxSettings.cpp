@@ -275,6 +275,20 @@ namespace {
     };
 
     bool modules_sorted = false;
+
+    std::vector<ToolboxModule*> AlwaysEnabledModules()
+    {
+        return {
+#ifdef _DEBUG
+            &PacketLoggerWindow::Instance(),
+            &StringDecoderWindow::Instance(),
+            &DoorMonitorWindow::Instance(),
+            &SkillListingWindow::Instance(),
+#endif
+            &VendorFix::Instance(),
+            &AudioSettings::Instance(),
+        };
+    }
 } // namespace
 
 void ToolboxSettings::LoadModules(ToolboxIni* ini)
@@ -289,22 +303,22 @@ void ToolboxSettings::LoadModules(ToolboxIni* ini)
 
     inifile = ini;
 
-#ifdef _DEBUG
-#if 0
-    GWToolbox::ToggleModule(PartySearchWindow::Instance());
-    GWToolbox::ToggleModule(GWFileRequester::Instance());
-#endif
-    GWToolbox::ToggleModule(PacketLoggerWindow::Instance());
-    GWToolbox::ToggleModule(StringDecoderWindow::Instance());
-    GWToolbox::ToggleModule(DoorMonitorWindow::Instance());
-    GWToolbox::ToggleModule(SkillListingWindow::Instance());
-#endif
-    GWToolbox::ToggleModule(VendorFix::Instance());
-    GWToolbox::ToggleModule(AudioSettings::Instance());
+    for (const auto module : AlwaysEnabledModules()) {
+        GWToolbox::ToggleModule(*module);
+    }
 
     for (const auto& m : optional_modules) {
         GWToolbox::ToggleModule(*m.toolbox_module, m.enabled);
     }
+}
+
+std::vector<ToolboxModule*> ToolboxSettings::GetAllModules()
+{
+    auto modules = AlwaysEnabledModules();
+    for (const auto& m : optional_modules) {
+        modules.push_back(m.toolbox_module);
+    }
+    return modules;
 }
 
 const std::vector<std::pair<const char*, const char*>>& ToolboxSettings::GetOptionalModuleToggles()

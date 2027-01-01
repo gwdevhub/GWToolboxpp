@@ -333,13 +333,17 @@ namespace {
     }
 }
 
+void HotkeysWindow::CreateHooks()
+{
+    GetActionLabel_Func = reinterpret_cast<GetActionLabel_pt>(GW::Scanner::Find("\x83\xfe\x5b\x74\x27\x83\xfe\x5c\x74\x22\x83\xfe\x5d\x74\x1d", "xxxxxxxxxxxxxxx", -0x7));
+    SCAN_ASSERT(GetActionLabel_Func);
+    GWCA_INFO("[SCAN] GetActionLabel_Func = %p\n", reinterpret_cast<void*>(GetActionLabel_Func));
+}
+
 void HotkeysWindow::Initialize()
 {
     ToolboxWindow::Initialize();
     SettingsRegistry::Register(this, settings);
-    GetActionLabel_Func = reinterpret_cast<GetActionLabel_pt>(GW::Scanner::Find("\x83\xfe\x5b\x74\x27\x83\xfe\x5c\x74\x22\x83\xfe\x5d\x74\x1d", "xxxxxxxxxxxxxxx", -0x7));
-    SCAN_ASSERT(GetActionLabel_Func);
-    GWCA_INFO("[SCAN] GetActionLabel_Func = %p\n", reinterpret_cast<void*>(GetActionLabel_Func));
     clickerTimer = TIMER_INIT();
     dropCoinsTimer = TIMER_INIT();
 }

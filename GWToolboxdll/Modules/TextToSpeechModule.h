@@ -32,6 +32,7 @@ public:
         bool play_tts_in_outposts = true;
     };
 
+    void CreateHooks() override;
     void Initialize() override;
     void Terminate() override;
     void Update(float) override;

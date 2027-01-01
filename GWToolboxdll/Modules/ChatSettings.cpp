@@ -451,6 +451,27 @@ namespace {
     }
 }
 
+void ChatSettings::CreateHooks()
+{
+    ColorHexOrLabelToColor_Func = (ColorHexOrLabelToColor_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("CtlTextMl.cpp", "value", 0, 0));
+    SCAN_ASSERT(ColorHexOrLabelToColor_Func);
+    if (ColorHexOrLabelToColor_Func) {
+        GW::Hook::CreateHook((void**)&ColorHexOrLabelToColor_Func, OnColorHexOrLabelToColor, (void**)&ColorHexOrLabelToColor_Ret);
+    }
+
+    ChatLogLine_UICallback_Func = (GW::UI::UIInteractionCallback)GW::Scanner::ToFunctionStart(GW::Scanner::Find("\x75\x16\x68\x88\xe1\x00\x00", "xxxxxxx"),0xfff);
+    SCAN_ASSERT(ChatLogLine_UICallback_Func);
+    if (ChatLogLine_UICallback_Func) {
+        GW::Hook::CreateHook((void**)&ChatLogLine_UICallback_Func, OnChatLogLine_UICallback, (void**)&ChatLogLine_UICallback_Ret);
+    }
+
+    uintptr_t address = GW::Scanner::Find("\x74?\xc7??\xff\xff\xff\xff\xc7??\xff\xff\xff\xff", "x?x??xxxxx??xxxx", 1);
+    if (address) {
+        bypass_chat_codepage_limitation.SetPatch(address, "\x0", 1);
+    }
+    SCAN_ASSERT(bypass_chat_codepage_limitation.IsValid());
+}
+
 void ChatSettings::Initialize()
 {
     ToolboxModule::Initialize();
@@ -462,27 +483,8 @@ void ChatSettings::Initialize()
     for (const auto message_id : ui_messages) {
         RegisterUIMessageCallback(&OnUIMessage_Entry, message_id, OnUIMessage);
     }
-    ColorHexOrLabelToColor_Func = (ColorHexOrLabelToColor_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("CtlTextMl.cpp", "value", 0, 0));
-    SCAN_ASSERT(ColorHexOrLabelToColor_Func);
-    if (ColorHexOrLabelToColor_Func) {
-        GW::Hook::CreateHook((void**)&ColorHexOrLabelToColor_Func, OnColorHexOrLabelToColor, (void**)&ColorHexOrLabelToColor_Ret);
-        GW::Hook::EnableHooks(ColorHexOrLabelToColor_Func);
-    }
-    // b'\x75\x16\x68\x88\xe1\x00\x00'
-
-    ChatLogLine_UICallback_Func = (GW::UI::UIInteractionCallback)GW::Scanner::ToFunctionStart(GW::Scanner::Find("\x75\x16\x68\x88\xe1\x00\x00", "xxxxxxx"),0xfff);
-    SCAN_ASSERT(ChatLogLine_UICallback_Func);
-    if (ChatLogLine_UICallback_Func) {
-        GW::Hook::CreateHook((void**)&ChatLogLine_UICallback_Func, OnChatLogLine_UICallback, (void**)&ChatLogLine_UICallback_Ret);
-        GW::Hook::EnableHooks(ChatLogLine_UICallback_Func);
-    }
-
-
-    uintptr_t address = GW::Scanner::Find("\x74?\xc7??\xff\xff\xff\xff\xc7??\xff\xff\xff\xff", "x?x??xxxxx??xxxx", 1);
-    if (address) {
-        bypass_chat_codepage_limitation.SetPatch(address, "\x0", 1);
-    }
-    SCAN_ASSERT(bypass_chat_codepage_limitation.IsValid());
+    if (ColorHexOrLabelToColor_Func) GW::Hook::EnableHooks(ColorHexOrLabelToColor_Func);
+    if (ChatLogLine_UICallback_Func) GW::Hook::EnableHooks(ChatLogLine_UICallback_Func);
 }
 void ChatSettings::Terminate()
 {

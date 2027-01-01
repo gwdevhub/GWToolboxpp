@@ -1002,11 +1002,27 @@ void QuestModule::SaveSettings(SettingsDoc& doc)
     doc.SetStruct(Name(), settings);
 }
 
+void QuestModule::CreateHooks()
+{
+    if (QuestLogRow_UICallback_Func) return;
+    uintptr_t address = GW::Scanner::FindAssertion("UiCtlWebLink.cpp", "challengeId < CHALLENGES", 0, -0x7);
+    if (address) {
+        bypass_custom_quest_assertion_patch.SetPatch(address, "\xeb", 1);
+    }
+    QuestLogRow_UICallback_Func = (GW::UI::UIInteractionCallback)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("CtlFrameList.cpp", "selection", 0, 0), 0xfff);
+    if (QuestLogRow_UICallback_Func) {
+        GW::Hook::CreateHook((void**)&QuestLogRow_UICallback_Func, OnQuestLogRow_UICallback, (void**)&QuestLogRow_UICallback_Ret);
+    }
+    SCAN_ASSERT(QuestLogRow_UICallback_Func);
+    SCAN_ASSERT(bypass_custom_quest_assertion_patch.GetAddress());
+}
+
 void QuestModule::Initialize()
 {
     if (initialised) return;
     initialised = true;
     ToolboxModule::Initialize();
+    CreateHooks();
     SettingsRegistry::Register(this, settings);
     MinimapRenderer::RegisterRenderer(&quest_minimap_renderer);
     MissionMapWidget::AddOverlayCallback(&OnMissionMapQuestOverlay);
@@ -1015,11 +1031,6 @@ void QuestModule::Initialize()
     if (!world_route_token) world_route_token = GameWorldCompositor::RegisterDraw(&DrawQuestRoutesInWorld);
 
     memset(&custom_quest_marker, 0, sizeof(custom_quest_marker));
-    uintptr_t address = GW::Scanner::FindAssertion("UiCtlWebLink.cpp", "challengeId < CHALLENGES", 0, -0x7);
-    if (address) {
-        bypass_custom_quest_assertion_patch.SetPatch(address, "\xeb", 1);
-        bypass_custom_quest_assertion_patch.TogglePatch(true);
-    }
 
     constexpr GW::UI::UIMessage ui_messages[] = {GW::UI::UIMessage::kQuestDetailsChanged,      GW::UI::UIMessage::kQuestAdded,       GW::UI::UIMessage::kClientActiveQuestChanged,
                                                  GW::UI::UIMessage::kServerActiveQuestChanged, GW::UI::UIMessage::kMapLoaded,        GW::UI::UIMessage::kOnScreenMessage,
@@ -1029,16 +1040,8 @@ void QuestModule::Initialize()
         RegisterUIMessageCallback(&post_ui_message_entry, ui_message, OnPostUIMessage, 0x4000);
     }
     RefreshQuestPath(GW::QuestMgr::GetActiveQuestId());
-
-    QuestLogRow_UICallback_Func = (GW::UI::UIInteractionCallback)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("CtlFrameList.cpp", "selection", 0, 0), 0xfff);
-
-    if (QuestLogRow_UICallback_Func) {
-        GW::Hook::CreateHook((void**)&QuestLogRow_UICallback_Func, OnQuestLogRow_UICallback, (void**)&QuestLogRow_UICallback_Ret);
-        GW::Hook::EnableHooks(QuestLogRow_UICallback_Func);
-    }
-
-    SCAN_ASSERT(QuestLogRow_UICallback_Func);
-    SCAN_ASSERT(bypass_custom_quest_assertion_patch.GetAddress());
+    if (QuestLogRow_UICallback_Func) GW::Hook::EnableHooks(QuestLogRow_UICallback_Func);
+    if (bypass_custom_quest_assertion_patch.IsValid()) bypass_custom_quest_assertion_patch.TogglePatch(true);
 }
 
 bool QuestModule::SetActiveQuestId(GW::Constants::QuestID quest_id, bool notify_server)
@@ -1073,6 +1076,7 @@ void QuestModule::SignalTerminate()
     ClearCalculatedPaths();
     if (QuestLogRow_UICallback_Func) {
         GW::Hook::RemoveHook(QuestLogRow_UICallback_Func);
+        QuestLogRow_UICallback_Func = nullptr;
     }
     if (bypass_custom_quest_assertion_patch.IsValid()) bypass_custom_quest_assertion_patch.Reset();
 }

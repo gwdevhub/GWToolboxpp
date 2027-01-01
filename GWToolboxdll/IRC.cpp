@@ -32,6 +32,7 @@
 #pragma warning(disable: 5039)
 
 #include "IRC.h"
+#include <Utils/TextUtils.h>
 #ifdef WIN32
 #include <windows.h>
 #include <WS2tcpip.h>
@@ -755,12 +756,11 @@ int IRC::part(const char* channel) const
 
 int IRC::raw(const wchar_t* fmt, ...) const
 {
-    wchar_t buffer[600];
     va_list args;
     va_start(args, fmt);
-    _vsnwprintf(buffer, 599, fmt, args);
+    const auto message = TextUtils::VStrPrintfW(fmt, args);
     va_end(args);
-    return raw("%ls", buffer);
+    return raw("%ls", message.c_str());
 }
 
 int IRC::raw(const char* fmt, ...) const

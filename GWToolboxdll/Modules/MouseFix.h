@@ -30,6 +30,7 @@ public:
 
     void LoadSettings(SettingsDoc& doc, ToolboxIni* legacy) override;
     void SaveSettings(SettingsDoc& doc) override;
+    void CreateHooks() override;
     void Initialize() override;
     void Terminate() override;
     bool WndProc(UINT, WPARAM, LPARAM) override;

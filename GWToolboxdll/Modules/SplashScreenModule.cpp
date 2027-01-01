@@ -136,12 +136,17 @@ void SplashScreenModule::Initialize()
     ToolboxModule::Initialize();
     SettingsRegistry::RegisterField(this, "background_image", &background.path, "Path to the replacement splash background");
     SettingsRegistry::RegisterField(this, "foreground_image", &foreground.path, "Path to the replacement splash logo");
+    if (DnCtlImageCtor_Func) GW::Hook::EnableHooks(DnCtlImageCtor_Func);
 }
 
 void SplashScreenModule::LoadSettings(SettingsDoc& doc, ToolboxIni* legacy)
 {
     ToolboxModule::LoadSettings(doc, legacy);
     RefreshImages();
+}
+
+void SplashScreenModule::CreateHooks()
+{
     if (DnCtlImageCtor_Func) {
         return;
     }
@@ -155,8 +160,6 @@ void SplashScreenModule::LoadSettings(SettingsDoc& doc, ToolboxIni* legacy)
     }
     GW::Hook::CreateHook(reinterpret_cast<void**>(&DnCtlImageCtor_Func), OnDnCtlImageCtor,
                          reinterpret_cast<void**>(&DnCtlImageCtor_Ret));
-    GW::Hook::EnableHooks(DnCtlImageCtor_Func);
-    Log::Log("[SplashScreen] hooked splash image ctor @ 0x%p\n", (void*)DnCtlImageCtor_Func);
 }
 
 void SplashScreenModule::Terminate()

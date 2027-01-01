@@ -637,10 +637,8 @@ namespace {
     }
 }
 
-void GuildWarsSettingsModule::Initialize()
+void GuildWarsSettingsModule::CreateHooks()
 {
-    ToolboxModule::Initialize();
-    // NB: This address is fond twice, we only care about the first.
     uintptr_t address = GW::Scanner::FindAssertion("FrKey.cpp", "count == arrsize(s_remapTable)", 0, 0x13);
     if (address && GW::Scanner::IsValidPtr(*(uintptr_t*)address)) {
         key_mappings_array = *(uint32_t**)address;
@@ -648,6 +646,12 @@ void GuildWarsSettingsModule::Initialize()
     SCAN_ASSERT(key_mappings_array);
     GW::AccountMgr::GetAvailableChars();
     GW::AccountMgr::GetPortalAccountUuid();
+}
+
+void GuildWarsSettingsModule::Initialize()
+{
+    ToolboxModule::Initialize();
+    // NB: This address is fond twice, we only care about the first.
 
     GW::Chat::CreateCommand(&ChatCmd_HookEntry, L"saveprefs", CmdSave);
 

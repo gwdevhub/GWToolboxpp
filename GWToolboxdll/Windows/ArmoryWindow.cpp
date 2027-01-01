@@ -1461,9 +1461,8 @@ void ArmoryWindow::Draw(IDirect3DDevice9*)
     ImGui::End();
 }
 
-void ArmoryWindow::Initialize()
+void ArmoryWindow::CreateHooks()
 {
-    ToolboxWindow::Initialize();
     UpdateWeaponAnimation_Func = (UpdateWeaponAnimation_pt)GW::Scanner::ToFunctionStart(GW::Scanner::Find("\xc6\x86\xba\x01\x00\x00\x04", "xxxxxxx", 0), 0xfff);
     
     costume_data_ptr = (CostumeData*)GW::Scanner::Find("\xe5\x09\x00\x00\xf0\x09\x00\x00", "xxxxxxxx", -0xc, GW::ScannerSection::Section_RDATA);
@@ -1472,6 +1471,11 @@ void ArmoryWindow::Initialize()
     SCAN_ASSERT(UpdateWeaponAnimation_Func);
     SCAN_ASSERT(costume_data_ptr);
     SCAN_ASSERT(festival_hat_data_ptr);
+}
+
+void ArmoryWindow::Initialize()
+{
+    ToolboxWindow::Initialize();
 
     GW::Chat::CreateCommand(&ChatCmd_HookEntry, L"armory", CmdArmory);
 }

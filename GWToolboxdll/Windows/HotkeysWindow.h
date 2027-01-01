@@ -35,6 +35,7 @@ public:
         std::map<std::string, std::string> fields;
     };
 
+    void CreateHooks() override;
     void Initialize() override;
     void Terminate() override;
 

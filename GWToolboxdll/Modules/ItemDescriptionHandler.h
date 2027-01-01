@@ -19,6 +19,7 @@ public:
     [[nodiscard]] const char* Name() const override { return "Item Description Handler"; }
     [[nodiscard]] const char* Description() const override { return "Allows dynamic modification of inventory item descriptions"; }
 
+    void CreateHooks() override;
     void Initialize() override;
     void SignalTerminate() override;
 

@@ -17,6 +17,7 @@ public:
     [[nodiscard]] const char* Name() const override { return "Guild Wars Settings"; }
     [[nodiscard]] const char* Description() const override { return "Ability to save or load Guild Wars settings to a file on disk"; }
 
+    void CreateHooks() override;
     void Initialize() override;
     void Terminate() override;
     void DrawSettingsInternal() override;

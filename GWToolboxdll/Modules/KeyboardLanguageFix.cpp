@@ -4,15 +4,23 @@
 
 #include "KeyboardLanguageFix.h"
 
+namespace {
+    HKL* game_keyboard_layout = nullptr;
+}
+
+void KeyboardLanguageFix::CreateHooks()
+{
+    const auto keyboard_layout_operand = GW::Scanner::Find("\x81\xe6\xff\xff\xff\x7f\x85\xc0", "xxxxxxxx", -0x4);
+    game_keyboard_layout = keyboard_layout_operand ? *(HKL**)keyboard_layout_operand : nullptr;
+    SCAN_ASSERT(keyboard_layout_operand);
+}
+
 void KeyboardLanguageFix::Initialize()
 {
     ToolboxModule::Initialize();
 
     const auto en_us_keyboard_name = "00000409";
-
-    const auto keyboard_layout_operand = GW::Scanner::Find("\x81\xe6\xff\xff\xff\x7f\x85\xc0", "xxxxxxxx", -0x4);
-    HKL* address = keyboard_layout_operand ? *(HKL**)keyboard_layout_operand : nullptr;
-    SCAN_ASSERT(keyboard_layout_operand);
+    const auto address = game_keyboard_layout;
     if (!address) {
         Log::Error("Failed to find keyboard layout address");
         return;
@@ -43,7 +51,6 @@ void KeyboardLanguageFix::Initialize()
             return;
         }
     }
-    // Got this far; en-US isn't already installed, but we don't want Windows to add it as a new language, so keep with the current one.
     ActivateKeyboardLayout(current_keyboard_layout, 0);
     *address = current_keyboard_layout;
 }

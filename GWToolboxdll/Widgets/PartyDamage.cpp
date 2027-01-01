@@ -269,18 +269,18 @@ void PartyDamage::WriteDamageOf(size_t index, uint32_t rank)
     const bool has_healing = settings.show_healing && entry.healing > 0;
 
     if (has_healing && entry.damage > 0) {
-        swprintf_s(buffer, buffer_size, L"#%2d ~ %ls %ls ~ Dmg: %3.2f%% (%d) ~ Heal: %3.2f%% (%d)",
+        swprintf(buffer, buffer_size, L"#%2d ~ %ls %ls ~ Dmg: %3.2f%% (%d) ~ Heal: %3.2f%% (%d)",
             rank, prof_str.c_str(), entry.name.c_str(),
             GetPercentageOfTotal(entry.damage), entry.damage,
             GetPercentageOfTotalHealing(entry.healing), entry.healing);
     }
     else if (has_healing) {
-        swprintf_s(buffer, buffer_size, L"#%2d ~ %ls %ls ~ Heal: %3.2f%% (%d)",
+        swprintf(buffer, buffer_size, L"#%2d ~ %ls %ls ~ Heal: %3.2f%% (%d)",
             rank, prof_str.c_str(), entry.name.c_str(),
             GetPercentageOfTotalHealing(entry.healing), entry.healing);
     }
     else {
-        swprintf_s(buffer, buffer_size, L"#%2d ~ %ls %ls ~ Dmg: %3.2f%% (%d)",
+        swprintf(buffer, buffer_size, L"#%2d ~ %ls %ls ~ Dmg: %3.2f%% (%d)",
             rank, prof_str.c_str(), entry.name.c_str(),
             GetPercentageOfTotal(entry.damage), entry.damage);
     }

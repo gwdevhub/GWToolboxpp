@@ -79,6 +79,29 @@ namespace {
 
     bool profiling_enabled = false;
 
+    std::vector<ToolboxModule*> CoreModules()
+    {
+        return {
+            &CrashHandler::Instance(),
+            &Resources::Instance(),
+            &ToolboxTheme::Instance(),
+            &ItemDescriptionHandler::Instance(),
+            &ToolboxSettings::Instance(),
+            &MainWindow::Instance(),
+            &DialogModule::Instance(),
+            &GwDatModule::Instance(),
+            &Updater::Instance(),
+            &ChatCommands::Instance(),
+            &TransmoModule::Instance(),
+            &GameSettings::Instance(),
+            &ChatSettings::Instance(),
+            &InventoryManager::Instance(),
+            &HallOfMonumentsModule::Instance(),
+            &SettingsWindow::Instance(),
+            &AgentAppearanceWindow::Instance(),
+        };
+    }
+
     utf8::string GetImguiIniPath()
     {
         const auto path = Resources::GetSettingFile(L"interface.ini");
@@ -328,6 +351,18 @@ namespace {
     HMODULE LoadGWCADll(HMODULE resource_module)
     {
         if (gwcamodule) return gwcamodule;
+#ifdef _DEBUG
+        if (const auto debug_gwca = GetModuleHandleW(L"gwcad.dll")) {
+            wchar_t path[MAX_PATH]{};
+            GetModuleFileNameW(debug_gwca, path, MAX_PATH);
+            gwcamodule = GW::Runtime::LoadGWCA(path);
+            if (gwcamodule) {
+                Log::Log("[LoadGWCADll] using the already loaded %ls", path);
+                return gwcamodule;
+            }
+            Log::Log("[LoadGWCADll] %ls did not bind (%lu); using the embedded gwca.dll", path, GetLastError());
+        }
+#endif
         const auto gwca_dll_path = Resources::GetPath("gwca.dll");
         const auto dll_path_str = gwca_dll_path.wstring();
 
@@ -425,6 +460,7 @@ namespace {
         vec.push_back(&m);
         Log::Log("ToggleTBModule: Initializing %s...", m.Name());
         const auto init_timer = TIMER_INIT();
+        m.CreateHooks();
         m.Initialize();
         const auto initialize_ms = TIMER_DIFF(init_timer);
         const auto settings_timer = TIMER_INIT();
@@ -730,6 +766,13 @@ bool GWToolbox::ToggleModule(ToolboxModule& m, const bool enable)
     const bool added = ToggleTBModule(m, modules_enabled, enable);
     UpdateEnabledWidgetVectors(&m, added);
     return added;
+}
+
+std::vector<ToolboxModule*> GWToolbox::GetEveryModule()
+{
+    auto modules = CoreModules();
+    modules.append_range(ToolboxSettings::GetAllModules());
+    return modules;
 }
 
 HMODULE GWToolbox::GetDLLModule()
@@ -1239,24 +1282,9 @@ void GWToolbox::UpdateInitialising(float)
     const auto ini = OpenSettingsFile();
 
     Log::Log("Creating Modules\n");
-    ToggleModule(CrashHandler::Instance());
-    ToggleModule(Resources::Instance());
-    ToggleModule(ToolboxTheme::Instance());
-    ToggleModule(ItemDescriptionHandler::Instance());
-    ToggleModule(ToolboxSettings::Instance());
-    ToggleModule(MainWindow::Instance());
-    ToggleModule(DialogModule::Instance());
-
-    ToggleModule(GwDatModule::Instance());
-    ToggleModule(Updater::Instance());
-    ToggleModule(ChatCommands::Instance());
-    ToggleModule(TransmoModule::Instance());
-    ToggleModule(GameSettings::Instance());
-    ToggleModule(ChatSettings::Instance());
-    ToggleModule(InventoryManager::Instance());
-    ToggleModule(HallOfMonumentsModule::Instance());
-    ToggleModule(SettingsWindow::Instance());
-    ToggleModule(AgentAppearanceWindow::Instance());
+    for (const auto module : CoreModules()) {
+        ToggleModule(*module);
+    }
 
     ToolboxSettings::LoadModules(ini);
 

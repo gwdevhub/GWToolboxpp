@@ -119,6 +119,9 @@ BOOL WINAPI DllMain(_In_ const HMODULE hDllHandle, _In_ const DWORD reason, _In_
     switch (reason) {
         case DLL_PROCESS_ATTACH: {
             dllmodule = hDllHandle;
+#ifdef _DEBUG
+            if (GetEnvironmentVariableW(L"GWTOOLBOX_HOOK_TEST", nullptr, 0)) break;
+#endif
             const auto started = RunWithFaultFilter([] {
                 // Add a hook for if GW isn't loaded yet...
                 HookForInitialize();

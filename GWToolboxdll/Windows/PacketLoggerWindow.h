@@ -35,6 +35,7 @@ public:
     void Draw(IDirect3DDevice9* pDevice) override;
     void DrawSettingsInternal() override;
 
+    void CreateHooks() override;
     void Initialize() override;
     void Terminate() override;
     void LoadSettings(SettingsDoc& doc, ToolboxIni* legacy) override;

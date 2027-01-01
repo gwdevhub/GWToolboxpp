@@ -222,7 +222,7 @@ namespace {
         UINT trLen = 0;
         if (!VerQueryValueW(data.data(), L"\\VarFileInfo\\Translation", reinterpret_cast<LPVOID*>(&tr), &trLen) || !tr || trLen < sizeof(LangCodepage)) return {};
         wchar_t query[64];
-        swprintf_s(query, L"\\StringFileInfo\\%04x%04x\\%ls", tr->language, tr->codepage, name);
+        swprintf(query, _countof(query), L"\\StringFileInfo\\%04x%04x\\%ls", tr->language, tr->codepage, name);
         wchar_t* val = nullptr;
         UINT valLen = 0;
         if (!VerQueryValueW(data.data(), query, reinterpret_cast<LPVOID*>(&val), &valLen) || !val) return {};

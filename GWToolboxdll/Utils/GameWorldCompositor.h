@@ -37,5 +37,6 @@ namespace GameWorldCompositor {
     void RequestBufferDump();
 #endif
 
+    void CreateHooks();
     void Terminate();
 } // namespace GameWorldCompositor

@@ -59,21 +59,24 @@ namespace {
         return ret;
     }
 }
-void VendorFix::Initialize() {
-    ToolboxModule::Initialize();
-
+void VendorFix::CreateHooks()
+{
     Collector_Create_UICtlCallback_Func = (UICtlCallback)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("VnCollect.cpp", "collect.service == CHAR_TRANSACTION_COLLECT", 0,0));
     if (Collector_Create_UICtlCallback_Func) {
         GW::Hook::CreateHook((void**)&Collector_Create_UICtlCallback_Func, OnCollectorCreateWindow, (void**)&Collector_Create_UICtlCallback_Ret);
-        GW::Hook::EnableHooks(Collector_Create_UICtlCallback_Func);
     }
     Crafter_Create_UICtlCallback_Func = (UICtlCallback)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("VnCraft.cpp", "service.service == CHAR_TRANSACTION_CRAFT", 0,0));
     if (Crafter_Create_UICtlCallback_Func) {
         GW::Hook::CreateHook((void**)&Crafter_Create_UICtlCallback_Func, OnCrafterCreateWindow, (void**)&Crafter_Create_UICtlCallback_Ret);
-        GW::Hook::EnableHooks(Crafter_Create_UICtlCallback_Func);
     }
     SCAN_ASSERT(Collector_Create_UICtlCallback_Func);
     SCAN_ASSERT(Crafter_Create_UICtlCallback_Func);
+}
+
+void VendorFix::Initialize() {
+    ToolboxModule::Initialize();
+    if (Collector_Create_UICtlCallback_Func) GW::Hook::EnableHooks(Collector_Create_UICtlCallback_Func);
+    if (Crafter_Create_UICtlCallback_Func) GW::Hook::EnableHooks(Crafter_Create_UICtlCallback_Func);
 }
 void VendorFix::Terminate() {
     ToolboxModule::Terminate();

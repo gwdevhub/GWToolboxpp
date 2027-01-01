@@ -779,6 +779,22 @@ bool Minimap::CanTerminate()
     return !terminating;
 }
 
+void Minimap::CreateHooks()
+{
+    uintptr_t address = GW::Scanner::Find("\x8b\x46\x40\x85\xc0\x74\x0c", "xxxxx?x", 0x5);
+    if (address) {
+        hide_flagging_controls_patch.SetPatch(address, "\xeb", 1);
+    }
+
+    DrawCompassAgentsByType_Func = (DrawCompassAgentsByType_pt)GW::Scanner::FunctionFromNearCall(GW::Scanner::Find("\x68\x00\x09\x14\x00\x57\x56\xe8", "xxxxxxxx", 7));
+
+    SCAN_ASSERT(DrawCompassAgentsByType_Func);
+    SCAN_ASSERT(hide_flagging_controls_patch.IsValid());
+    if (DrawCompassAgentsByType_Func) {
+        GW::Hook::CreateHook((void**)&DrawCompassAgentsByType_Func, OnDrawCompassAgentsByType, (void**)&DrawCompassAgentsByType_Ret);
+    }
+}
+
 void Minimap::Initialize()
 {
     ToolboxWidget::Initialize();
@@ -826,21 +842,6 @@ void Minimap::Initialize()
         SettingsWindow::RegisterSubSection(SettingsName(), sub);
     }
 
-    uintptr_t address = GW::Scanner::Find("\x8b\x46\x40\x85\xc0\x74\x0c", "xxxxx?x", 0x5);
-    if (address) {
-        hide_flagging_controls_patch.SetPatch(address, "\xeb", 1);
-    }
-
-    DrawCompassAgentsByType_Func = (DrawCompassAgentsByType_pt)GW::Scanner::FunctionFromNearCall(GW::Scanner::Find("\x68\x00\x09\x14\x00\x57\x56\xe8", "xxxxxxxx", 7));
-
-    SCAN_ASSERT(DrawCompassAgentsByType_Func);
-    SCAN_ASSERT(hide_flagging_controls_patch.IsValid());
-
-    if (DrawCompassAgentsByType_Func) {
-        GW::Hook::CreateHook((void**)&DrawCompassAgentsByType_Func, OnDrawCompassAgentsByType, (void**)&DrawCompassAgentsByType_Ret);
-        GW::Hook::EnableHooks(DrawCompassAgentsByType_Func);
-    }
-
     pending_refresh_quest_marker = true;
 
     GW::UI::RegisterKeydownCallback(&Generic_HookEntry, OnKeydown);
@@ -872,6 +873,7 @@ void Minimap::Initialize()
 
     GW::Chat::CreateCommand(&ChatCmd_HookEntry, L"flag", &OnFlagHeroCmd);
     GW::GameThread::Enqueue(EnsureCompassIsLoaded);
+    if (DrawCompassAgentsByType_Func) GW::Hook::EnableHooks(DrawCompassAgentsByType_Func);
 }
 
 void Minimap::OnUIMessage(GW::HookStatus* status, const GW::UI::UIMessage msgid, void* wParam, void* lParam)

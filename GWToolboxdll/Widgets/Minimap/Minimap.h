@@ -44,6 +44,7 @@ public:
     [[nodiscard]] float Scale() const;
 
     void DrawHelp() override;
+    void CreateHooks() override;
     void Initialize() override;
     void SignalTerminate() override;
     bool CanTerminate() override;

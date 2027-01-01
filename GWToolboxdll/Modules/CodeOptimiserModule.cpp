@@ -387,12 +387,12 @@ uint32_t CodeOptimiserModule::Crc32(const void* data, size_t bytes, uint32_t see
     return ~crc32_process(~seed, data, static_cast<uint32_t>(bytes));
 }
 
-void CodeOptimiserModule::Initialize() {
+void CodeOptimiserModule::CreateHooks()
+{
     ensure_crc32_tables();
     ComputeCRC32_func = (ComputeCRC32_pt)GW::Scanner::Find("\xf7\xd6\x85", "xxx", -0xF);
     if (ComputeCRC32_func) {
         GW::Hook::CreateHook((void**)&ComputeCRC32_func, ComputeCRC32, nullptr);
-        GW::Hook::EnableHooks(ComputeCRC32_func);
     }
 
     const auto sort_assertion = GW::Scanner::FindAssertion("Dx9Buffer.cpp", "func", 0, 0);
@@ -405,13 +405,11 @@ void CodeOptimiserModule::Initialize() {
     }
     if (SortTriangles_Func && vertex_depths) {
         GW::Hook::CreateHook((void**)&SortTriangles_Func, OnSortTriangles, (void**)&SortTriangles_Ret);
-        GW::Hook::EnableHooks(SortTriangles_Func);
     }
 
     BoundSpheres_Func = (BoundSpheres_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("GrBound.cpp", "count", 0, 0), 0x40);
     if (BoundSpheres_Func) {
         GW::Hook::CreateHook((void**)&BoundSpheres_Func, OnBoundSpheres, (void**)&BoundSpheres_Ret);
-        GW::Hook::EnableHooks(BoundSpheres_Func);
     }
 
     const auto cloth_assertion = GW::Scanner::FindAssertion("GrCloth.cpp", "m_vertGroups.Count() >= m_numLockedVerts", 0, 0);
@@ -431,7 +429,6 @@ void CodeOptimiserModule::Initialize() {
     }
     if (reciprocal_table) {
         GW::Hook::CreateHook((void**)&RelaxCloth_Func, OnRelaxCloth, (void**)&RelaxCloth_Ret);
-        GW::Hook::EnableHooks(RelaxCloth_Func);
     }
     // Every GrFvf skinning variant asserts the same line; only this one steps its output by 0x20 and its input by 0x24.
     const auto skin_loop_step = GW::Scanner::Find("\x83\xc2\x20\x83\xc7\x24", "xxxxxx");
@@ -441,7 +438,6 @@ void CodeOptimiserModule::Initialize() {
     }
     if (SkinVertices_Func) {
         GW::Hook::CreateHook((void**)&SkinVertices_Func, OnSkinVertices, (void**)&SkinVertices_Ret);
-        GW::Hook::EnableHooks(SkinVertices_Func);
     }
 
     // The rotation blend has no assertion; these four bytes are part of its dot product and occur nowhere else.
@@ -452,14 +448,9 @@ void CodeOptimiserModule::Initialize() {
     }
     if (BlendRotation_Func) {
         GW::Hook::CreateHook((void**)&BlendRotation_Func, OnBlendRotation, (void**)&BlendRotation_Ret);
-        GW::Hook::EnableHooks(BlendRotation_Func);
     }
 
-    ParallelAnimation::Initialize();
-
-    SettingsRegistry::RegisterField(this, "parallel_animation", &animate_on_other_cores);
-    SettingsRegistry::RegisterField(this, "sse_skinning", &skin_in_sse);
-    SettingsRegistry::RegisterField(this, "sse_rotation_blend", &blend_rotations_in_sse);
+    ParallelAnimation::CreateHooks();
     SCAN_ASSERT(SkinVertices_Func);
     SCAN_ASSERT(BlendRotation_Func);
     SCAN_ASSERT(reciprocal_table);
@@ -467,6 +458,20 @@ void CodeOptimiserModule::Initialize() {
     SCAN_ASSERT(ComputeCRC32_func);
     SCAN_ASSERT(SortTriangles_Func);
     SCAN_ASSERT(vertex_depths);
+}
+
+void CodeOptimiserModule::Initialize() {
+
+    SettingsRegistry::RegisterField(this, "parallel_animation", &animate_on_other_cores);
+    SettingsRegistry::RegisterField(this, "sse_skinning", &skin_in_sse);
+    SettingsRegistry::RegisterField(this, "sse_rotation_blend", &blend_rotations_in_sse);
+    if (ComputeCRC32_func) GW::Hook::EnableHooks(ComputeCRC32_func);
+    if (SortTriangles_Func) GW::Hook::EnableHooks(SortTriangles_Func);
+    if (BoundSpheres_Func) GW::Hook::EnableHooks(BoundSpheres_Func);
+    if (RelaxCloth_Func) GW::Hook::EnableHooks(RelaxCloth_Func);
+    if (SkinVertices_Func) GW::Hook::EnableHooks(SkinVertices_Func);
+    if (BlendRotation_Func) GW::Hook::EnableHooks(BlendRotation_Func);
+    ParallelAnimation::Initialize();
 }
 
 void CodeOptimiserModule::SignalTerminate() {

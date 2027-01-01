@@ -29,6 +29,7 @@ public:
         bool show_resignlog = true;
     };
 
+    void CreateHooks() override;
     void Initialize() override;
     void LoadSettings(SettingsDoc& doc, ToolboxIni* legacy) override;
     void SaveSettings(SettingsDoc& doc) override;

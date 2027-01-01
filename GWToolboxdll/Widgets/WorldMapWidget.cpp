@@ -923,6 +923,21 @@ GW::Constants::MapID WorldMapWidget::GetMapIdForLocation(const GW::Vec2f& world_
     return GW::Constants::MapID::None;
 }
 
+void WorldMapWidget::CreateHooks()
+{
+    uintptr_t address = GW::Scanner::Find("\x8b\x45\xfc\xf7\x40\x10\x00\x00\x01\x00", "xxxxxxxxxx", 0xa);
+    if (address) {
+        view_all_outposts_patch.SetPatch(address, "\xeb", 1);
+    }
+    address = GW::Scanner::Find("\x8b\xd8\x83\xc4\x10\x8b\xcb\x8b\xf3\xd1\xe9", "xxxxxxxxxxx", -0x5);
+    if (address) {
+        view_all_carto_areas_patch.SetRedirect(address, reinterpret_cast<void*>(GetCartographyFlagsForArea));
+    }
+
+    SCAN_ASSERT(view_all_outposts_patch.IsValid());
+    SCAN_ASSERT(view_all_carto_areas_patch.IsValid());
+}
+
 void WorldMapWidget::Initialize()
 {
     ToolboxWidget::Initialize();
@@ -935,18 +950,6 @@ void WorldMapWidget::Initialize()
     player_icon_texture = GwDatModule::LoadTextureFromFileId(0x5d3b);
     portal_icon_texture = GwDatModule::LoadTextureFromFileId(0x246c);
     zaishen_coin_texture = GwDatModule::LoadTextureFromFileId(0x55778);
-
-    uintptr_t address = GW::Scanner::Find("\x8b\x45\xfc\xf7\x40\x10\x00\x00\x01\x00", "xxxxxxxxxx", 0xa);
-    if (address) {
-        view_all_outposts_patch.SetPatch(address, "\xeb", 1);
-    }
-    address = GW::Scanner::Find("\x8b\xd8\x83\xc4\x10\x8b\xcb\x8b\xf3\xd1\xe9", "xxxxxxxxxxx", -0x5);
-    if (address) {
-        view_all_carto_areas_patch.SetRedirect(address, reinterpret_cast<void*>(GetCartographyFlagsForArea));
-    }
-
-    SCAN_ASSERT(view_all_outposts_patch.IsValid());
-    SCAN_ASSERT(view_all_carto_areas_patch.IsValid());
 
     const GW::UI::UIMessage ui_messages[] = {GW::UI::UIMessage::kQuestAdded,      GW::UI::UIMessage::kSendSetActiveQuest, GW::UI::UIMessage::kMapLoaded,
                                              GW::UI::UIMessage::kOnScreenMessage, GW::UI::UIMessage::kSendAbandonQuest,   GW::UI::UIMessage::kLoadMapContext};

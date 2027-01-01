@@ -528,6 +528,15 @@ void CrashHandler::Terminate()
     Cleanup();
 }
 
+void CrashHandler::CreateHooks()
+{
+    AppendStackTraceToCrashMessage_Func = (AppendStackTraceToCrashMessage_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindUseOfString("%p  %08x %08x %08x %08x "), 0xfff);
+    if (AppendStackTraceToCrashMessage_Func) {
+        GW::Hook::CreateHook((void**)&AppendStackTraceToCrashMessage_Func, OnAppendStackTraceToCrashMessage, (void**)&AppendStackTraceToCrashMessage_Ret);
+    }
+    SCAN_ASSERT(AppendStackTraceToCrashMessage_Func);
+}
+
 void CrashHandler::Initialize()
 {
     ToolboxModule::Initialize();
@@ -548,11 +557,5 @@ void CrashHandler::Initialize()
     SetUnhandledExceptionFilter(TopLevelExceptionFilter);
     InstallCrtHandlers();
     GW::RegisterPanicHandler(GWCAPanicHandler, nullptr);
-
-    AppendStackTraceToCrashMessage_Func = (AppendStackTraceToCrashMessage_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindUseOfString("%p  %08x %08x %08x %08x "), 0xfff);
-    if (AppendStackTraceToCrashMessage_Func) {
-        GW::Hook::CreateHook((void**)&AppendStackTraceToCrashMessage_Func, OnAppendStackTraceToCrashMessage, (void**)&AppendStackTraceToCrashMessage_Ret);
-        GW::Hook::EnableHooks(AppendStackTraceToCrashMessage_Func);
-    }
-    SCAN_ASSERT(AppendStackTraceToCrashMessage_Func);
+    if (AppendStackTraceToCrashMessage_Func) GW::Hook::EnableHooks(AppendStackTraceToCrashMessage_Func);
 }

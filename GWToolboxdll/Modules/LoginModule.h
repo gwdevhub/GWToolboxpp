@@ -17,6 +17,7 @@ public:
     [[nodiscard]] const char* Description() const override { return "Allows fix to allow reconnect when starting GW with charname argument."; }
     [[nodiscard]] bool HasSettings() override { return false; }
 
+    void CreateHooks() override;
     void Initialize() override;
     void Update(float) override;
     void Terminate() override;

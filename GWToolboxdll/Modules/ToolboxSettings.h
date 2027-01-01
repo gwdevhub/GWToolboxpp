@@ -21,6 +21,7 @@ public:
     [[nodiscard]] const char* Icon() const override { return ICON_FA_TOOLBOX; }
 
     static void LoadModules(ToolboxIni* ini);
+    static std::vector<ToolboxModule*> GetAllModules();
 
     // The "Enable the following features" checkboxes as {name, description}, for settings search
     static const std::vector<std::pair<const char*, const char*>>& GetOptionalModuleToggles();

@@ -20,6 +20,7 @@ public:
     }
     [[nodiscard]] const char* Icon() const override { return ICON_FA_IMAGE; }
 
+    void CreateHooks() override;
     void Initialize() override;
     void Terminate() override;
     void LoadSettings(SettingsDoc& doc, ToolboxIni* legacy) override;

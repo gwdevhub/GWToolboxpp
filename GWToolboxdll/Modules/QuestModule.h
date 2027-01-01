@@ -61,6 +61,7 @@ public:
     void DrawSettingsInternal() override;
     void LoadSettings(SettingsDoc& doc, ToolboxIni* legacy) override;
     void SaveSettings(SettingsDoc& doc) override;
+    void CreateHooks() override;
     void Initialize() override;
     void Terminate() override;
     void SignalTerminate() override;

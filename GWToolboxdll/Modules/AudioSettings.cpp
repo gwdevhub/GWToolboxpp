@@ -224,34 +224,36 @@ void AudioSettings::RemovePlaySoundCallback(GW::HookEntry* hook_entry)
 void AudioSettings::BlockSoundForMs(const wchar_t* filename, clock_t ms) {
     blocked_sounds_until[filename] = TIMER_INIT() + ms;
 }
-void AudioSettings::Initialize()
+void AudioSettings::CreateHooks()
 {
-    ToolboxModule::Initialize();
     PlaySound_Func = (PlaySound_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("SndMain.cpp","filename",0,0));
     SCAN_ASSERT(PlaySound_Func);
     if (PlaySound_Func) {
         GW::Hook::CreateHook((void**)&PlaySound_Func, OnPlaySound, reinterpret_cast<void**>(&PlaySound_Ret));
-        GW::Hook::EnableHooks(PlaySound_Func);
     }
     PlayMusicFromSoundScript_Func = (PlayMusicFromSoundScript_pt)GW::Scanner::ToFunctionStart(GW::Scanner::Find("\x8d\x77\x0c\x83\xe0\xf3", "xxxxxx", 0));
     SCAN_ASSERT(PlayMusicFromSoundScript_Func);
     if (PlayMusicFromSoundScript_Func) {
         GW::Hook::CreateHook((void**)&PlayMusicFromSoundScript_Func, OnPlayMusicFromSoundScript, reinterpret_cast<void**>(&PlayMusicFromSoundScript_Ret));
-        GW::Hook::EnableHooks(PlayMusicFromSoundScript_Func);
     }
-    
 
     CloseHandle_Func = (CloseHandle_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("Handle.cpp", "s_allocCount", 0xa7, 0));
     if (CloseHandle_Func) {
         GW::Hook::CreateHook((void**)&CloseHandle_Func, OnCloseHandle, reinterpret_cast<void**>(&CloseHandle_Ret));
-        GW::Hook::EnableHooks(CloseHandle_Func);
     }
     StopSound_Func = (StopSound_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("SndMain.cpp", "handle", 0x3d8, 0));
 
     SCAN_ASSERT(CloseHandle_Func);
     SCAN_ASSERT(StopSound_Func);
-    RegisterUIMessageCallback(&OnUIMessage_HookEntry, GW::UI::UIMessage::kMapChange, OnPostUIMessage, 0x8000);
+}
 
+void AudioSettings::Initialize()
+{
+    ToolboxModule::Initialize();
+    RegisterUIMessageCallback(&OnUIMessage_HookEntry, GW::UI::UIMessage::kMapChange, OnPostUIMessage, 0x8000);
+    if (PlaySound_Func) GW::Hook::EnableHooks(PlaySound_Func);
+    if (PlayMusicFromSoundScript_Func) GW::Hook::EnableHooks(PlayMusicFromSoundScript_Func);
+    if (CloseHandle_Func) GW::Hook::EnableHooks(CloseHandle_Func);
 }
 void AudioSettings::Update(float) {
     for (auto& [sound, timer] : blocked_sounds_until) {

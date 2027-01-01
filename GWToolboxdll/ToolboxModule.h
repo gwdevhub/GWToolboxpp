@@ -50,6 +50,8 @@ public:
 
     static const std::unordered_map<std::string, ToolboxModule*>& GetModulesLoaded();
 
+    virtual void CreateHooks() { }
+
     virtual void Initialize();
 
     virtual void SignalTerminate() { }

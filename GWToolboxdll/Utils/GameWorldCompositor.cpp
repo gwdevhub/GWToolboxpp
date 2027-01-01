@@ -428,6 +428,11 @@ IDirect3DVertexShader9* GameWorldCompositor::VertexShader() { return vshader; }
 IDirect3DPixelShader9* GameWorldCompositor::PixelShader() { return pshader; }
 IDirect3DVertexDeclaration9* GameWorldCompositor::VertexDeclaration() { return vertex_declaration; }
 
+void GameWorldCompositor::CreateHooks()
+{
+    Scan();
+}
+
 void GameWorldCompositor::Terminate()
 {
     RemoveHook();

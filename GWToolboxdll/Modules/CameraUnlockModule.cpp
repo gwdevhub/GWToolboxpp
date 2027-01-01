@@ -236,24 +236,17 @@ void CameraUnlockModule::Terminate()
     }
 }
 
-void CameraUnlockModule::Initialize()
+void CameraUnlockModule::CreateHooks()
 {
-    ToolboxModule::Initialize();
-    SettingsRegistry::Register(this, settings);
-    GW::Chat::CreateCommand(&ChatCmdHookEntry, L"cam", CmdCamera);
-    GW::Chat::CreateCommand(&ChatCmdHookEntry, L"camera", CmdCamera);
-
     OnSetCameraMode_Func = (OnSetCameraMode_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindNthUseOfString("mode < arrsize(s_mode)", 1));
     if (OnSetCameraMode_Func) {
         GW::Hook::CreateHook((void**)&OnSetCameraMode_Func, OnSetCameraMode, (void**)&OnSetCameraMode_Ret);
-        GW::Hook::EnableHooks(OnSetCameraMode_Func);
     }
     SCAN_ASSERT(OnSetCameraMode_Func);
 
     GetCameraEye_Func = (GetCameraEye_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindNthUseOfString("*fov != 0.0f", 0));
     if (GetCameraEye_Func) {
         GW::Hook::CreateHook((void**)&GetCameraEye_Func, OnGetCameraEye, (void**)&GetCameraEye_Ret);
-        GW::Hook::EnableHooks(GetCameraEye_Func);
     }
     SCAN_ASSERT(GetCameraEye_Func);
 
@@ -261,9 +254,19 @@ void CameraUnlockModule::Initialize()
     SetRotationSpeed_Func = (SetRotationSpeed_pt)GW::Scanner::FunctionFromNearCall(set_rotation_speed_call);
     if (SetRotationSpeed_Func) {
         GW::Hook::CreateHook((void**)&SetRotationSpeed_Func, OnSetRotationSpeed, (void**)&SetRotationSpeed_Ret);
-        GW::Hook::EnableHooks(SetRotationSpeed_Func);
     }
     SCAN_ASSERT(SetRotationSpeed_Func);
+}
+
+void CameraUnlockModule::Initialize()
+{
+    ToolboxModule::Initialize();
+    SettingsRegistry::Register(this, settings);
+    GW::Chat::CreateCommand(&ChatCmdHookEntry, L"cam", CmdCamera);
+    GW::Chat::CreateCommand(&ChatCmdHookEntry, L"camera", CmdCamera);
+    if (OnSetCameraMode_Func) GW::Hook::EnableHooks(OnSetCameraMode_Func);
+    if (GetCameraEye_Func) GW::Hook::EnableHooks(GetCameraEye_Func);
+    if (SetRotationSpeed_Func) GW::Hook::EnableHooks(SetRotationSpeed_Func);
 }
 void CameraUnlockModule::LoadSettings(SettingsDoc& doc, ToolboxIni* legacy) {
     ToolboxModule::LoadSettings(doc, legacy);

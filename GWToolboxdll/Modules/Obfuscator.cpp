@@ -831,31 +831,28 @@ void Obfuscator::Obfuscate(const bool obfuscate)
     }
 }
 
+void Obfuscator::CreateHooks()
+{
+    const auto GetCharacterSummary_Assertion = GW::Scanner::FindAssertion("P:\\Code\\Gw\\Ui\\Char\\UiChInfo.cpp", "!StrCmp(m_characterName, characterInfo.characterName)", 0, 0);
+    SCAN_ASSERT(GetCharacterSummary_Assertion);
+    if (GetCharacterSummary_Assertion) {
+        GetCharacterSummary_Func = reinterpret_cast<GetCharacterSummary_pt>(GW::Scanner::ToFunctionStart(GetCharacterSummary_Assertion));
+        SCAN_ASSERT(GetCharacterSummary_Func);
+        GW::Hook::CreateHook((void**)&GetCharacterSummary_Func, OnGetCharacterSummary, reinterpret_cast<void**>(&RetGetCharacterSummary));
+        GetCharacterSummary_AssertionPatch.SetPatch(GetCharacterSummary_Assertion - 0x7, "\xEB", 1);
+    }
+    GetAccountData_Func = (GetAccountData_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("P:\\Code\\Gw\\Ui\\Game\\Vendor\\VnAcctNameSet.cpp", "charName", 0, 0));
+    SCAN_ASSERT(GetAccountData_Func);
+    if (GetAccountData_Func) {
+        GW::Hook::CreateHook((void**)&GetAccountData_Func, OnGetAccountInfo, reinterpret_cast<void**>(&GetAccountData_Ret));
+    }
+}
+
 void Obfuscator::Initialize()
 {
     ToolboxModule::Initialize();
     SettingsRegistry::Register(this, settings);
     Reset();
-
-    const auto GetCharacterSummary_Assertion = GW::Scanner::FindAssertion("P:\\Code\\Gw\\Ui\\Char\\UiChInfo.cpp", "!StrCmp(m_characterName, characterInfo.characterName)", 0, 0);
-    SCAN_ASSERT(GetCharacterSummary_Assertion);
-    if (GetCharacterSummary_Assertion) {
-        // Hook to override character names on login screen
-        GetCharacterSummary_Func = reinterpret_cast<GetCharacterSummary_pt>(GW::Scanner::ToFunctionStart(GetCharacterSummary_Assertion));
-        SCAN_ASSERT(GetCharacterSummary_Func);
-        GW::Hook::CreateHook((void**)&GetCharacterSummary_Func, OnGetCharacterSummary, reinterpret_cast<void**>(&RetGetCharacterSummary));
-        GW::Hook::EnableHooks(GetCharacterSummary_Func);
-        // Patch to allow missing character summary
-        GetCharacterSummary_AssertionPatch.SetPatch(GetCharacterSummary_Assertion - 0x7, "\xEB", 1);
-        GetCharacterSummary_AssertionPatch.TogglePatch(true);
-    }
-
-    GetAccountData_Func = (GetAccountData_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("P:\\Code\\Gw\\Ui\\Game\\Vendor\\VnAcctNameSet.cpp", "charName", 0, 0));
-    SCAN_ASSERT(GetAccountData_Func);
-    if (GetAccountData_Func) {
-        GW::Hook::CreateHook((void**)&GetAccountData_Func, OnGetAccountInfo, reinterpret_cast<void**>(&GetAccountData_Ret));
-        GW::Hook::EnableHooks(GetAccountData_Func);
-    }
 
     constexpr auto pre_hook_altitude = -0x9000; // Hooks that run before other RegisterPacketCallback hooks
     constexpr auto post_gw_altitude = 0x8000;   // Hooks that run after gw has processed the event
@@ -904,6 +901,9 @@ void Obfuscator::Initialize()
     hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_DESTROY, NULL, OnWindowEvent, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
 
 #endif
+    if (GetCharacterSummary_Func) GW::Hook::EnableHooks(GetCharacterSummary_Func);
+    if (GetAccountData_Func) GW::Hook::EnableHooks(GetAccountData_Func);
+    if (GetCharacterSummary_AssertionPatch.IsValid()) GetCharacterSummary_AssertionPatch.TogglePatch(true);
 }
 
 void Obfuscator::SignalTerminate()
