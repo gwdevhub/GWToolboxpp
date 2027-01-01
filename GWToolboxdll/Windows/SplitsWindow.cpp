@@ -1052,7 +1052,7 @@ void SplitsWindow::Initialize()
         [this](GW::HookStatus*, const GW::Packet::StoC::InstanceLoadInfo* p) {
             pending_came_from_explorable = last_was_explorable;
             last_was_explorable = (p->is_explorable != 0);
-            last_map = static_cast<GW::Constants::MapID>(p->map_id);
+            last_map = GW::Map::GetFestivalOutpostOriginal(static_cast<GW::Constants::MapID>(p->map_id));
             in_mission_queue = false;
             pending_map_enter = true;
             // Reset so char switch re-seed level.
