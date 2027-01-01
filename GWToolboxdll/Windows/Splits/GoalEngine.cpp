@@ -226,6 +226,10 @@ int GoalEngine::Update(const GoalClock& clock, GW::Constants::MapID current_map,
                 case GoalTrigger::Type::DisplayDialogue:
                     if (!tr.pattern.empty() && ev.str.size() >= tr.pattern.size() && ev.str.compare(0, tr.pattern.size(), tr.pattern) == 0) return true;
                     break;
+                case GoalTrigger::Type::QuestPickup:
+                case GoalTrigger::Type::QuestComplete:
+                    if (tr.pattern.empty() ? ev.id1 == tr.param1 : TextUtils::ToLower(ev.str) == TextUtils::ToLower(tr.pattern)) return true;
+                    break;
                 default:
                     if (ev.id1 == tr.param1) return true;
                     break;
@@ -237,6 +241,12 @@ int GoalEngine::Update(const GoalClock& clock, GW::Constants::MapID current_map,
     auto triggers_equal = [](const GoalTrigger& a, const GoalTrigger& b) {
         return a.type == b.type && a.map_id == b.map_id && a.param1 == b.param1 && a.param2 == b.param2 && a.level == b.level && a.title_id == b.title_id && a.hard_mode == b.hard_mode && a.pattern == b.pattern;
     };
+
+    // A quest is often taken in the town where the list was made, so its pickup arms the list without a map load.
+    if (!started_) {
+        const auto first = std::ranges::find(list_->goals, false, &GoalEntry::is_header);
+        started_ = first != list_->goals.end() && first->trigger.type == GoalTrigger::Type::QuestPickup && matches_pending_trigger(first->trigger);
+    }
 
     if (started_) {
         CheckPendingCompletions(delta, current_map);

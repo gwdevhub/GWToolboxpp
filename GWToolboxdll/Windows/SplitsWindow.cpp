@@ -177,6 +177,14 @@ namespace {
     bool last_was_explorable = false;
     int player_level = 0;
     std::unordered_map<uint32_t, std::unique_ptr<GuiUtils::EncString>> mob_name_cache;
+    struct PendingQuestEvent {
+        GoalTrigger::Type type;
+        GW::Constants::QuestID quest_id;
+    };
+    std::vector<PendingQuestEvent> pending_quest_events;
+    // Kept after a quest leaves the log: the removal message only carries its id.
+    std::unordered_map<GW::Constants::QuestID, std::unique_ptr<GuiUtils::EncString>> quest_names;
+    bool quest_names_stale = true;
     bool pending_map_enter = false;
     // Cleared on server transfer until the new instance's timer packet: GetInstanceTime is stale in between.
     bool instance_timer_valid = true;
@@ -710,6 +718,29 @@ namespace {
         }
     }
 
+    void NotifyQuestEvents()
+    {
+        const bool has_named_quest_goal = std::ranges::any_of(active_list.goals, [](const GoalEntry& g) {
+            return (g.trigger.type == GoalTrigger::Type::QuestPickup || g.trigger.type == GoalTrigger::Type::QuestComplete) && !g.trigger.pattern.empty();
+        });
+        const auto* quest_log = has_named_quest_goal && quest_names_stale ? GW::QuestMgr::GetQuestLog() : nullptr;
+        if (quest_log) {
+            quest_names_stale = false;
+            for (const auto& quest : *quest_log) {
+                if (!quest.name || quest_names.contains(quest.quest_id)) continue;
+                const auto& name = quest_names[quest.quest_id] = std::make_unique<GuiUtils::EncString>(quest.name);
+                name->wstring();
+            }
+        }
+        std::erase_if(pending_quest_events, [&](const PendingQuestEvent& ev) {
+            const auto it = has_named_quest_goal ? quest_names.find(ev.quest_id) : quest_names.end();
+            const std::wstring name = it != quest_names.end() ? it->second->wstring() : L"";
+            if (name.empty() && it != quest_names.end() && it->second->IsDecoding()) return false;
+            engine.NotifyEvent(ev.type, static_cast<uint32_t>(ev.quest_id), 0, name.c_str(), name.size());
+            return true;
+        });
+    }
+
     // Per frame, acts only when enabled/port differ from what was last applied, so a busy port isn't retried every frame.
     void ApplyLiveSplitSettings()
     {
@@ -1080,23 +1111,23 @@ void SplitsWindow::Initialize()
         if (!wparam) return;
         const auto quest_id = *static_cast<GW::Constants::QuestID*>(wparam);
         auto* quest = GW::QuestMgr::GetQuest(quest_id);
-        engine.NotifyEvent(GoalTrigger::Type::QuestPickup, static_cast<uint32_t>(quest_id));
-        if (quest && quest->IsCompleted()) engine.NotifyEvent(GoalTrigger::Type::QuestComplete, static_cast<uint32_t>(quest_id));
+        quest_names_stale = true;
+        pending_quest_events.push_back({GoalTrigger::Type::QuestPickup, quest_id});
+        if (quest && quest->IsCompleted()) pending_quest_events.push_back({GoalTrigger::Type::QuestComplete, quest_id});
     });
 
     GW::UI::RegisterUIMessageCallback(&ui_hooks, GW::UI::UIMessage::kQuestDetailsChanged, [](GW::HookStatus*, GW::UI::UIMessage, void* wparam, void*) {
         if (!wparam) return;
         const auto quest_id = *static_cast<GW::Constants::QuestID*>(wparam);
         auto* quest = GW::QuestMgr::GetQuest(quest_id);
-        if (quest && quest->IsCompleted()) engine.NotifyEvent(GoalTrigger::Type::QuestComplete, static_cast<uint32_t>(quest_id));
+        if (quest && quest->IsCompleted()) pending_quest_events.push_back({GoalTrigger::Type::QuestComplete, quest_id});
     });
 
-    // Fires on turn-in AND abandon: abandoning splits early. Accepted trade-off.
     GW::UI::RegisterUIMessageCallback(&ui_hooks, GW::UI::UIMessage::kQuestRemoved, [](GW::HookStatus*, GW::UI::UIMessage, void* wparam, void*) {
         // Null seen: pre-Searing ending clears whole quest log, crashed here.
         if (!wparam) return;
         const auto quest_id = *static_cast<GW::Constants::QuestID*>(wparam);
-        engine.NotifyEvent(GoalTrigger::Type::QuestComplete, static_cast<uint32_t>(quest_id));
+        pending_quest_events.push_back({GoalTrigger::Type::QuestComplete, quest_id});
     });
 }
 
@@ -1487,6 +1518,8 @@ void SplitsWindow::Update(float delta)
     if (player_level == 0 && controlled_living) player_level = static_cast<int>(controlled_living->level);
 
     if (is_explorable) RefreshMobNameCache();
+    quest_names_stale |= just_entered_map;
+    NotifyQuestEvents();
 
     // Running and SC pause Game time in towns and resume on first movement back in an explorable; RTA (and LiveSplit with it) keeps counting.
     // The fail settings decide whether leaving ends the run.

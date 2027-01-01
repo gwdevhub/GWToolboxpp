@@ -14,6 +14,7 @@
 
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/PlayerMgr.h>
+#include <GWCA/Managers/QuestMgr.h>
 #include <GWCA/Managers/UIMgr.h>
 
 #include <ImGuiAddons.h>
@@ -85,7 +86,15 @@ namespace {
     int edit_title_rank = -1;
     char title_filter_buf[128] = {};
 
+    bool edit_quest_by_id = false;
     int edit_quest_id = 0;
+    char edit_quest_name[128] = {};
+    struct QuestLogEntry {
+        GW::Constants::QuestID id;
+        std::unique_ptr<GuiUtils::EncString> name;
+    };
+    std::vector<QuestLogEntry> quest_log_entries;
+    int quest_form_last_frame = -1;
     std::vector<GW::Constants::SkillID> edit_skills;
 
     char edit_mob_name[128] = {};
@@ -897,7 +906,7 @@ namespace {
             if (!g.label.starts_with(skill_name)) ImGui::TextDisabled("skill: %s", skill_name.c_str());
         }
 
-        if (g.trigger.type == GoalTrigger::Type::QuestPickup || g.trigger.type == GoalTrigger::Type::QuestComplete) {
+        if ((g.trigger.type == GoalTrigger::Type::QuestPickup || g.trigger.type == GoalTrigger::Type::QuestComplete) && g.trigger.pattern.empty()) {
             ImGui::TextDisabled("quest id: %u", g.trigger.param1);
         }
 
@@ -1974,6 +1983,82 @@ namespace {
         }
     }
 
+    void DrawQuestForm(SplitsWindow& splits)
+    {
+        if (ImGui::RadioButton("Name##quest", !edit_quest_by_id)) edit_quest_by_id = false;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("ID##quest", edit_quest_by_id)) edit_quest_by_id = true;
+
+        std::string label;
+        GoalTrigger trigger;
+        if (edit_quest_by_id) {
+            ImGui::SetNextItemWidth(200.f * ImGui::FontScale());
+            ImGui::InputText("Label##add", edit_label, sizeof(edit_label));
+            ImGui::SetNextItemWidth(120.f * ImGui::FontScale());
+            ImGui::InputInt("Quest ID##add", &edit_quest_id);
+            edit_quest_id = std::max(edit_quest_id, 0);
+            label = edit_label;
+            trigger.param1 = static_cast<uint32_t>(edit_quest_id);
+        }
+        else {
+            const auto* quest_log = GW::QuestMgr::GetQuestLog();
+            const bool just_opened = quest_form_last_frame != ImGui::GetFrameCount() - 1;
+            quest_form_last_frame = ImGui::GetFrameCount();
+            if (quest_log && (just_opened || quest_log->size() != quest_log_entries.size())) {
+                quest_log_entries.clear();
+                for (const auto& quest : *quest_log)
+                    quest_log_entries.push_back({quest.quest_id, std::make_unique<GuiUtils::EncString>(quest.name)});
+            }
+
+            ImGui::SetNextItemWidth(300.f * ImGui::FontScale());
+            ImGui::InputTextWithHint("##questname", "Quest name", edit_quest_name, sizeof(edit_quest_name));
+            label = TextUtils::trim(edit_quest_name);
+            trigger.pattern = TextUtils::StringToWString(label);
+
+            if (ImGui::BeginListBox("##questlog", {300.f * ImGui::FontScale(), 6.f * ImGui::GetTextLineHeightWithSpacing()})) {
+                for (const auto& [id, name] : quest_log_entries) {
+                    const auto& quest_name = name->string();
+                    if (quest_name.empty()) continue;
+                    // The id works in every game language, so a quest in the log is stored by id.
+                    const bool exact = TextUtils::ToLower(quest_name) == TextUtils::ToLower(label);
+                    if (exact) {
+                        trigger.param1 = static_cast<uint32_t>(id);
+                        trigger.pattern.clear();
+                    }
+                    if (!exact && !TextUtils::CaseInsensitiveContains(quest_name, label)) continue;
+                    ImGui::PushID(static_cast<int>(id));
+                    if (ImGui::Selectable(quest_name.c_str(), exact)) snprintf(edit_quest_name, sizeof(edit_quest_name), "%s", quest_name.c_str());
+                    ImGui::PopID();
+                }
+                ImGui::EndListBox();
+            }
+            if (!trigger.pattern.empty()) ImGui::TextDisabled("Not in your quest log: type the full name exactly as the game shows it.");
+        }
+
+        ImGui::BeginDisabled(label.empty() || (trigger.pattern.empty() && trigger.param1 == 0));
+        const bool add_pressed = ImGui::Button("Add Goal");
+        ImGui::EndDisabled();
+        if (edit_quest_by_id) {
+            ImGui::SameLine();
+            if (ImGui::Button("Find ID##wiki")) GuiUtils::OpenWiki(L"Guild_Wars_Wiki:Game_integration");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Opens the wiki's quest ID lookup tables");
+        }
+        if (!add_pressed) return;
+
+        // Flat pair, not Dynamic: keep list relay/PB-comparable.
+        GoalList* list = splits.List();
+        for (const auto& [suffix, type] : {std::pair{" Pickup", GoalTrigger::Type::QuestPickup}, std::pair{" Complete", GoalTrigger::Type::QuestComplete}}) {
+            GoalEntry g;
+            g.label = label + suffix;
+            g.trigger = trigger;
+            g.trigger.type = type;
+            list->goals.push_back(std::move(g));
+        }
+        list->RenumberDuplicateLabels();
+        edit_label[0] = '\0';
+        edit_quest_name[0] = '\0';
+    }
+
     void DrawStandardAddGoalForm(SplitsWindow& splits)
     {
         GoalList* list = splits.List();
@@ -2036,7 +2121,6 @@ namespace {
         const bool is_title_picker = (edit_trigger_type == static_cast<int>(GoalTrigger::Type::ReachTitleRank));
         const bool needs_level = (edit_trigger_type == static_cast<int>(GoalTrigger::Type::ReachLevel));
         const bool is_quest_mode = (edit_trigger_type == -2);
-        const bool needs_quest_id = is_quest_mode;
         const bool is_skill_picker = (edit_trigger_type == static_cast<int>(GoalTrigger::Type::SkillLearnt));
         const bool needs_mob_id = (edit_trigger_type == static_cast<int>(GoalTrigger::Type::MobKill));
 
@@ -2057,6 +2141,9 @@ namespace {
         }
         else if (is_title_picker) {
             DrawTitlePicker(splits);
+        }
+        else if (is_quest_mode) {
+            DrawQuestForm(splits);
         }
         else if (is_skill_picker) {
             ImGui::SetNextItemWidth(300.f * ImGui::FontScale());
@@ -2085,11 +2172,6 @@ namespace {
                 if (edit_level < 1) edit_level = 1;
                 if (edit_level > 20) edit_level = 20;
             }
-            if (needs_quest_id) {
-                ImGui::SetNextItemWidth(120.f * ImGui::FontScale());
-                ImGui::InputInt("Quest ID##add", &edit_quest_id);
-                if (edit_quest_id < 0) edit_quest_id = 0;
-            }
             if (needs_mob_id) {
                 ImGui::SetNextItemWidth(200.f * ImGui::FontScale());
                 ImGui::InputText("Mob Name##add", edit_mob_name, sizeof(edit_mob_name));
@@ -2105,21 +2187,6 @@ namespace {
                     hdr.is_header = true;
                     hdr.label = edit_label;
                     list->goals.push_back(std::move(hdr));
-                    edit_label[0] = '\0';
-                }
-            }
-            else if (is_quest_mode) {
-                if (ImGui::Button("Add Goal")) {
-                    // Flat pair, not Dynamic: keep list relay/PB-comparable.
-                    for (const auto& [suffix, type] : {std::pair{" Pickup", GoalTrigger::Type::QuestPickup}, std::pair{" Complete", GoalTrigger::Type::QuestComplete}}) {
-                        GoalEntry g;
-                        g.label = std::string(edit_label) + suffix;
-                        g.trigger.type = type;
-                        g.trigger.param1 = static_cast<uint32_t>(edit_quest_id);
-                        list->goals.push_back(std::move(g));
-                    }
-
-                    list->RenumberDuplicateLabels();
                     edit_label[0] = '\0';
                 }
             }
@@ -2141,15 +2208,6 @@ namespace {
             }
             if (!can_add) ImGui::EndDisabled();
 
-            if (is_quest_mode) {
-                ImGui::SameLine();
-                if (ImGui::Button("Find ID##wiki")) {
-                    GuiUtils::OpenWiki(L"Guild_Wars_Wiki:Game_integration");
-                }
-                if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Opens the wiki's quest ID lookup tables\n(no in-game ID list exists)");
-                }
-            }
             if (needs_mob_id) {
                 ImGui::SameLine();
                 ImGui::TextDisabled("(must match the name exactly, case-insensitive)");
