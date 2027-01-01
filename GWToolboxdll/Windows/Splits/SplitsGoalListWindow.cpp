@@ -20,6 +20,7 @@
 #include <Modules/Resources.h>
 #include <Utils/EncString.h>
 #include <Utils/GuiUtils.h>
+#include <Utils/SkillPicker.h>
 #include <Utils/TextUtils.h>
 #include <Utils/ToolboxUtils.h>
 #include <Windows/SettingsWindow.h>
@@ -85,7 +86,7 @@ namespace {
     char title_filter_buf[128] = {};
 
     int edit_quest_id = 0;
-    int edit_skill_id = 0;
+    std::vector<GW::Constants::SkillID> edit_skills;
 
     char edit_mob_name[128] = {};
     int edit_mob_kill_count = 1;
@@ -892,7 +893,8 @@ namespace {
         }
 
         if (g.trigger.type == GoalTrigger::Type::SkillLearnt) {
-            ImGui::TextDisabled("skill id: %u", g.trigger.param1);
+            const auto& skill_name = Resources::GetSkillName(static_cast<GW::Constants::SkillID>(g.trigger.param1))->string();
+            if (!g.label.starts_with(skill_name)) ImGui::TextDisabled("skill: %s", skill_name.c_str());
         }
 
         if (g.trigger.type == GoalTrigger::Type::QuestPickup || g.trigger.type == GoalTrigger::Type::QuestComplete) {
@@ -2035,7 +2037,7 @@ namespace {
         const bool needs_level = (edit_trigger_type == static_cast<int>(GoalTrigger::Type::ReachLevel));
         const bool is_quest_mode = (edit_trigger_type == -2);
         const bool needs_quest_id = is_quest_mode;
-        const bool needs_skill_id = (edit_trigger_type == static_cast<int>(GoalTrigger::Type::SkillLearnt));
+        const bool is_skill_picker = (edit_trigger_type == static_cast<int>(GoalTrigger::Type::SkillLearnt));
         const bool needs_mob_id = (edit_trigger_type == static_cast<int>(GoalTrigger::Type::MobKill));
 
         if (is_mission_batch) {
@@ -2056,6 +2058,24 @@ namespace {
         else if (is_title_picker) {
             DrawTitlePicker(splits);
         }
+        else if (is_skill_picker) {
+            ImGui::SetNextItemWidth(300.f * ImGui::FontScale());
+            SkillPicker::MultiSelect("##splits_skills", edit_skills, "Choose skills...");
+            ImGui::BeginDisabled(edit_skills.empty());
+            const bool add_pressed = ImGui::Button(std::format("Add {} Goal{}###add_skills", edit_skills.size(), edit_skills.size() == 1 ? "" : "s").c_str());
+            ImGui::EndDisabled();
+            if (add_pressed) {
+                for (const auto skill_id : edit_skills) {
+                    GoalEntry g;
+                    g.label = Resources::GetSkillName(skill_id)->string();
+                    g.trigger.type = GoalTrigger::Type::SkillLearnt;
+                    g.trigger.param1 = static_cast<uint32_t>(skill_id);
+                    list->goals.push_back(std::move(g));
+                }
+                list->RenumberDuplicateLabels();
+                edit_skills.clear();
+            }
+        }
         else {
             ImGui::SetNextItemWidth(200.f * ImGui::FontScale());
             ImGui::InputText("Label##add", edit_label, sizeof(edit_label));
@@ -2069,11 +2089,6 @@ namespace {
                 ImGui::SetNextItemWidth(120.f * ImGui::FontScale());
                 ImGui::InputInt("Quest ID##add", &edit_quest_id);
                 if (edit_quest_id < 0) edit_quest_id = 0;
-            }
-            if (needs_skill_id) {
-                ImGui::SetNextItemWidth(120.f * ImGui::FontScale());
-                ImGui::InputInt("Skill ID##add", &edit_skill_id);
-                if (edit_skill_id < 0) edit_skill_id = 0;
             }
             if (needs_mob_id) {
                 ImGui::SetNextItemWidth(200.f * ImGui::FontScale());
@@ -2115,7 +2130,6 @@ namespace {
                     new_g.trigger.type = static_cast<GoalTrigger::Type>(edit_trigger_type);
                     new_g.trigger.map_id = GW::Constants::MapID::None;
                     new_g.trigger.level = edit_level;
-                    if (needs_skill_id) new_g.trigger.param1 = static_cast<uint32_t>(edit_skill_id);
                     if (needs_mob_id) {
                         new_g.trigger.pattern = TextUtils::StringToWString(edit_mob_name);
                         new_g.trigger.param2 = static_cast<uint32_t>(edit_mob_kill_count);
@@ -2127,13 +2141,13 @@ namespace {
             }
             if (!can_add) ImGui::EndDisabled();
 
-            if (is_quest_mode || needs_skill_id) {
+            if (is_quest_mode) {
                 ImGui::SameLine();
                 if (ImGui::Button("Find ID##wiki")) {
                     GuiUtils::OpenWiki(L"Guild_Wars_Wiki:Game_integration");
                 }
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Opens the wiki's Quest/Skill ID lookup tables\n(no in-game ID list exists for either)");
+                    ImGui::SetTooltip("Opens the wiki's quest ID lookup tables\n(no in-game ID list exists)");
                 }
             }
             if (needs_mob_id) {
