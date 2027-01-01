@@ -554,7 +554,5 @@ void CrashHandler::Initialize()
         GW::Hook::CreateHook((void**)&AppendStackTraceToCrashMessage_Func, OnAppendStackTraceToCrashMessage, (void**)&AppendStackTraceToCrashMessage_Ret);
         GW::Hook::EnableHooks(AppendStackTraceToCrashMessage_Func);
     }
-#ifdef _DEBUG
-    ASSERT(AppendStackTraceToCrashMessage_Func);
-#endif
+    SCAN_ASSERT(AppendStackTraceToCrashMessage_Func);
 }

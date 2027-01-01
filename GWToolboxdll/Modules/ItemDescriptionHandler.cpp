@@ -110,9 +110,7 @@ void ItemDescriptionHandler::Initialize()
         GW::Hook::CreateHook((void**) & GetItemDescription_Func, OnGetItemDescription, (void**)&GetItemDescription_Ret);
         GW::Hook::EnableHooks(GetItemDescription_Func);
     }
-#ifdef _DEBUG
-    ASSERT(GetItemDescription_Func);
-#endif
+    SCAN_ASSERT(GetItemDescription_Func);
 }
 
 void ItemDescriptionHandler::SignalTerminate()

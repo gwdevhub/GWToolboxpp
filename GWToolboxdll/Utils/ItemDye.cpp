@@ -14,6 +14,7 @@ namespace {
     {
         static const DyeColourFn fn = reinterpret_cast<DyeColourFn>(GW::Scanner::ToFunctionStart(
             GW::Scanner::FindAssertion("ConstItemColor.cpp", "packed != ITEM_COLOR_IDENTITY", 0, 0)));
+        SCAN_ASSERT(fn);
         return fn;
     }
 
@@ -58,6 +59,11 @@ namespace {
 }
 
 namespace ItemDye {
+    void Initialize()
+    {
+        GameDyeColour();
+    }
+
     GW::DyeInfo FromPacked(uint32_t dyes, uint8_t tint)
     {
         GW::DyeInfo dye{};

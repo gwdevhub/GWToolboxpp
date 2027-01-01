@@ -182,12 +182,14 @@ namespace {
     }
 
     uintptr_t game_srv_object_addr;
+    uintptr_t stoc_handler_operand = 0;
 
     StoCHandlerArray* GetStoCHandlerArray() {
 
-        uintptr_t address = GW::Scanner::Find("\x75\x04\x33\xC0\x5D\xC3\x8B\x41\x08\xA8\x01\x75", "xxxxxxxxxxxx", -6);
-        DEBUG_ASSERT(address);
-        const uintptr_t StoCHandler_Addr = *(uintptr_t*)address;
+        if (!stoc_handler_operand) {
+            return nullptr;
+        }
+        const uintptr_t StoCHandler_Addr = *(uintptr_t*)stoc_handler_operand;
 
         struct GameServer {
             uint8_t h0000[8];
@@ -204,7 +206,6 @@ namespace {
                 }* ls_codec{};
 
                 uint8_t h0010[12]{};
-                // Client codec
                 uint32_t ClientCodecArray[4]{};
                 StoCHandlerArray handlers;
             } * gs_codec;
@@ -804,6 +805,8 @@ void PacketLoggerWindow::Initialize()
 {
     ToolboxWindow::Initialize();
     SettingsRegistry::Register(this, settings);
+    stoc_handler_operand = GW::Scanner::Find("\x75\x04\x33\xC0\x5D\xC3\x8B\x41\x08\xA8\x01\x75", "xxxxxxxxxxxx", -6);
+    SCAN_ASSERT(stoc_handler_operand);
     GW::GameThread::Enqueue([] {
         InitStoC();
         },true);

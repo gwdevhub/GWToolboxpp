@@ -1469,11 +1469,9 @@ void ArmoryWindow::Initialize()
     costume_data_ptr = (CostumeData*)GW::Scanner::Find("\xe5\x09\x00\x00\xf0\x09\x00\x00", "xxxxxxxx", -0xc, GW::ScannerSection::Section_RDATA);
     festival_hat_data_ptr = (FestivalHatData*)GW::Scanner::Find("\xe3\x09\x00\x00\xef\x09\x00\x00", "xxxxxxxx", 0, GW::ScannerSection::Section_RDATA);
 
-#ifdef _DEBUG 
-    ASSERT(UpdateWeaponAnimation_Func);
-    ASSERT(costume_data_ptr);
-    ASSERT(festival_hat_data_ptr);
-#endif
+    SCAN_ASSERT(UpdateWeaponAnimation_Func);
+    SCAN_ASSERT(costume_data_ptr);
+    SCAN_ASSERT(festival_hat_data_ptr);
 
     GW::Chat::CreateCommand(&ChatCmd_HookEntry, L"armory", CmdArmory);
 }

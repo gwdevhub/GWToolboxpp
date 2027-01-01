@@ -152,7 +152,6 @@ namespace {
         int y = 0;
     };
 
-    // Decodes a DDS payload (raw or block-compressed) to tightly-packed A8R8G8B8.
     bool DecodeDdsToArgb(const uint8_t* bytes, size_t size, std::vector<uint32_t>& argb, Vec2i& dims)
     {
         DirectX::ScratchImage loaded;
@@ -182,7 +181,6 @@ namespace {
         return true;
     }
 
-    // Decodes file_id to A8R8G8B8 (ATEX/ATTX, ffna inline DXT chunk, or DDS); stream_id picks a stream.
     bool DecodeTextureToArgb(uint32_t file_id, std::vector<uint32_t>& argb, Vec2i& dims, uint32_t stream_id = 0)
     {
         ArenaNetFileParser::GameAssetFile asset;
@@ -277,7 +275,7 @@ namespace {
                 return static_cast<uint32_t>(std::clamp(static_cast<int>(std::nearbyint(v)), 0, 255));
             };
             for (size_t i = 0; i < base.size(); ++i) {
-                const float m_strength = (mask[i] & 0xFF) / 255.0f; // DXTA mask is greyscale; any channel is the strength
+                const float m_strength = (mask[i] & 0xFF) / 255.0f;
                 const uint32_t c = base[i];
                 const float r = ((c >> 16) & 0xFF) / 255.0f;
                 const float g = ((c >> 8) & 0xFF) / 255.0f;
@@ -590,7 +588,6 @@ void GwDatModule::SaveTextureFromFileIdToFile(uint32_t file_id, const std::files
     if (!file_id || !DecodeTextureToArgb(file_id, argb, dims) || dims.x <= 0 || dims.y <= 0)
         return;
 
-    // Decoded pixels are A8R8G8B8 (D3D byte order is BGRA).
     DirectX::Image src = {};
     src.width = dims.x;
     src.height = dims.y;
@@ -621,6 +618,7 @@ void GwDatModule::Initialize()
 {
     using namespace Downloads;
     ToolboxModule::Initialize();
+    ItemDye::Initialize();
     stopping.store(false, std::memory_order_release);
     const auto assertion = GW::Scanner::FindAssertion("DnApi.cpp", "count && DownloadIsEnabled()", 0, 0);
     const auto function = assertion ? GW::Scanner::ToFunctionStart(assertion) : 0;
@@ -633,6 +631,7 @@ void GwDatModule::Initialize()
             submit_files = reinterpret_cast<SubmitFiles>(function);
         }
     }
+    SCAN_ASSERT(submit_files);
     if (!submit_files)
         Log::Log("[file-server] Client download submission unavailable; standalone downloads remain enabled");
     {
@@ -696,11 +695,10 @@ void GwDatModule::Terminate()
 }
 
 // ============================================================================
-// Archive reader: map the client's on-disk Gw.dat once, parse its MFT, read + decompress by file id.
 // ============================================================================
 namespace {
     const uint8_t kDatMagic[4] = {0x33, 0x41, 0x4e, 0x1a}; // "3ANa"
-    constexpr size_t kMaxView = 0x800000;                  // cap each mapped window at 8 MB
+    constexpr size_t kMaxView = 0x800000;
 
     DWORD AllocationGranularity()
     {
@@ -734,7 +732,6 @@ namespace {
         return true;
     }
 
-    // Full DOS path of a handle (empty on failure); length-sized so installs past MAX_PATH resolve.
     std::wstring HandlePath(HANDLE file)
     {
         const DWORD needed = GetFinalPathNameByHandleW(file, nullptr, 0, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
@@ -748,7 +745,6 @@ namespace {
         return path;
     }
 
-    // Whole-file read-only mapping, or nullptr unless the contents start with the 3ANa magic.
     HANDLE MapDat(HANDLE file)
     {
         const HANDLE mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
@@ -764,7 +760,6 @@ namespace {
         return nullptr;
     }
 
-    // NtQuerySystemInformation(SystemExtendedHandleInformation) enumerates our real open handles.
     constexpr ULONG kSystemExtendedHandleInformation = 64;
     constexpr ULONG kStatusInfoLengthMismatch = 0xC0000004UL;
 
@@ -927,7 +922,6 @@ bool GwDatModule::AcquireMappingInto(void*& out_mapping, long long& out_size)
     return false;
 }
 
-// Reads the header + MFT + hash list from `mapping` into fresh temporaries (untouched on failure).
 bool GwDatModule::ParseFrom(void* mapping_v, long long file_size, std::vector<MftEntry>& slots,
                              std::unordered_map<uint32_t, int>& fileid_to_slot)
 {
@@ -968,7 +962,6 @@ bool GwDatModule::ParseFrom(void* mapping_v, long long file_size, std::vector<Mf
                                        expansion_count * sizeof(MftExpansion)))
         return false;
 
-    // Map each file id to its base slot; reserve + index rather than range-for to avoid rehashing and debug-iterator overhead on this ~150k+ entry table.
     fileid_to_slot.reserve(static_cast<size_t>(expansion_count));
     for (int i = 0; i < expansion_count; ++i) {
         const MftExpansion& e = mftx[static_cast<size_t>(i)];

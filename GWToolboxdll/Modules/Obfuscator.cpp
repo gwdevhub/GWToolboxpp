@@ -838,11 +838,11 @@ void Obfuscator::Initialize()
     Reset();
 
     const auto GetCharacterSummary_Assertion = GW::Scanner::FindAssertion("P:\\Code\\Gw\\Ui\\Char\\UiChInfo.cpp", "!StrCmp(m_characterName, characterInfo.characterName)", 0, 0);
-    DEBUG_ASSERT(GetCharacterSummary_Assertion);
+    SCAN_ASSERT(GetCharacterSummary_Assertion);
     if (GetCharacterSummary_Assertion) {
         // Hook to override character names on login screen
         GetCharacterSummary_Func = reinterpret_cast<GetCharacterSummary_pt>(GW::Scanner::ToFunctionStart(GetCharacterSummary_Assertion));
-        DEBUG_ASSERT(GetCharacterSummary_Func);
+        SCAN_ASSERT(GetCharacterSummary_Func);
         GW::Hook::CreateHook((void**)&GetCharacterSummary_Func, OnGetCharacterSummary, reinterpret_cast<void**>(&RetGetCharacterSummary));
         GW::Hook::EnableHooks(GetCharacterSummary_Func);
         // Patch to allow missing character summary
@@ -851,7 +851,7 @@ void Obfuscator::Initialize()
     }
 
     GetAccountData_Func = (GetAccountData_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("P:\\Code\\Gw\\Ui\\Game\\Vendor\\VnAcctNameSet.cpp", "charName", 0, 0));
-    DEBUG_ASSERT(GetAccountData_Func);
+    SCAN_ASSERT(GetAccountData_Func);
     if (GetAccountData_Func) {
         GW::Hook::CreateHook((void**)&GetAccountData_Func, OnGetAccountInfo, reinterpret_cast<void**>(&GetAccountData_Ret));
         GW::Hook::EnableHooks(GetAccountData_Func);

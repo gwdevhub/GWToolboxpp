@@ -1,6 +1,6 @@
 {
-  "abi": "0x040D0500u",
-  "schema": "b6ad5796d191e095",
+  "abi": "0x040D0700u",
+  "schema": "3d350a2e47d742fb",
   "validation_export": "GWCA_ValidateApi",
   "exports": [
     {
@@ -3132,6 +3132,12 @@
     {
       "name": "GW_FatalAssert",
       "signature": "void __cdecl GW_FatalAssert(const char* expr, const char* file, unsigned int line, const char* function) noexcept",
+      "guards": [],
+      "header": "GWCA/Utilities/Debug.h"
+    },
+    {
+      "name": "GW_GetScanFailures",
+      "signature": "const char* __cdecl GW_GetScanFailures() noexcept",
       "guards": [],
       "header": "GWCA/Utilities/Debug.h"
     },

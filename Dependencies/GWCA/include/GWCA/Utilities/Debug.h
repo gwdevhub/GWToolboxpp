@@ -56,6 +56,18 @@ namespace GW
         unsigned int line,
         const char *function);
 
+    // Newline-separated list of game scans that found nothing; always empty in release builds.
+    const char* GetScanFailures();
+
+#ifdef GWCA_BUILD_EXPORTS
+    void RecordScanFailure(const char* name, const char* file, unsigned int line);
+#ifdef _DEBUG
+    #define GWCA_SCAN_ASSERT(expr) ((void)(!!(expr) || (GW::RecordScanFailure(#expr, __FILE_NAME__, (unsigned)__LINE__), 0)))
+#else
+    #define GWCA_SCAN_ASSERT(expr) ((void)sizeof(!(expr)))
+#endif
+#endif
+
     void __cdecl LogMessageV(
         LogLevel level,
         const char *file,
@@ -84,6 +96,7 @@ namespace GW {
     extern "C" GWCA_API void __cdecl GW_RegisterLogHandler(LogHandler handler, void* context) noexcept;
     extern "C" GWCA_API void __cdecl GW_RegisterPanicHandler(PanicHandler handler, void* context) noexcept;
     extern "C" GWCA_API void __cdecl GW_FatalAssert(const char* expr, const char* file, unsigned int line, const char* function) noexcept;
+    extern "C" GWCA_API const char* __cdecl GW_GetScanFailures() noexcept;
     extern "C" GWCA_API void __cdecl GW_LogMessageV(LogLevel level, const char* file, unsigned int line, const char* function, const char* fmt, va_list args) noexcept;
 }
 
@@ -102,6 +115,11 @@ namespace GW {
     inline void FatalAssert(const char* expr, const char* file, unsigned int line, const char* function)
     {
         return GWCA_CALL_C(GW_FatalAssert, expr, file, line, function);
+    }
+
+    inline const char* GetScanFailures()
+    {
+        return GWCA_CALL_C(GW_GetScanFailures);
     }
 
     inline void LogMessageV(LogLevel level, const char* file, unsigned int line, const char* function, const char* fmt, va_list args)

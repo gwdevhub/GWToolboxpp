@@ -8,6 +8,8 @@
 // GW's dye colour for item icons. The game computes five draw parameters from the item's dye slots and dye tint;
 // this turns them into the 3x4 colour transform GW's draw code applies to the icon's dyed pixels.
 namespace ItemDye {
+    void Initialize();
+
     // Row-major 3x4 affine colour transform: each output channel is row . (r, g, b, 1), with r, g, b in 0..1.
     using Transform = std::array<std::array<float, 4>, 3>;
 

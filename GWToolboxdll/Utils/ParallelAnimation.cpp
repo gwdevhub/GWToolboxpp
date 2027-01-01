@@ -281,10 +281,10 @@ namespace {
     }
 }
 
-bool ParallelAnimation::Initialize()
+void ParallelAnimation::Initialize()
 {
     const auto cores = std::thread::hardware_concurrency();
-    if (cores < 4) return true;
+    if (cores < 4) return;
 
     const auto assertion = GW::Scanner::FindAssertion("MdlAnim.cpp", "skel1&&skel2", 0, 0);
     if (assertion) Evaluate_Func = (Evaluate_pt)GW::Scanner::ToFunctionStart(assertion, 0x200);
@@ -295,8 +295,10 @@ bool ParallelAnimation::Initialize()
         const auto found = GW::Scanner::Find(patterns[kind], "xxxxx");
         const auto start = found ? (Sample_pt)GW::Scanner::ToFunctionStart(found, 0x40) : nullptr;
         if (start && SamplesLikeAKeyframeReader(start, static_cast<Kind>(kind))) sample_func[kind] = start;
+        SCAN_ASSERT(sample_func[kind]);
     }
-    if (!(Evaluate_Func && sample_func[Rotation] && sample_func[Vector])) return false;
+    SCAN_ASSERT(Evaluate_Func);
+    if (!(Evaluate_Func && sample_func[Rotation] && sample_func[Vector])) return;
 
     jobs = std::make_unique<Job[]>(kMaxReads);
     reads.reserve(kMaxReads);
@@ -311,7 +313,6 @@ bool ParallelAnimation::Initialize()
     GW::Hook::EnableHooks(sample_func[Rotation]);
     GW::Hook::EnableHooks(sample_func[Vector]);
     GW::Hook::EnableHooks(Evaluate_Func);
-    return true;
 }
 
 void ParallelAnimation::Terminate()

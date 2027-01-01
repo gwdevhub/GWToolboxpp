@@ -148,6 +148,7 @@ void SplashScreenModule::LoadSettings(SettingsDoc& doc, ToolboxIni* legacy)
 
     DnCtlImageCtor_Func = reinterpret_cast<DnCtlImageCtor_pt>(
         GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("DnCtl.cpp", "m_image", 0, 0), 0xfff));
+    SCAN_ASSERT(DnCtlImageCtor_Func);
     if (!DnCtlImageCtor_Func) {
         Log::Log("[SplashScreen] splash image ctor not found; module inactive\n");
         return;

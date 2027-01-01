@@ -50,4 +50,8 @@ namespace Log {
     void WarningW(const wchar_t* format, ...);
 
     void FatalAssert(const char* expr, const char* file, const unsigned line);
+
+    void ScanFailed(const char* expr, const char* file, unsigned line);
+    // Logs any scans that failed since the last call; Debug builds then assert with the whole list.
+    void ReportScanFailures();
 }

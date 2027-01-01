@@ -248,14 +248,14 @@ void CameraUnlockModule::Initialize()
         GW::Hook::CreateHook((void**)&OnSetCameraMode_Func, OnSetCameraMode, (void**)&OnSetCameraMode_Ret);
         GW::Hook::EnableHooks(OnSetCameraMode_Func);
     }
-    DEBUG_ASSERT(OnSetCameraMode_Func);
+    SCAN_ASSERT(OnSetCameraMode_Func);
 
     GetCameraEye_Func = (GetCameraEye_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindNthUseOfString("*fov != 0.0f", 0));
     if (GetCameraEye_Func) {
         GW::Hook::CreateHook((void**)&GetCameraEye_Func, OnGetCameraEye, (void**)&GetCameraEye_Ret);
         GW::Hook::EnableHooks(GetCameraEye_Func);
     }
-    DEBUG_ASSERT(GetCameraEye_Func);
+    SCAN_ASSERT(GetCameraEye_Func);
 
     const auto set_rotation_speed_call = GW::Scanner::Find("\xff\xb3\xcc\x04\x00\x00", "xxxxxx", -5);
     SetRotationSpeed_Func = (SetRotationSpeed_pt)GW::Scanner::FunctionFromNearCall(set_rotation_speed_call);
@@ -263,7 +263,7 @@ void CameraUnlockModule::Initialize()
         GW::Hook::CreateHook((void**)&SetRotationSpeed_Func, OnSetRotationSpeed, (void**)&SetRotationSpeed_Ret);
         GW::Hook::EnableHooks(SetRotationSpeed_Func);
     }
-    DEBUG_ASSERT(SetRotationSpeed_Func);
+    SCAN_ASSERT(SetRotationSpeed_Func);
 }
 void CameraUnlockModule::LoadSettings(SettingsDoc& doc, ToolboxIni* legacy) {
     ToolboxModule::LoadSettings(doc, legacy);

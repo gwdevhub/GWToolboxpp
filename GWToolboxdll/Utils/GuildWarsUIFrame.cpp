@@ -104,6 +104,7 @@ namespace {
         if (cached) return cached;
         const auto site = GW::Scanner::FindAssertion("UiCtlBtn.cpp", "!s_btnCheckImageList", 0, 0);
         cached = (GW::UI::UIInteractionCallback)GW::Scanner::ToFunctionStart(site);
+        SCAN_ASSERT(cached);
         return cached;
     }
 }

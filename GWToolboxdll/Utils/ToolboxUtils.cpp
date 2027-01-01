@@ -459,12 +459,10 @@ namespace GW {
         GW::Array<AvailableCharacterInfo>* GetAvailableChars()
         {
             if (!available_chars_ptr) {
-                const auto address = GW::Scanner::Find("\x8b\x35\x00\x00\x00\x00\x57\x69\xF8\x84\x00\x00\x00", "xx????xxxxxxx", 0x2);
-#ifdef _DEBUG
-                ASSERT(address);
-#endif
-                if (address) {
-                    available_chars_ptr = *(GW::Array<AvailableCharacterInfo>**)address;
+                const auto available_chars_operand = GW::Scanner::Find("\x8b\x35\x00\x00\x00\x00\x57\x69\xF8\x84\x00\x00\x00", "xx????xxxxxxx", 0x2);
+                SCAN_ASSERT(available_chars_operand);
+                if (available_chars_operand) {
+                    available_chars_ptr = *(GW::Array<AvailableCharacterInfo>**)available_chars_operand;
                 }
             }
             return available_chars_ptr;
@@ -485,11 +483,11 @@ namespace GW {
         const UUID* GetPortalAccountUuid()
         {
             if (!account_uuid) {
-                auto address = GW::Scanner::Find("\x50\x6a\x18\x6a\x02\xff\x15", "xxxxxxx", 0x7);
-                DEBUG_ASSERT(address);
-                if (address && GW::Scanner::IsValidPtr(*(uintptr_t*)address, GW::ScannerSection::Section_DATA)) {
-                    address = *(uintptr_t*)address;
-                    account_uuid = (GUID*)(address + 0x90);
+                auto account_uuid_operand = GW::Scanner::Find("\x50\x6a\x18\x6a\x02\xff\x15", "xxxxxxx", 0x7);
+                SCAN_ASSERT(account_uuid_operand);
+                if (account_uuid_operand && GW::Scanner::IsValidPtr(*(uintptr_t*)account_uuid_operand, GW::ScannerSection::Section_DATA)) {
+                    account_uuid_operand = *(uintptr_t*)account_uuid_operand;
+                    account_uuid = (GUID*)(account_uuid_operand + 0x90);
                 }
             }
             return account_uuid;

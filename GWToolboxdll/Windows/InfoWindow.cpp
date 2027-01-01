@@ -537,6 +537,7 @@ namespace {
 
     typedef void(__cdecl* DoAsyncDecodeStr_pt)(const wchar_t* s, void* cb, void* wParam);
     DoAsyncDecodeStr_pt ValidateAsyncDecodeStr_Func = 0, ValidateAsyncDecodeStr_Ret = 0;
+    uintptr_t validate_async_decode_str_address = 0, create_texture_address = 0, set_fps_limits_address = 0, file_id_table_operand = 0;
 
     typedef bool(__cdecl* GWCA_SendUIMessage_pt)(GW::UI::UIMessage msgid, void* wParam, void* lParam, bool skip_hooks);
     GWCA_SendUIMessage_pt GWCA_SendUIMessage_Func = 0, GWCA_SendUIMessage_Ret = 0;
@@ -638,8 +639,7 @@ namespace {
     {
         if (hook && ValidateAsyncDecodeStr_Func) return;
         if (hook) {
-            ValidateAsyncDecodeStr_Func = (DoAsyncDecodeStr_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindUseOfString("(codedString[0] & ~WORD_BIT_MORE) >= WORD_VALUE_BASE"));
-            DEBUG_ASSERT(ValidateAsyncDecodeStr_Func);
+            ValidateAsyncDecodeStr_Func = (DoAsyncDecodeStr_pt)validate_async_decode_str_address;
             if (ValidateAsyncDecodeStr_Func) {
                 GW::Hook::CreateHook((void**)&ValidateAsyncDecodeStr_Func, OnValidateAsyncDecodeStr, (void**)&ValidateAsyncDecodeStr_Ret);
                 GW::Hook::EnableHooks(ValidateAsyncDecodeStr_Func);
@@ -658,8 +658,7 @@ namespace {
     {
         if (hook && CreateTexture_Func) return;
         if (hook) {
-            CreateTexture_Func = (CreateTexture_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("GrTex2d.cpp", "!(flags & GR_TEXTURE_TRANSFER_OWNERSHIP)", 0, 0));
-            DEBUG_ASSERT(CreateTexture_Func);
+            CreateTexture_Func = (CreateTexture_pt)create_texture_address;
             if (CreateTexture_Func) {
                 GW::Hook::CreateHook((void**)&CreateTexture_Func, OnCreateTexture, (void**)&CreateTexture_Ret);
                 GW::Hook::EnableHooks(CreateTexture_Func);
@@ -735,8 +734,7 @@ namespace {
     {
         wchar_t** file_ids = 0;
         ArenaNetFileParser::GameAssetFile asset;
-        auto addr = GW::Scanner::FindUseOfString("index < arrsize(s_fileId)", 0x11);
-        DEBUG_ASSERT(addr);
+        const auto addr = file_id_table_operand;
         if (!(addr && GW::Scanner::IsValidPtr(*(uintptr_t*)addr, GW::ScannerSection::Section_DATA))) {
             return false;
         }
@@ -774,8 +772,7 @@ namespace {
     void DrawDebugInfo()
     {
         if (!SetFpsLimits_Func) {
-            SetFpsLimits_Func = (SetFpsLimits_pt)GW::Scanner::ToFunctionStart(GW::Scanner::Find("\x68\x40\x42\x0f\x00\xe8", "xxxxxx"));
-            DEBUG_ASSERT(SetFpsLimits_Func);
+            SetFpsLimits_Func = (SetFpsLimits_pt)set_fps_limits_address;
             if (SetFpsLimits_Func) {
                 GW::Hook::CreateHook((void**)&SetFpsLimits_Func, OnSetFpsLimits, (void**)&SetFpsLimits_Ret);
                 GW::Hook::EnableHooks(SetFpsLimits_Func);
@@ -1078,6 +1075,15 @@ void InfoWindow::Initialize()
 {
     ToolboxWindow::Initialize();
     SettingsRegistry::Register(this, settings);
+
+    validate_async_decode_str_address = GW::Scanner::ToFunctionStart(GW::Scanner::FindUseOfString("(codedString[0] & ~WORD_BIT_MORE) >= WORD_VALUE_BASE"));
+    create_texture_address = GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("GrTex2d.cpp", "!(flags & GR_TEXTURE_TRANSFER_OWNERSHIP)", 0, 0));
+    set_fps_limits_address = GW::Scanner::ToFunctionStart(GW::Scanner::Find("\x68\x40\x42\x0f\x00\xe8", "xxxxxx"));
+    file_id_table_operand = GW::Scanner::FindUseOfString("index < arrsize(s_fileId)", 0x11);
+    SCAN_ASSERT(validate_async_decode_str_address);
+    SCAN_ASSERT(create_texture_address);
+    SCAN_ASSERT(set_fps_limits_address);
+    SCAN_ASSERT(file_id_table_operand);
 
     ui_message_packets_recorded = CircularBuffer<UIMessagePacket>(512);
     event_message_packets_recorded = CircularBuffer<EventPacket>(512);

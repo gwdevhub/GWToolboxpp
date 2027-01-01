@@ -945,8 +945,8 @@ void WorldMapWidget::Initialize()
         view_all_carto_areas_patch.SetRedirect(address, reinterpret_cast<void*>(GetCartographyFlagsForArea));
     }
 
-    ASSERT(view_all_outposts_patch.IsValid());
-    ASSERT(view_all_carto_areas_patch.IsValid());
+    SCAN_ASSERT(view_all_outposts_patch.IsValid());
+    SCAN_ASSERT(view_all_carto_areas_patch.IsValid());
 
     const GW::UI::UIMessage ui_messages[] = {GW::UI::UIMessage::kQuestAdded,      GW::UI::UIMessage::kSendSetActiveQuest, GW::UI::UIMessage::kMapLoaded,
                                              GW::UI::UIMessage::kOnScreenMessage, GW::UI::UIMessage::kSendAbandonQuest,   GW::UI::UIMessage::kLoadMapContext};

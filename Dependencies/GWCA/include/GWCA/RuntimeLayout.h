@@ -2,9 +2,9 @@
 #include <cstddef>
 #include <cstdint>
 namespace GW::Runtime {
-inline constexpr size_t ExportCount = 578;
-inline constexpr uint64_t Schema = 0xb6ad5796d191e095ULL;
-inline constexpr uint32_t AbiVersion = 0x040D0500u;
+inline constexpr size_t ExportCount = 579;
+inline constexpr uint64_t Schema = 0x3d350a2e47d742fbULL;
+inline constexpr uint32_t AbiVersion = 0x040D0700u;
 enum class Export : size_t {
 GW_GetAccountContext,
 GW_GetAgentContext,
@@ -528,6 +528,7 @@ GW_UI_RemoveCreateUIComponentCallbackNative,
 GW_RegisterLogHandler,
 GW_RegisterPanicHandler,
 GW_FatalAssert,
+GW_GetScanFailures,
 GW_LogMessageV,
 GW_Hook_TableBytes,
 GW_Hook_InitializeWasm,
@@ -1108,6 +1109,7 @@ inline constexpr const char* ExportNames[ExportCount] = {
 "GW_RegisterLogHandler",
 "GW_RegisterPanicHandler",
 "GW_FatalAssert",
+"GW_GetScanFailures",
 "GW_LogMessageV",
 #if ((GWCA_WASM))
 "GW_Hook_TableBytes",

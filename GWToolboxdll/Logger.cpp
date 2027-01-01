@@ -157,7 +157,7 @@ namespace {
     void HookGWLogger() {
         if (LogWithArguments_Func) return;
         LogWithArguments_Func = (LogWithArguments_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("Log.cpp", "argListPtr", 0, 0));
-        DEBUG_ASSERT(LogWithArguments_Func);
+        SCAN_ASSERT(LogWithArguments_Func);
         if (!LogWithArguments_Func) return;
         GW::Hook::CreateHook((void**)&LogWithArguments_Func, OnLogWithArguments, (void**)&LogWithArguments_Ret);
         GW::Hook::EnableHooks(LogWithArguments_Func);
@@ -175,6 +175,43 @@ static void GWCALogHandler(
     [[maybe_unused]] const char* function)
 {
     Log::Log("[GWCA] %s", msg);
+}
+
+namespace {
+    std::set<std::string> seen_scan_failures;
+    std::string unreported_scan_failures;
+    bool gwca_scan_failures_read = false;
+}
+
+void Log::ScanFailed(const char* expr, const char* file, const unsigned line)
+{
+    const auto entry = std::format("{} ({}:{})", expr, file, line);
+    if (!seen_scan_failures.insert(entry).second) return;
+    Log("[scan] FAILED %s\n", entry.c_str());
+    FlushFile();
+    unreported_scan_failures += "\n" + entry;
+}
+
+void Log::ReportScanFailures()
+{
+    if (!gwca_scan_failures_read) {
+        gwca_scan_failures_read = true;
+        // Looked up by name so that a gwca.dll without this export still loads.
+        using GetScanFailures_pt = const char*(__cdecl*)();
+        const auto gwca = GetModuleHandleW(L"gwca.dll");
+        const auto get_failures = gwca ? reinterpret_cast<GetScanFailures_pt>(GetProcAddress(gwca, "GW_GetScanFailures")) : nullptr;
+        const std::string failures = get_failures ? get_failures() : "";
+        if (!failures.empty()) {
+            Log("[scan] FAILED in GWCA:\n%s", failures.c_str());
+            unreported_scan_failures += "\nGWCA:\n" + failures;
+        }
+    }
+    if (unreported_scan_failures.empty()) return;
+    const auto report = std::exchange(unreported_scan_failures, {});
+    FlushFile();
+#ifdef _DEBUG
+    FatalAssert(("game scans failed:" + report).c_str(), __FILE_NAME__, __LINE__);
+#endif
 }
 
 void Log::FatalAssert(const char* expr, const char* file, const unsigned line)

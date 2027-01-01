@@ -265,7 +265,6 @@ namespace {
         ASSERT(GetWindowRect(GW::MemoryMgr::GetGWWindowHandle(), &out.gw_window_pos));
     }
 
-    // Run this on the game thread.
     void SetPreferences(PreferencesStruct& in)
     {
         for (auto i = 0u; i < in.preference_values.size() && i < std::to_underlying(GW::UI::NumberPreference::Count); i++) {
@@ -296,7 +295,7 @@ namespace {
 
     void LoadPreferences(PreferencesStruct& prefs, const ToolboxIni& ini)
     {
-        GetPreferences(prefs); // Use current settings as a default
+        GetPreferences(prefs);
 
         for (size_t key = 0; key < prefs.preference_values.size(); key++) {
             prefs.preference_values[key] = ini.GetLongValue(ini_label_numbers, number_pref_names[key], prefs.preference_values[key]);
@@ -333,7 +332,7 @@ namespace {
 
     void LoadPreferences(PreferencesStruct& prefs, const guild_wars_settings_json::PreferencesJson& json)
     {
-        GetPreferences(prefs); // Use current settings as a default
+        GetPreferences(prefs);
 
         const auto get_or = [](const std::map<std::string, uint32_t>& values, const char* name, const uint32_t current) {
             const auto found = values.find(name);
@@ -402,7 +401,6 @@ namespace {
             }
 
             if (filename_cpy.extension() == L".ini") {
-                // Legacy preset format; still readable, but presets are only ever written as .json now
                 ToolboxIni ini;
                 const auto err = ini.LoadFile(filename_cpy.string().c_str());
                 if (err != SI_OK) {
@@ -433,7 +431,6 @@ namespace {
         return std::filesystem::path(TextUtils::StringToWString(TextUtils::GuidToString(&uuid)) + L"_GuildWarsSettings.json");
     }
 
-    // Prefer the .json preset; fall back to a legacy .ini preset with the same basename
     std::filesystem::path ResolveExistingPreset(std::filesystem::path filename)
     {
         if (filename.extension() == L".json" && !std::filesystem::exists(filename)) {
@@ -452,7 +449,6 @@ namespace {
             return;
         }
         auto filename = std::filesystem::path(result);
-        // Presets are only ever written as .json
         if (filename.extension() != L".json") {
             filename.replace_extension(L".json");
         }
@@ -517,7 +513,7 @@ namespace {
         HRESULT hr = d3d9Device->QueryInterface(interface_iid, (void**)&dxvkInterface);
 
         if (SUCCEEDED(hr)) {
-            dxvkInterface->Release();  // Release the DXVK-specific interface.
+            dxvkInterface->Release();
             return true;
         }
 
@@ -565,7 +561,7 @@ namespace {
             UINT productNameValueSize;
 
             if (VerQueryValueA(versionInfo, nameQueryPath, &productNameValue, &productNameValueSize)) {
-                productName.assign(static_cast<const char*>(productNameValue), productNameValueSize - 1);  // Exclude the null terminator
+                productName.assign(static_cast<const char*>(productNameValue), productNameValueSize - 1);
             }
 
             char versionQueryPath[256];
@@ -575,7 +571,7 @@ namespace {
             UINT productVersionValueSize;
 
             if (VerQueryValueA(versionInfo, versionQueryPath, &productVersionValue, &productVersionValueSize)) {
-                productVersion.assign(static_cast<const char*>(productVersionValue), productVersionValueSize - 1);  // Exclude the null terminator
+                productVersion.assign(static_cast<const char*>(productVersionValue), productVersionValueSize - 1);
             }
         }
 
@@ -649,9 +645,9 @@ void GuildWarsSettingsModule::Initialize()
     if (address && GW::Scanner::IsValidPtr(*(uintptr_t*)address)) {
         key_mappings_array = *(uint32_t**)address;
     }
-#ifdef _DEBUG
-    ASSERT(key_mappings_array);
-#endif
+    SCAN_ASSERT(key_mappings_array);
+    GW::AccountMgr::GetAvailableChars();
+    GW::AccountMgr::GetPortalAccountUuid();
 
     GW::Chat::CreateCommand(&ChatCmd_HookEntry, L"saveprefs", CmdSave);
 

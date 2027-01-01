@@ -35,12 +35,12 @@ namespace {
     KeysHeldBitset wndproc_keys_held;
 
 
-    bool clickerActive = false;   // clicker is active or not
-    bool dropCoinsActive = false; // coin dropper is active or not
+    bool clickerActive = false;
+    bool dropCoinsActive = false;
     bool map_change_triggered = false;
 
-    clock_t clickerTimer = 0;   // timer for clicker
-    clock_t dropCoinsTimer = 0; // timer for coin dropper
+    clock_t clickerTimer = 0;
+    clock_t dropCoinsTimer = 0;
 
     TBHotkey* current_hotkey = nullptr;
 
@@ -108,6 +108,9 @@ namespace {
         return hk;
     }
 
+    using GetActionLabel_pt = wchar_t*(__cdecl*)(GW::UI::ControlAction action);
+    GetActionLabel_pt GetActionLabel_Func = nullptr;
+
     bool loaded_action_labels = false;
     // NB: GetActionLabel_Func() must be called when we're in-game, because it relies on other gw modules being loaded internally.
     // Because we only draw this module when we're in-game, we just need to call this from the Draw() loop instead of on Initialise()
@@ -118,10 +121,6 @@ namespace {
         }
         loaded_action_labels = true;
 
-        using GetActionLabel_pt = wchar_t*(__cdecl*)(GW::UI::ControlAction action);
-        const auto GetActionLabel_Func = reinterpret_cast<GetActionLabel_pt>(GW::Scanner::Find("\x83\xfe\x5b\x74\x27\x83\xfe\x5c\x74\x22\x83\xfe\x5d\x74\x1d", "xxxxxxxxxxxxxxx", -0x7));
-        DEBUG_ASSERT(GetActionLabel_Func);
-        GWCA_INFO("[SCAN] GetActionLabel_Func = %p\n", reinterpret_cast<void*>(GetActionLabel_Func));
         if (!GetActionLabel_Func) {
             return;
         }
@@ -230,7 +229,6 @@ namespace {
         return true;
     }
 
-    // Called in Update loop after WM_ACTIVATE has been received via WndProc
     bool OnWindowActivated(const bool activated)
     {
         if (!IsMapReady()) {
@@ -258,14 +256,13 @@ namespace {
     }
 
     inline void GetKeysHeld(KeysHeldBitset& keysHeld) {
-        keysHeld.reset(); // Clear previous key states
+        keysHeld.reset();
         BYTE keyState[256];
 
         if (GetKeyboardState(keyState)) {
             for (uint32_t vkey = 0; vkey < 256; ++vkey) {
-                // Check if the high-order bit is set (key is pressed)
                 if (keyState[vkey] & 0x80) {
-                    keysHeld.set(vkey); // Mark key as pressed
+                    keysHeld.set(vkey);
                 }
             }
         }
@@ -340,6 +337,9 @@ void HotkeysWindow::Initialize()
 {
     ToolboxWindow::Initialize();
     SettingsRegistry::Register(this, settings);
+    GetActionLabel_Func = reinterpret_cast<GetActionLabel_pt>(GW::Scanner::Find("\x83\xfe\x5b\x74\x27\x83\xfe\x5c\x74\x22\x83\xfe\x5d\x74\x1d", "xxxxxxxxxxxxxxx", -0x7));
+    SCAN_ASSERT(GetActionLabel_Func);
+    GWCA_INFO("[SCAN] GetActionLabel_Func = %p\n", reinterpret_cast<void*>(GetActionLabel_Func));
     clickerTimer = TIMER_INIT();
     dropCoinsTimer = TIMER_INIT();
 }
@@ -492,7 +492,7 @@ void HotkeysWindow::LoadSettings(SettingsDoc& doc, ToolboxIni* legacy)
     doc.GetStruct(Name(), settings);
 
     while (!TBHotkey::all_hotkeys.empty())
-        delete TBHotkey::all_hotkeys[0]; // removes the first element in the destructor
+        delete TBHotkey::all_hotkeys[0];
 
     std::vector<HotkeyEntry> entries;
     if (doc.Get(Name(), "hotkeys", entries)) {
@@ -571,7 +571,7 @@ bool HotkeysWindow::WndProc(const UINT Message, const WPARAM wParam, LPARAM)
     auto check_trigger = [](TBHotkey* hk, bool is_key_up, uint32_t keyData, bool is_in_controller_mode) {
         if (hk->pressed) return false;
         if (hk->trigger_on_key_up != is_key_up) return false;
-        if (!hk->key_combo.test(keyData)) return false; // The triggering key isn't included in this hotkey's combo
+        if (!hk->key_combo.test(keyData)) return false;
         if (hk->strict_key_combo) return hk->key_combo == wndproc_keys_held;
         if (is_in_controller_mode && !hk->trigger_in_controller_mode) return false;
         if (!is_in_controller_mode && !hk->trigger_in_desktop_mode) return false;
@@ -587,7 +587,6 @@ bool HotkeysWindow::WndProc(const UINT Message, const WPARAM wParam, LPARAM)
 
         bool is_in_controller_mode = GW::UI::IsInControllerMode();
 
-        // Step 1: Find all hotkeys that match the currently pressed keys
         for (TBHotkey* hk : valid_hotkeys) {
             if (is_key_up) hk->pressed = false;
 
@@ -601,7 +600,6 @@ bool HotkeysWindow::WndProc(const UINT Message, const WPARAM wParam, LPARAM)
 
         bool triggered = false;
 
-        // Step 2: Trigger only the most specific hotkeys
         for (TBHotkey* hk : matching_hotkeys) {
             if (hk->key_combo.count() == max_modifier_count) {
                 PushPendingHotkey(hk);
@@ -613,7 +611,7 @@ bool HotkeysWindow::WndProc(const UINT Message, const WPARAM wParam, LPARAM)
             }
         }
 
-        return triggered; // If any hotkey blocked input, return true to prevent the key event from reaching GW
+        return triggered;
     };
 
     switch (Message) {
@@ -653,7 +651,7 @@ void HotkeysWindow::Update(const float)
     if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
         if (map_change_triggered) {
             map_change_triggered = false;
-            while (PopPendingHotkey()) {} // Clear any pending hotkeys from the last map
+            while (PopPendingHotkey()) {}
             for (auto hk : TBHotkey::all_hotkeys) {
                 hk->pressed = false;
             }

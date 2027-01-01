@@ -1,7 +1,7 @@
 #pragma once
 
 namespace ParallelAnimation {
-    bool Initialize();
+    void Initialize();
     void Terminate();
     void NewFrame(bool enabled);
 }

@@ -68,9 +68,7 @@ void InventoryOverlayWidget::Initialize() {
         GW::Hook::CreateHook((void**)&InventorySlot_UICallback_Func, OnInventorySlot_UICallback, (void**)&InventorySlot_UICallback_Ret);
         GW::Hook::EnableHooks(InventorySlot_UICallback_Func);
     }
-#if _DEBUG
-    ASSERT(InventorySlot_UICallback_Func);
-#endif
+    SCAN_ASSERT(InventorySlot_UICallback_Func);
 }
 void InventoryOverlayWidget::LoadSettings(SettingsDoc& doc, ToolboxIni* legacy) {
     ToolboxWidget::LoadSettings(doc, legacy);

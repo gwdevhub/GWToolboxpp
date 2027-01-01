@@ -72,10 +72,8 @@ void VendorFix::Initialize() {
         GW::Hook::CreateHook((void**)&Crafter_Create_UICtlCallback_Func, OnCrafterCreateWindow, (void**)&Crafter_Create_UICtlCallback_Ret);
         GW::Hook::EnableHooks(Crafter_Create_UICtlCallback_Func);
     }
-#ifdef _DEBUG
-    ASSERT(Collector_Create_UICtlCallback_Func);
-    ASSERT(Crafter_Create_UICtlCallback_Func);
-#endif
+    SCAN_ASSERT(Collector_Create_UICtlCallback_Func);
+    SCAN_ASSERT(Crafter_Create_UICtlCallback_Func);
 }
 void VendorFix::Terminate() {
     ToolboxModule::Terminate();

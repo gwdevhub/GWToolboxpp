@@ -17,7 +17,6 @@
 #include <Timer.h>
 #include <Utils/GameWorldCompositor.h>
 
-// The shared world shaders live with the original in-game renderer; both consumers use them.
 #include "Widgets/Minimap/Shaders/game_world_renderer_vs.h"
 #include "Widgets/Minimap/Shaders/game_world_renderer_dotted_ps.h"
 
@@ -187,6 +186,8 @@ namespace {
         else if (FrCacheRenderAll_Func)
             graphics_log.Add("Failed: the game's render list was not found.");
 
+        SCAN_ASSERT(FrCacheRenderAll_Func);
+        SCAN_ASSERT(frame_render_context);
         if (!frame_render_context)
             FrCacheRenderAll_Func = 0;
         return FrCacheRenderAll_Func != 0;

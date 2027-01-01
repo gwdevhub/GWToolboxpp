@@ -370,6 +370,83 @@ namespace GW {
     static_assert(offsetof(ModelGeometry, stage_fields) == 0x114, "struct ModelGeometry has incorrect layout");
     static_assert(offsetof(ModelGeometry, shader_materials) == 0x12C, "struct ModelGeometry has incorrect layout");
 
+    // A bone's keys: each list is uint32_t times[count] in 1/100000 s, then count values; positions, rotations, then scales.
+    struct ModelBoneTrack {
+        /* +h0000 */ uint16_t position_key_count; // Vec3f values, added to ModelBone::position
+        /* +h0002 */ uint16_t rotation_key_count; // quaternion values
+        /* +h0004 */ uint16_t scale_key_count; // Vec3f values
+    };
+    static_assert(sizeof(ModelBoneTrack) == 0x6, "struct ModelBoneTrack has incorrect size");
+
+    namespace ModelBoneFlags {
+        constexpr uint32_t DepthMask = 0xff; // the matrix stack depth the bone builds on
+        constexpr uint32_t AttachmentMask = 0x1f00; // models and emitters placed at the bone
+        constexpr uint32_t NoMatrix = 0x10000000; // the bone writes nothing to the GrModel
+        constexpr uint32_t BillboardMask = 0xc0000000;
+    }
+
+    struct ModelBone {
+        /* +h0000 */ Vec3f position;
+        /* +h000C */ uint32_t flags; // ModelBoneFlags
+        /* +h0010 */ ModelBoneTrack* track;
+    };
+    static_assert(sizeof(ModelBone) == 0x14, "struct ModelBone has incorrect size");
+
+    struct ModelSkeleton {
+        /* +h0000 */ uint32_t h0000[0x1D];
+        /* +h0074 */ uint32_t bone_count;
+        /* +h0078 */ uint32_t h0078;
+        /* +h007C */ ModelBone* bones;
+    };
+    static_assert(offsetof(ModelSkeleton, bones) == 0x7C, "struct ModelSkeleton has incorrect layout");
+
+    struct ModelAnimData;
+
+    struct ModelAnimDataVTable {
+        ModelAnimData*(__fastcall* Destruct)(ModelAnimData* this_ptr, uint32_t edx, uint32_t flags);
+    };
+
+    // A model file's animation (MdlBuild.cpp, vtable 0x00a7d690), shared by its Models; Destruct frees the bones and tracks.
+    // At ref_count 0 it waits on an unused list for a second before Destruct, so hook Destruct to hold pointers into it.
+    struct ModelAnimData {
+        /* +h0000 */ ModelAnimDataVTable* vtable;
+        /* +h0004 */ uint32_t h0004[2];
+        /* +h000C */ uint32_t ref_count;
+        /* +h0010 */ uint32_t h0010[2];
+        /* +h0018 */ uint32_t unused_expiry; // game clock, milliseconds
+        /* +h001C */ uint32_t h001C[7];
+        /* +h0038 */ ModelSkeleton skeleton;
+        /* +h00B8 */ uint32_t h00B8[0x15];
+        /* +h010C */ uint32_t alternate_count;
+        /* +h0110 */ uint32_t h0110;
+        /* +h0114 */ ModelAnimData** alternates; // ModelSequence::alternate picks one, counting from 1
+        /* +h0118 */ ModelAnimData* h0118; // arrays equal to this one's are not freed with this data
+    };
+    static_assert(offsetof(ModelAnimData, skeleton) == 0x38, "struct ModelAnimData has incorrect layout");
+    static_assert(offsetof(ModelAnimData, alternates) == 0x114, "struct ModelAnimData has incorrect layout");
+    static_assert(sizeof(ModelAnimData) == 0x11C, "struct ModelAnimData has incorrect size");
+
+    struct ModelSequence {
+        /* +h0000 */ uint32_t h0000;
+        /* +h0004 */ uint32_t alternate; // 0 for the Model's own ModelAnimData
+        /* +h0008 */ int32_t start; // 1/100000 s, as are end and loop_offset
+        /* +h000C */ int32_t end;
+        /* +h0010 */ uint32_t h0010;
+        /* +h0014 */ int32_t loop_offset; // a loop returns to start + loop_offset
+    };
+
+    namespace ModelAnimStateFlags {
+        constexpr uint32_t ClampAtEnd = 0x4;
+        constexpr uint32_t Paused = 0x8;
+    }
+
+    struct ModelAnimState {
+        /* +h0000 */ uint32_t flags; // ModelAnimStateFlags
+        /* +h0004 */ int32_t time; // 1/100000 s, advanced by the frame's delta as the Model is updated
+        /* +h0008 */ ModelSequence* sequence;
+    };
+    static_assert(sizeof(ModelAnimState) == 0xC, "struct ModelAnimState has incorrect size");
+
     namespace ModelFlags {
         constexpr uint32_t DebugTint = 0x1000; // set while display_mode is 2
         constexpr uint32_t Rotated = 0x20000; // axis_a and axis_b hold a rotation
@@ -385,13 +462,19 @@ namespace GW {
     struct Model {
         /* +h0000 */ uint32_t h0000[2];
         /* +h0008 */ ModelGeometry* geometry;
-        /* +h000C */ uint32_t h000C;
+        /* +h000C */ ModelAnimData* anim_data;
         /* +h0010 */ Vec3f position;
         /* +h001C */ Vec3f axis_a;
         /* +h0028 */ Vec3f axis_b;
         /* +h0034 */ float scale;
         /* +h0038 */ ObjectHandle* gr_model; // 'grmd'
-        /* +h003C */ uint32_t h003C[0x10];
+        /* +h003C */ uint32_t h003C[3];
+        /* +h0048 */ int32_t blend_elapsed; // 1/100000 s
+        /* +h004C */ float blend_weight_scale;
+        /* +h0050 */ int32_t blend_duration; // 0 when no blend was asked for
+        /* +h0054 */ uint32_t h0054[4];
+        /* +h0064 */ ModelAnimState animation;
+        /* +h0070 */ ModelAnimState blend_from; // the sequence being blended away from
         /* +h007C */ ModelParticleCloud* particle_clouds; // built once with the model (MdlBuild FUN_0077ad40) and freed with it; a map prop's model lives until the map unloads
         /* +h0080 */ uint32_t h0080[5];
         /* +h0094 */ uint32_t particle_elapsed; // time gathered since the particle clouds were last stepped

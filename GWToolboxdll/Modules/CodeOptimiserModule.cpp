@@ -22,8 +22,6 @@ namespace {
     {
         uint32_t i = 0;
 
-        // initialize tbl0, the first 256 elements of pTbl,
-        // using naive CRC to compute pTbl[i] = CRC(i)
         for (; i < 256; ++i)
         {
             uint32_t R = i;
@@ -34,8 +32,6 @@ namespace {
             pTbl[i] = R;
         }
 
-        // initialize remaining tables by taking the previous
-        // table's entry for i and churning through 8 more zero bits
         for (; i < kNumTables * 256; ++i)
         {
             const uint32_t R = pTbl[i - 256];
@@ -47,7 +43,6 @@ namespace {
         std::call_once(g_tbl_once, [] { compute_tabular_method_tables(g_tbl, 16); });
     }
 
-    // Pure CRC32 table walk — no hook machinery, no init/final XOR.
     static uint32_t crc32_process(uint32_t R, const void* data, uint32_t bytes)
     {
         const uint8_t* M8 = (const uint8_t*)data;
@@ -460,21 +455,18 @@ void CodeOptimiserModule::Initialize() {
         GW::Hook::EnableHooks(BlendRotation_Func);
     }
 
-    [[maybe_unused]] const auto animation_workers = ParallelAnimation::Initialize();
+    ParallelAnimation::Initialize();
 
     SettingsRegistry::RegisterField(this, "parallel_animation", &animate_on_other_cores);
     SettingsRegistry::RegisterField(this, "sse_skinning", &skin_in_sse);
     SettingsRegistry::RegisterField(this, "sse_rotation_blend", &blend_rotations_in_sse);
-#ifdef _DEBUG
-    ASSERT(SkinVertices_Func);
-    ASSERT(BlendRotation_Func);
-    ASSERT(animation_workers);
-    ASSERT(reciprocal_table);
-    ASSERT(BoundSpheres_Func);
-    ASSERT(ComputeCRC32_func);
-    ASSERT(SortTriangles_Func);
-    ASSERT(vertex_depths);
-#endif
+    SCAN_ASSERT(SkinVertices_Func);
+    SCAN_ASSERT(BlendRotation_Func);
+    SCAN_ASSERT(reciprocal_table);
+    SCAN_ASSERT(BoundSpheres_Func);
+    SCAN_ASSERT(ComputeCRC32_func);
+    SCAN_ASSERT(SortTriangles_Func);
+    SCAN_ASSERT(vertex_depths);
 }
 
 void CodeOptimiserModule::SignalTerminate() {

@@ -1016,7 +1016,6 @@ void QuestModule::Initialize()
 
     memset(&custom_quest_marker, 0, sizeof(custom_quest_marker));
     uintptr_t address = GW::Scanner::FindAssertion("UiCtlWebLink.cpp", "challengeId < CHALLENGES", 0, -0x7);
-    DEBUG_ASSERT(address);
     if (address) {
         bypass_custom_quest_assertion_patch.SetPatch(address, "\xeb", 1);
         bypass_custom_quest_assertion_patch.TogglePatch(true);
@@ -1038,10 +1037,8 @@ void QuestModule::Initialize()
         GW::Hook::EnableHooks(QuestLogRow_UICallback_Func);
     }
 
-#ifdef _DEBUG
-    ASSERT(QuestLogRow_UICallback_Func);
-    ASSERT(bypass_custom_quest_assertion_patch.GetAddress());
-#endif
+    SCAN_ASSERT(QuestLogRow_UICallback_Func);
+    SCAN_ASSERT(bypass_custom_quest_assertion_patch.GetAddress());
 }
 
 bool QuestModule::SetActiveQuestId(GW::Constants::QuestID quest_id, bool notify_server)

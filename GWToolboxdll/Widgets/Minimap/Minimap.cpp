@@ -827,17 +827,14 @@ void Minimap::Initialize()
     }
 
     uintptr_t address = GW::Scanner::Find("\x8b\x46\x40\x85\xc0\x74\x0c", "xxxxx?x", 0x5);
-    DEBUG_ASSERT(address);
     if (address) {
         hide_flagging_controls_patch.SetPatch(address, "\xeb", 1);
     }
 
     DrawCompassAgentsByType_Func = (DrawCompassAgentsByType_pt)GW::Scanner::FunctionFromNearCall(GW::Scanner::Find("\x68\x00\x09\x14\x00\x57\x56\xe8", "xxxxxxxx", 7));
 
-#ifdef _DEBUG
-    ASSERT(DrawCompassAgentsByType_Func);
-    ASSERT(hide_flagging_controls_patch.IsValid());
-#endif
+    SCAN_ASSERT(DrawCompassAgentsByType_Func);
+    SCAN_ASSERT(hide_flagging_controls_patch.IsValid());
 
     if (DrawCompassAgentsByType_Func) {
         GW::Hook::CreateHook((void**)&DrawCompassAgentsByType_Func, OnDrawCompassAgentsByType, (void**)&DrawCompassAgentsByType_Ret);

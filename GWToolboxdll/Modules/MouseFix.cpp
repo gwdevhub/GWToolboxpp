@@ -173,7 +173,7 @@ namespace {
             return false;
         }
         uintptr_t address = GW::Scanner::Find("\xc7\x45\xf0\x10\x00\x00\x00\xc7\x45\xf4\x02\x00\x00\x00", "xx?xxxxxx?xxxx", 0x15);
-        DEBUG_ASSERT(address);
+        SCAN_ASSERT(address);
         if(address && GW::Scanner::IsValidPtr(*(uintptr_t*)address)) {
             ProcessInput_Func = (OnProcessInput_pt)GW::Scanner::ToFunctionStart(address, 0xfff);
 
@@ -185,10 +185,10 @@ namespace {
         }
         mouse_look_event_id = 0x11; // AI thought it would be a good idea to scan for this...
         SetCursorPosCenter_Func = (SetCursorPosCenter_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("OsInput.cpp", "basis", 0, 0));
-        DEBUG_ASSERT(ProcessInput_Func);
-        DEBUG_ASSERT(SetCursorPosCenter_Func);
-        DEBUG_ASSERT(HasRegisteredTrackMouseEvent);
-        DEBUG_ASSERT(gw_mouse_move);
+        SCAN_ASSERT(ProcessInput_Func);
+        SCAN_ASSERT(SetCursorPosCenter_Func);
+        SCAN_ASSERT(HasRegisteredTrackMouseEvent);
+        SCAN_ASSERT(gw_mouse_move);
 
         GWCA_INFO("[SCAN] ProcessInput_Func = %p", ProcessInput_Func);
         GWCA_INFO("[SCAN] HasRegisteredTrackMouseEvent = %p", HasRegisteredTrackMouseEvent);
@@ -466,9 +466,7 @@ void MouseFix::Initialize()
         GW::Hook::EnableHooks(ChangeCursorIcon_Func);
     }
 
-#if _DEBUG
-    ASSERT(ChangeCursorIcon_Func);
-#endif
+    SCAN_ASSERT(ChangeCursorIcon_Func);
 
 #if MOUSEFIX_ENABLE_CAMERA_FIX
     const GW::UI::UIMessage ui_messages[] = {

@@ -34,6 +34,7 @@ constexpr auto GWTOOLBOX_MODULES_FOLDERNAME = L"modules";
 #else
 #define DEBUG_ASSERT
 #endif
+#define SCAN_ASSERT(expr) ((void)(!!(expr) || (Log::ScanFailed(#expr, __FILE_NAME__, (unsigned)__LINE__), 0)))
 #ifndef IM_ASSERT
 #define IM_ASSERT(expr) ASSERT(expr)
 #endif

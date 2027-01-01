@@ -65,10 +65,8 @@ void FpsFix::Initialize() {
         GW::Hook::EnableHooks(ApplyFrameLimit_Func);
         ReapplyFrameLimit();
     }
-#ifdef _DEBUG
-    ASSERT(SetFrameLimit_Func);
-    ASSERT(ApplyFrameLimit_Func);
-#endif
+    SCAN_ASSERT(SetFrameLimit_Func);
+    SCAN_ASSERT(ApplyFrameLimit_Func);
 }
 void FpsFix::Terminate()
 {

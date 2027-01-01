@@ -228,13 +228,13 @@ void AudioSettings::Initialize()
 {
     ToolboxModule::Initialize();
     PlaySound_Func = (PlaySound_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("SndMain.cpp","filename",0,0));
-    DEBUG_ASSERT(PlaySound_Func);
+    SCAN_ASSERT(PlaySound_Func);
     if (PlaySound_Func) {
         GW::Hook::CreateHook((void**)&PlaySound_Func, OnPlaySound, reinterpret_cast<void**>(&PlaySound_Ret));
         GW::Hook::EnableHooks(PlaySound_Func);
     }
     PlayMusicFromSoundScript_Func = (PlayMusicFromSoundScript_pt)GW::Scanner::ToFunctionStart(GW::Scanner::Find("\x8d\x77\x0c\x83\xe0\xf3", "xxxxxx", 0));
-    DEBUG_ASSERT(PlayMusicFromSoundScript_Func);
+    SCAN_ASSERT(PlayMusicFromSoundScript_Func);
     if (PlayMusicFromSoundScript_Func) {
         GW::Hook::CreateHook((void**)&PlayMusicFromSoundScript_Func, OnPlayMusicFromSoundScript, reinterpret_cast<void**>(&PlayMusicFromSoundScript_Ret));
         GW::Hook::EnableHooks(PlayMusicFromSoundScript_Func);
@@ -248,12 +248,8 @@ void AudioSettings::Initialize()
     }
     StopSound_Func = (StopSound_pt)GW::Scanner::ToFunctionStart(GW::Scanner::FindAssertion("SndMain.cpp", "handle", 0x3d8, 0));
 
-    #ifdef _DEBUG
-    ASSERT(PlaySound_Func);
-    ASSERT(CloseHandle_Func);
-    ASSERT(StopSound_Func);
-    ASSERT(PlayMusicFromSoundScript_Func);
-    #endif
+    SCAN_ASSERT(CloseHandle_Func);
+    SCAN_ASSERT(StopSound_Func);
     RegisterUIMessageCallback(&OnUIMessage_HookEntry, GW::UI::UIMessage::kMapChange, OnPostUIMessage, 0x8000);
 
 }

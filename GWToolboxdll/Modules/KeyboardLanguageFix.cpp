@@ -10,10 +10,9 @@ void KeyboardLanguageFix::Initialize()
 
     const auto en_us_keyboard_name = "00000409";
 
-    HKL* address = *(HKL**)GW::Scanner::Find("\x81\xe6\xff\xff\xff\x7f\x85\xc0", "xxxxxxxx", -0x4);
-#ifdef _DEBUG
-    ASSERT(address && "Failed to find keyboard layout address");
-#endif
+    const auto keyboard_layout_operand = GW::Scanner::Find("\x81\xe6\xff\xff\xff\x7f\x85\xc0", "xxxxxxxx", -0x4);
+    HKL* address = keyboard_layout_operand ? *(HKL**)keyboard_layout_operand : nullptr;
+    SCAN_ASSERT(keyboard_layout_operand);
     if (!address) {
         Log::Error("Failed to find keyboard layout address");
         return;
@@ -23,7 +22,6 @@ void KeyboardLanguageFix::Initialize()
         Log::Log("Failed to intercept keyboard layout override; Guild Wars has already set the keyboard language");
         return;
     }
-    // Try to find out if en-US is already installed on the OS via GetKeyboardLayoutList
     HKL loaded_languages[0xff];
     const auto keyboard_languages_count = GetKeyboardLayoutList(_countof(loaded_languages), loaded_languages);
     if (!keyboard_languages_count) {

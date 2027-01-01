@@ -8,6 +8,7 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.37
+* [Developers] Scans for game code that fail, such as after a game update, are all listed in the log, and Debug builds then stop with an assert naming them.
 * [Perf] Character animation now uses spare processor cores, for a higher frame rate in crowded places.
 * [Perf] Less processor time spent animating and posing characters, which helps in crowded places.
 * [Perf] The Toolbox interface takes far less time to draw each frame, measured with DXVK under Wine.

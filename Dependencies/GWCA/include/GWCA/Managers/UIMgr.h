@@ -1,4 +1,5 @@
 #pragma once
+#include <concepts>
 #include <GWCA/Runtime.h>
 
 #include <GWCA/Utilities/Hook.h>

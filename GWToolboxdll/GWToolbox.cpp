@@ -1037,6 +1037,7 @@ void GWToolbox::Update(GW::HookStatus*)
     UpdateModulesTerminating(delta_f);
 
     Build::Update();
+    Log::ReportScanFailures();
     // From Update rather than Draw so the per-frame memo keeps ticking while rendering is gated
     // (minimized, device lost) and a map change during that window can't serve a stale index.
     PropSurface::BeginFrame();
