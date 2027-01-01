@@ -25,10 +25,10 @@
 #include <Utils/EncString.h>
 #include <Utils/TextUtils.h>
 #include <Utils/ToolboxUtils.h>
+#include <Utils/WebSocketServer.h>
 #include <Windows/Splits/GoalClock.h>
 #include <Windows/Splits/GoalEngine.h>
 #include <Windows/Splits/GoalList.h>
-#include <Windows/Splits/LiveSplitServer.h>
 #include <Windows/Splits/NuzlockeState.h>
 #include <Windows/Splits/RunHistory.h>
 #include <Windows/Splits/SCPresets.h>
@@ -42,6 +42,8 @@
 #include <tuple>
 
 namespace SplitsWindowJson {
+    enum class LiveSplitFormat : int { LiveSplitOneJSON = 0, LiveSplitServerCommand = 1 };
+
     struct Settings {
         Colors::SettingColor color_completed = Colors::RGB(0, 255, 0);
         Colors::SettingColor color_active = Colors::RGB(255, 255, 255);
@@ -51,7 +53,7 @@ namespace SplitsWindowJson {
         Colors::SettingColor color_pb_behind = Colors::RGB(255, 102, 102);
         bool livesplit_enabled = false;
         int livesplit_port = 9002;
-        LiveSplitServer::Format livesplit_format = LiveSplitServer::Format::LiveSplitOneJSON;
+        LiveSplitFormat livesplit_format = LiveSplitFormat::LiveSplitOneJSON;
     };
 
     struct SerializedSplit {
@@ -150,7 +152,14 @@ namespace {
     SplitsGoalListWindow ui;
     RunHistory run_history;
     NuzlockeState nuzlocke;
-    LiveSplitServer livesplit;
+    WebSocketServer livesplit;
+
+    // Stops first: WebSocketServer::Start does nothing while an earlier thread exists, even one that failed to listen.
+    void RestartLiveSplit()
+    {
+        livesplit.Stop();
+        livesplit.Start(static_cast<uint16_t>(std::clamp(settings.livesplit_port, 0, 65535)));
+    }
 
     std::array<SplitsProfile, kProfileCount> profiles = {MakeManualProfile(), MakeRunningProfile(), MakeSCProfile()};
     int active_profile_idx = 0;
@@ -441,7 +450,7 @@ bool SplitsWindow::NuzlockePointsEnabled() const
 
 void SplitsWindow::SendLiveSplit(const char* command)
 {
-    livesplit.Send(command, settings.livesplit_format);
+    livesplit.Broadcast(settings.livesplit_format == LiveSplitFormat::LiveSplitOneJSON ? std::format("{{\"command\": \"{}\"}}", command) : command);
 }
 
 // =============================================================================
@@ -1488,7 +1497,7 @@ void SplitsWindow::ApplyLiveSplitSettings()
     livesplit_applied_enabled = s.livesplit_enabled;
     livesplit_applied_port = s.livesplit_port;
     if (s.livesplit_enabled)
-        livesplit.Start(s.livesplit_port);
+        RestartLiveSplit();
     else
         livesplit.Stop();
 }
@@ -1650,10 +1659,10 @@ void SplitsWindow::DrawSettingsInternal()
         ImGui::InputInt("Websocket server port", &livesplit_port_edit, 0);
         livesplit_port_editing = ImGui::IsItemActive();
         if (ImGui::IsItemDeactivatedAfterEdit()) s.livesplit_port = std::clamp(livesplit_port_edit, 1, 65535);
-        ImGui::Text("Status: %s", livesplit.IsRunning() ? "Running" : "Stopped");
+        ImGui::Text("Status: %s", livesplit.Listening() ? "Running" : "Stopped");
         ImGui::SameLine();
-        if (ImGui::SmallButton("Restart")) livesplit.Start(s.livesplit_port);
-        using LF = LiveSplitServer::Format;
+        if (ImGui::SmallButton("Restart")) RestartLiveSplit();
+        using LF = LiveSplitFormat;
         if (ImGui::RadioButton("LiveSplit One JSON Format", s.livesplit_format == LF::LiveSplitOneJSON)) s.livesplit_format = LF::LiveSplitOneJSON;
         if (ImGui::RadioButton("LiveSplit Server Command Format", s.livesplit_format == LF::LiveSplitServerCommand)) s.livesplit_format = LF::LiveSplitServerCommand;
         ImGui::Unindent();
