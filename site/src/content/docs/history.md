@@ -8,6 +8,8 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.37
+* [Perf] Character animation now uses spare processor cores, for a higher frame rate in crowded places.
+* [Perf] Less processor time spent animating and posing characters, which helps in crowded places.
 * [Perf] The Toolbox interface takes far less time to draw each frame, measured with DXVK under Wine.
 * [Perf] [Environment and Lighting](/docs/environment_and_lighting/): character shadows cost much less in crowded places.
 * [Perf] Less processor time spent moving capes and other cloth, which helps in crowded places.

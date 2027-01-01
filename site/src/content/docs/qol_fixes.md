@@ -20,4 +20,4 @@ Each can be toggled in its own section of the [Settings](/docs/settings/) panel.
 
 - **Vendor Fix** — Fixes a base-game bug where collectable items sitting beyond the 56th inventory slot aren't recognised by collectors and crafters, so trade-ins work no matter where the item sits in your bags.
 
-- **Code Optimiser** — Swaps Guild Wars' internal checksum (CRC32) routine for a much faster one, cutting the time the game spends validating large chunks of data and the stutter that can come with it.
+- **Code Optimiser** — Swaps Guild Wars' internal checksum (CRC32) routine for a much faster one, cutting the time the game spends validating large chunks of data and the stutter that can come with it. It also speeds up the sorting, cloth, model size, character skinning and animation blending work the game does every frame, which helps most in crowded places; the last two have their own checkboxes in settings. On a processor with four or more threads it also reads animation data on spare cores, which has a checkbox too.

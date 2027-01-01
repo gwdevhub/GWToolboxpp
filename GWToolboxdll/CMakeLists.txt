@@ -189,8 +189,9 @@ if(GWTB_EXCEPTIONS)
     set_property(SOURCE Modules/CrashHandler.cpp Utils/TextUtils_SearchPattern.cpp Utils/PropSurfaceIndex.cpp PROPERTY SKIP_PRECOMPILE_HEADERS ON)
 endif()
 # These replace hot game functions, and unoptimised they are slower than the originals, so Debug builds optimise them too.
-set_property(SOURCE Modules/CodeOptimiserModule.cpp APPEND PROPERTY COMPILE_OPTIONS -O2)
+set_property(SOURCE Modules/CodeOptimiserModule.cpp Utils/ParallelAnimation.cpp APPEND PROPERTY COMPILE_OPTIONS -O2)
 set_property(SOURCE Modules/CodeOptimiserModule.cpp PROPERTY SKIP_PRECOMPILE_HEADERS ON)
+set_property(SOURCE Utils/ParallelAnimation.cpp PROPERTY SKIP_PRECOMPILE_HEADERS ON)
 target_sources(GWToolbox_DLL PRIVATE ${SOURCES})
 
 # Wasm/*.cpp is the Emscripten-only mod_init scaffold (see Wasm/main_wasm.cpp) --

@@ -4,6 +4,10 @@
 #include <GWCA/Utilities/Hooker.h>
 #include <GWCA/Utilities/Scanner.h>
 
+#include <Utils/ParallelAnimation.h>
+#include <Utils/SettingsRegistry.h>
+#include <ImGuiAddons.h>
+
 namespace {
     typedef uint32_t(__cdecl* ComputeCRC32_pt)(uint32_t crc_init, const void* data, uint32_t bytes);
     ComputeCRC32_pt ComputeCRC32_func = nullptr;
@@ -223,6 +227,156 @@ namespace {
         GW::Hook::LeaveHook();
     }
 
+    bool skin_in_sse = true;
+    bool blend_rotations_in_sse = true;
+    bool animate_on_other_cores = true;
+
+    // The game's x87 code rounds to the precision in the control word, which SSE only matches for the one it was compared at.
+    constexpr uint16_t kSinglePrecision = 0x007f, kDoublePrecision = 0x027f, kPrecisionBits = 0x0300;
+
+    uint16_t ControlWord()
+    {
+        uint16_t control;
+        asm volatile("fnstcw %0" : "=m"(control));
+        return control;
+    }
+
+    void SetControlWord(const uint16_t control) { asm volatile("fldcw %0" : : "m"(control)); }
+
+    struct GrBoneMatrix {
+        float m[12];
+        uint32_t flags;
+    };
+
+    struct SkinSource {
+        float x, y, z;
+        uint8_t bone, pad[3];
+        float nx, ny, nz, u, v;
+    };
+
+    struct SkinVertex {
+        float x, y, z, nx, ny, nz, u, v;
+    };
+
+    SkinVertex* SkinVertices(SkinVertex* dest, const SkinSource* source, const uint32_t count, const GrBoneMatrix* bones)
+    {
+        auto bone = UINT32_MAX;
+        __m128 c0{}, c1{}, c2{}, c3{};
+        for (const auto end = source + count; source != end; ++source, ++dest) {
+            if (source->bone != bone) {
+                bone = source->bone;
+                const auto m = bones[bone].m;
+                c0 = _mm_loadu_ps(m);
+                c1 = _mm_loadu_ps(m + 4);
+                c2 = _mm_loadu_ps(m + 8);
+                c3 = _mm_setzero_ps();
+                _MM_TRANSPOSE4_PS(c0, c1, c2, c3);
+            }
+            const auto position = _mm_loadu_ps(&source->x);
+            const auto normal = _mm_loadu_ps(&source->nx);
+            auto p = _mm_add_ps(_mm_mul_ps(c0, _mm_shuffle_ps(position, position, 0x00)), _mm_mul_ps(c1, _mm_shuffle_ps(position, position, 0x55)));
+            p = _mm_add_ps(_mm_add_ps(p, _mm_mul_ps(c2, _mm_shuffle_ps(position, position, 0xaa))), c3);
+            auto n = _mm_add_ps(_mm_mul_ps(c0, _mm_shuffle_ps(normal, normal, 0x00)), _mm_mul_ps(c1, _mm_shuffle_ps(normal, normal, 0x55)));
+            n = _mm_add_ps(n, _mm_mul_ps(c2, _mm_shuffle_ps(normal, normal, 0xaa)));
+            const auto uv = _mm_castsi128_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&source->u)));
+            _mm_storeu_ps(&dest->x, _mm_shuffle_ps(p, _mm_shuffle_ps(p, n, _MM_SHUFFLE(0, 0, 2, 2)), _MM_SHUFFLE(2, 0, 1, 0)));
+            _mm_storeu_ps(&dest->ny, _mm_shuffle_ps(n, uv, _MM_SHUFFLE(1, 0, 2, 1)));
+        }
+        return dest;
+    }
+
+    __m128d LoadTwo(const float* values) { return _mm_cvtps_pd(_mm_castsi128_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(values)))); }
+    __m128 Rounded(const __m128d low, const __m128d high) { return _mm_movelh_ps(_mm_cvtpd_ps(low), _mm_cvtpd_ps(high)); }
+
+    void BlendRotation(const float* a, const float* b, const float t, float* out)
+    {
+        const auto a_low = LoadTwo(a), a_high = LoadTwo(a + 2), b_low = LoadTwo(b), b_high = LoadTwo(b + 2);
+        const auto low = _mm_mul_pd(a_low, b_low), high = _mm_mul_pd(a_high, b_high);
+        auto dot = _mm_add_sd(low, _mm_unpackhi_pd(low, low));
+        dot = _mm_add_sd(_mm_add_sd(dot, high), _mm_unpackhi_pd(high, high));
+        const auto sign = static_cast<float>(_mm_cvtsd_f64(dot)) < 0.f ? -1.f : 1.f;
+        const auto keep = _mm_set1_pd(static_cast<float>(1.0 - t));
+        const auto take = _mm_set1_pd(static_cast<float>(static_cast<double>(sign) * t));
+        const auto blended = Rounded(_mm_add_pd(_mm_mul_pd(b_low, take), _mm_mul_pd(a_low, keep)), _mm_add_pd(_mm_mul_pd(b_high, take), _mm_mul_pd(a_high, keep)));
+        const auto r_low = _mm_cvtps_pd(blended), r_high = _mm_cvtps_pd(_mm_movehl_ps(blended, blended));
+        const auto square_low = _mm_mul_pd(r_low, r_low), square_high = _mm_mul_pd(r_high, r_high);
+        auto sum = _mm_add_sd(square_low, _mm_unpackhi_pd(square_low, square_low));
+        sum = _mm_add_sd(_mm_add_sd(sum, square_high), _mm_unpackhi_pd(square_high, square_high));
+        const auto length = static_cast<float>(_mm_cvtsd_f64(sum));
+        float scale;
+        if (length > 1.1f || length < 0.9f) {
+            scale = static_cast<float>(1.0 / static_cast<float>(__builtin_sqrt(static_cast<double>(length))));
+        }
+        else {
+            const auto error = static_cast<float>(3.0 - length);
+            scale = static_cast<float>((12.0 - static_cast<double>(error) * error * length) * (static_cast<double>(error) * 0.0625));
+        }
+        const auto factor = _mm_set1_pd(scale);
+        _mm_storeu_ps(out, Rounded(_mm_mul_pd(r_low, factor), _mm_mul_pd(r_high, factor)));
+    }
+
+    typedef void(__stdcall* SkinVertices_pt)(SkinVertex* dest, SkinVertex* dest_end, const SkinSource* source, uint32_t count, const GrBoneMatrix* bones);
+    SkinVertices_pt SkinVertices_Func = nullptr, SkinVertices_Ret = nullptr;
+
+    void __stdcall OnSkinVertices(SkinVertex* dest, SkinVertex* dest_end, const SkinSource* source, const uint32_t count, const GrBoneMatrix* bones)
+    {
+        GW::Hook::EnterHook();
+        if (skin_in_sse && (ControlWord() & kPrecisionBits) == (kSinglePrecision & kPrecisionBits)) {
+            // With nothing left to skin the game still checks that dest has reached dest_end.
+            SkinVertices_Ret(SkinVertices(dest, source, count, bones), dest_end, source, 0, bones);
+        }
+        else {
+            SkinVertices_Ret(dest, dest_end, source, count, bones);
+        }
+        GW::Hook::LeaveHook();
+    }
+
+    typedef void(__cdecl* BlendRotation_pt)(const float* a, const float* b, float t, float* out);
+    BlendRotation_pt BlendRotation_Func = nullptr, BlendRotation_Ret = nullptr;
+
+    void __cdecl OnBlendRotation(const float* a, const float* b, const float t, float* out)
+    {
+        GW::Hook::EnterHook();
+        if (blend_rotations_in_sse && (ControlWord() & kPrecisionBits) == (kDoublePrecision & kPrecisionBits)) {
+            BlendRotation(a, b, t, out);
+        }
+        else {
+            BlendRotation_Ret(a, b, t, out);
+        }
+        GW::Hook::LeaveHook();
+    }
+
+    bool SkinsLikeTheGame(const SkinVertices_pt original)
+    {
+        constexpr GrBoneMatrix bones[2] = {{{.36f, .48f, -.8f, 1234.5f, -.8f, .6f, .1f, -87.25f, .48f, .64f, .6f, 3.125f}, 0},
+                                           {{1.7f, -.3f, .2f, -5000.75f, .1f, 2.2f, -.9f, 0.3f, -.7f, .4f, 1.3f, 999.9f}, 0}};
+        constexpr SkinSource source[3] = {{12.7f, -3.3f, 180.1f, 0, {}, .57f, .57f, -.59f, .25f, .75f}, {-99.9f, 41.3f, .7f, 1, {}, -.2f, .9f, .38f, 1.5f, -2.f}, {.001f, 2048.6f, -7.f, 1, {}, 0.f, -1.f, 0.f, .1f, .2f}};
+        SkinVertex expected[3], actual[3];
+        const auto control = ControlWord();
+        SetControlWord(kSinglePrecision);
+        original(expected, expected + 3, source, 3, bones);
+        SkinVertices(actual, source, 3, bones);
+        SetControlWord(control);
+        return memcmp(expected, actual, sizeof(expected)) == 0;
+    }
+
+    bool BlendsRotationsLikeTheGame(const BlendRotation_pt original)
+    {
+        constexpr float from[4] = {.1830127f, .6830127f, .1830127f, .6830127f};
+        constexpr float to[][4] = {{.2113249f, .7886751f, .2113249f, .5386751f}, {-.5f, -.5f, -.5f, -.5f}, {1.5f, -2.f, .25f, .75f}};
+        const auto control = ControlWord();
+        SetControlWord(kDoublePrecision);
+        auto same = true;
+        for (const auto& other : to) {
+            float expected[4], actual[4];
+            original(from, other, .3137f, expected);
+            BlendRotation(from, other, .3137f, actual);
+            same = same && memcmp(expected, actual, sizeof(expected)) == 0;
+        }
+        SetControlWord(control);
+        return same;
+    }
+
     uint32_t ComputeCRC32(uint32_t crc_init, const void* data, uint32_t bytes) {
         GW::Hook::EnterHook();
         const uint32_t result = crc32_process(~crc_init, data, bytes);
@@ -284,7 +438,37 @@ void CodeOptimiserModule::Initialize() {
         GW::Hook::CreateHook((void**)&RelaxCloth_Func, OnRelaxCloth, (void**)&RelaxCloth_Ret);
         GW::Hook::EnableHooks(RelaxCloth_Func);
     }
+    // Every GrFvf skinning variant asserts the same line; only this one steps its output by 0x20 and its input by 0x24.
+    const auto skin_loop_step = GW::Scanner::Find("\x83\xc2\x20\x83\xc7\x24", "xxxxxx");
+    if (skin_loop_step) {
+        const auto start = (SkinVertices_pt)GW::Scanner::ToFunctionStart(skin_loop_step, 0x120);
+        if (start && SkinsLikeTheGame(start)) SkinVertices_Func = start;
+    }
+    if (SkinVertices_Func) {
+        GW::Hook::CreateHook((void**)&SkinVertices_Func, OnSkinVertices, (void**)&SkinVertices_Ret);
+        GW::Hook::EnableHooks(SkinVertices_Func);
+    }
+
+    // The rotation blend has no assertion; these four bytes are part of its dot product and occur nowhere else.
+    const auto rotation_dot = GW::Scanner::Find("\xd8\xcb\x57\xde", "xxxx");
+    if (rotation_dot) {
+        const auto start = (BlendRotation_pt)GW::Scanner::ToFunctionStart(rotation_dot, 0x40);
+        if (start && BlendsRotationsLikeTheGame(start)) BlendRotation_Func = start;
+    }
+    if (BlendRotation_Func) {
+        GW::Hook::CreateHook((void**)&BlendRotation_Func, OnBlendRotation, (void**)&BlendRotation_Ret);
+        GW::Hook::EnableHooks(BlendRotation_Func);
+    }
+
+    [[maybe_unused]] const auto animation_workers = ParallelAnimation::Initialize();
+
+    SettingsRegistry::RegisterField(this, "parallel_animation", &animate_on_other_cores);
+    SettingsRegistry::RegisterField(this, "sse_skinning", &skin_in_sse);
+    SettingsRegistry::RegisterField(this, "sse_rotation_blend", &blend_rotations_in_sse);
 #ifdef _DEBUG
+    ASSERT(SkinVertices_Func);
+    ASSERT(BlendRotation_Func);
+    ASSERT(animation_workers);
     ASSERT(reciprocal_table);
     ASSERT(BoundSpheres_Func);
     ASSERT(ComputeCRC32_func);
@@ -298,4 +482,19 @@ void CodeOptimiserModule::SignalTerminate() {
     GW::Hook::RemoveHook(SortTriangles_Func);
     GW::Hook::RemoveHook(BoundSpheres_Func);
     GW::Hook::RemoveHook(RelaxCloth_Func);
+    GW::Hook::RemoveHook(SkinVertices_Func);
+    ParallelAnimation::Terminate();
+    GW::Hook::RemoveHook(BlendRotation_Func);
+}
+
+void CodeOptimiserModule::Update(float)
+{
+    ParallelAnimation::NewFrame(animate_on_other_cores);
+}
+
+void CodeOptimiserModule::DrawSettingsInternal()
+{
+    ImGui::CheckboxWithHelp("Animate models on other processor cores", &animate_on_other_cores, "Reads the next frame's animation keys on up to three spare cores, with the same result as the game. Needs a processor with four or more threads.");
+    ImGui::CheckboxWithHelp("Faster character skinning", &skin_in_sse, "Poses the vertices of detailed characters with the processor's vector instructions, with the same result as the game.");
+    ImGui::CheckboxWithHelp("Faster animation blending", &blend_rotations_in_sse, "Blends bone rotations between animation frames with vector instructions, with the same result as the game.");
 }
