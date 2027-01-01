@@ -8,6 +8,7 @@ Previous releases are available on Github as dll files. There is no support for 
 the latest version, go to the [Home Page](./) instead.
 
 ## Version 8.37
+* [Perf] Cartographer: a higher frame rate while the mission map or world map is showing its squares.
 * [Perf] [Environment and Lighting](/docs/environment_and_lighting/): the effects cost far less frame rate, especially character shadows in crowded places.
 * [Fix] Settings no longer shows an empty "Fps Fix" section; its background frame limit is under Game Settings.
 * [Developers] Debug builds use `gwcad.dll` when it is already loaded, for example from a launcher mod list.

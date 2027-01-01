@@ -1361,15 +1361,32 @@ namespace Carto {
             project({(cx + 1) * kWorldMapUnitsPerCell, (cy + 1) * kWorldMapUnitsPerCell}, max_out);
     }
 
+    // Both projections are affine, so one projected square places all the others.
+    struct CellView {
+        ImVec2 origin, step;
+        ImRect clip;
+    };
+
+    bool ViewCells(ImDrawList* dl, const ProjectToScreen project, CellView* view)
+    {
+        ImVec2 corner;
+        if (!ProjectCell(project, map_cell_min.first, map_cell_min.second, view->origin, corner)) return false;
+        view->step = {corner.x - view->origin.x, corner.y - view->origin.y};
+        view->origin.x -= map_cell_min.first * view->step.x;
+        view->origin.y -= map_cell_min.second * view->step.y;
+        view->clip = ImRect(dl->GetClipRectMin(), dl->GetClipRectMax());
+        return true;
+    }
+
     // Returns whether the pointer is over the square, and hands back its rectangle for callers that draw from it.
-    bool DrawCell(ImDrawList* dl, const ProjectToScreen project, const int cx, const int cy, const ImU32 colour,
+    bool DrawCell(ImDrawList* dl, const CellView& view, const int cx, const int cy, const ImU32 colour,
                   const int fill_alpha, const int edge_alpha, const float thickness, const ImVec2& mouse,
                   ImRect* rect_out = nullptr)
     {
-        ImVec2 cell_min, cell_max;
-        if (!ProjectCell(project, cx, cy, cell_min, cell_max)) return false;
+        const ImVec2 cell_min(view.origin.x + cx * view.step.x, view.origin.y + cy * view.step.y);
+        const ImVec2 cell_max(cell_min.x + view.step.x, cell_min.y + view.step.y);
         const ImRect rect(cell_min, cell_max);
-        if (!ImRect(dl->GetClipRectMin(), dl->GetClipRectMax()).Overlaps(rect)) return false;
+        if (!view.clip.Overlaps(rect)) return false;
         dl->AddRectFilled(cell_min, cell_max, WithAlpha(colour, fill_alpha));
         dl->AddRect(cell_min, cell_max, WithAlpha(colour, edge_alpha), 0.f, 0, thickness);
         if (rect_out) *rect_out = rect;
@@ -1456,11 +1473,11 @@ namespace Carto {
     }
 
     // Drawn rather than omitted: a blank patch reads as "already done". Yellow means gate-glitch only.
-    void DrawUncoverableCells(ImDrawList* dl, const ProjectToScreen project, const ImVec2& mouse, std::string& tooltip_out)
+    void DrawUncoverableCells(ImDrawList* dl, const CellView& view, const ImVec2& mouse, std::string& tooltip_out)
     {
         for (const auto& [cx, cy, why] : uncoverable_cells) {
             const auto colour = why == FogSkip::GlitchOnly ? kGlitchOnlyColor : kUncoverableColor;
-            if (!DrawCell(dl, project, cx, cy, colour, 60, 150, 1.f, mouse)) continue;
+            if (!DrawCell(dl, view, cx, cy, colour, 60, 150, 1.f, mouse)) continue;
             // Which map the ground belongs to is the answer worth having, so run the same DAT lookup.
             RequestOwnerQuery(cx, cy);
             const auto* resolved = FinishedOwnerQuery(cx, cy);
@@ -1479,17 +1496,17 @@ namespace Carto {
     }
 
     // Explored squares the bake says nothing could credit: missing ground, or a route it does not model.
-    void DrawUnexpectedCells(ImDrawList* dl, const ProjectToScreen project, const ImVec2& mouse, std::string& tooltip_out)
+    void DrawUnexpectedCells(ImDrawList* dl, const CellView& view, const ImVec2& mouse, std::string& tooltip_out)
     {
         for (const auto& [cx, cy] : unexpected_cells) {
-            if (!DrawCell(dl, project, cx, cy, kUnexpectedColor, 40, 190, 1.f, mouse)) continue;
+            if (!DrawCell(dl, view, cx, cy, kUnexpectedColor, 40, 190, 1.f, mouse)) continue;
             const auto rect_name = MapRectName(cx, cy);
             tooltip_out = std::format("Explored square ({}, {}) with no baked ground within {} squares of it", cx, cy, RevealRadius());
             tooltip_out += "\nThe world map rectangle it falls in belongs to " + rect_name;
         }
     }
 
-    void DrawStandCells(ImDrawList* dl, const ProjectToScreen project, const ImVec2& mouse, const char*& tooltip)
+    void DrawStandCells(ImDrawList* dl, const CellView& view, const ImVec2& mouse, const char*& tooltip)
     {
         for (const auto& [cell, sc] : probe->cells) {
             if (!sc.reachable || sc.reveals <= 0) continue;
@@ -1497,7 +1514,7 @@ namespace Carto {
             // Skipped only while the suggestion is drawn on top, else an ownership recheck blanks it.
             if (target.valid && !target.custom && target.cx == cell.first && target.cy == cell.second) continue;
             const int strength = std::min(sc.reveals, 9);
-            if (DrawCell(dl, project, cell.first, cell.second, kStandColor, 10 + 6 * strength, 60 + 12 * strength, 1.f, mouse)) {
+            if (DrawCell(dl, view, cell.first, cell.second, kStandColor, 10 + 6 * strength, 60 + 12 * strength, 1.f, mouse)) {
                 tooltip = "Cartographer: stand here to uncover nearby squares";
             }
         }
@@ -1509,35 +1526,37 @@ namespace Carto {
         const char* tooltip = nullptr;
         std::string fog_tooltip;
         std::string fog_warning;
+        CellView view;
+        const auto has_view = ViewCells(dl, project, &view);
         if (show_fog) {
             DrawFog(dl, project, mouse, cell_tooltip && show_whole_continent, fog_tooltip, fog_warning);
         }
         if (show_grid) {
             DrawGrid(dl, project);
         }
-        if (show_uncoverable) {
-            DrawUncoverableCells(dl, project, mouse, fog_tooltip);
+        if (has_view && show_uncoverable) {
+            DrawUncoverableCells(dl, view, mouse, fog_tooltip);
         }
-        if (show_unexpected) {
-            DrawUnexpectedCells(dl, project, mouse, fog_tooltip);
+        if (has_view && show_unexpected) {
+            DrawUnexpectedCells(dl, view, mouse, fog_tooltip);
         }
-        if (show_stand_cells) {
+        if (has_view && show_stand_cells) {
             const char* stand_tooltip = nullptr;
-            DrawStandCells(dl, project, mouse, stand_tooltip);
+            DrawStandCells(dl, view, mouse, stand_tooltip);
             if (cell_tooltip) tooltip = stand_tooltip;
         }
         // The ranges key off the tile, not the dot, so the character marker cannot answer this.
-        if (player_cell_valid) {
-            DrawCell(dl, project, player_cell.first, player_cell.second, kCurrentTileColor, 28, 150, 1.f, mouse);
+        if (has_view && player_cell_valid) {
+            DrawCell(dl, view, player_cell.first, player_cell.second, kCurrentTileColor, 28, 150, 1.f, mouse);
         }
         const bool target_active = target.valid;
         const bool point_stand = target_active && target.custom && target.goal == GoalKind::Stand;
-        if (target_active && (!target.custom || point_stand)) {
+        if (has_view && target_active && (!target.custom || point_stand)) {
             const float pulse = Pulse();
             const int tcx = target.custom ? target.stand_cx : target.cx;
             const int tcy = target.custom ? target.stand_cy : target.cy;
             ImRect rect(FLT_MAX, FLT_MAX, FLT_MAX, FLT_MAX);
-            const bool hovered = DrawCell(dl, project, tcx, tcy, kTargetColor, 16 + static_cast<int>(24.f * pulse), 210, 1.5f + pulse, mouse, &rect);
+            const bool hovered = DrawCell(dl, view, tcx, tcy, kTargetColor, 16 + static_cast<int>(24.f * pulse), 210, 1.5f + pulse, mouse, &rect);
             // A leader back to the fog point, so it is obvious the square is not where the fog is.
             ImVec2 point_at;
             if (point_stand && rect.Min.x != FLT_MAX && project(target.wm, point_at)) {
