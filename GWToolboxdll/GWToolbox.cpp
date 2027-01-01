@@ -64,6 +64,7 @@
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
 namespace {
+    bool resync_modifier_keys = true;
     HMODULE gwcamodule = nullptr;
     bool initialization_failed = false;
     HMODULE dllmodule = nullptr;
@@ -74,7 +75,7 @@ namespace {
     bool imgui_inifile_changed = false;
     bool settings_folder_changed = false;
 
-    bool must_self_destruct = false; // is true when toolbox should quit
+    bool must_self_destruct = false;
     GW::HookEntry Update_Entry;
 
     bool profiling_enabled = false;
@@ -107,7 +108,6 @@ namespace {
         const auto path = Resources::GetSettingFile(L"interface.ini");
         std::error_code ec;
         if (!std::filesystem::exists(path, ec)) {
-            // Carry the window layout over from the pre-configs/default location
             const auto legacy = Resources::GetLegacySettingFile(L"interface.ini");
             if (std::filesystem::exists(legacy, ec)) {
                 Resources::EnsureFolderExists(path.parent_path());
@@ -131,7 +131,7 @@ namespace {
 
     GW::UI::UIInteractionCallback OnUiRoot_UICallback_Func = nullptr, OnUiRoot_UICallback_Ret = nullptr;
 
-    // Hook the "Exit Game" button on logout prompt to ensure toolbox closes gracefully
+
     void OnUiRoot_UICallback(GW::UI::InteractionMessage* message, void* wparam, void* lparam)
     {
         GW::Hook::EnterHook();
@@ -247,11 +247,9 @@ namespace {
         return true;
     }
 
-    // All modules including widgets and windows
     std::vector<ToolboxModule*> modules_enabled{};
     std::vector<ToolboxWidget*> widgets_enabled{};
     std::vector<ToolboxWindow*> windows_enabled{};
-    // Modules that aren't widgets or windows
     std::vector<ToolboxModule*> other_modules_enabled{};
 
     std::vector<ToolboxUIElement*> ui_elements_enabled{};
@@ -304,7 +302,6 @@ namespace {
         const std::string expected = TextUtils::Sha256Hex(embedded_dll.data(), embedded_dll.size());
         return !expected.empty() && Sha256HexFile(dll_path_str) == expected;
 #else
-        // Debug builds have no embedded resource; fall back to a version-number check.
         DWORD handle;
         DWORD version_info_size = GetFileVersionInfoSizeW(dll_path_str.c_str(), &handle);
         if (!version_info_size) return false;
@@ -430,7 +427,6 @@ namespace {
         const auto device = GW::Render::GetDevice();
         const HRESULT hr = device ? device->TestCooperativeLevel() : D3DERR_DEVICELOST;
         if (hr != D3D_OK) {
-            // Device is lost or not ready - skip all rendering
             return false;
         }
         return !gwtoolbox_disabled && !GW::GetPreGameContext() && !GW::Map::GetIsInCinematic() && !IsIconic(GW::MemoryMgr::GetGWWindowHandle()) &&
@@ -455,7 +451,7 @@ namespace {
             return false;
         }
         if (std::ranges::contains(modules_terminating, &m)) {
-            return false; // Not finished terminating
+            return false;
         }
         vec.push_back(&m);
         Log::Log("ToggleTBModule: Initializing %s...", m.Name());
@@ -467,11 +463,11 @@ namespace {
         m.LoadSettings(*GWToolbox::GetSettingsDoc(), GWToolbox::OpenSettingsFile());
         const auto load_settings_ms = TIMER_DIFF(settings_timer);
         Log::Log("ToggleTBModule: Initialised %s !!", m.Name());
-        if (profiling_enabled) // [perf-diag] slow-module-startup timing, gated on the profiling toggle
+        if (profiling_enabled)
             Log::Log("[perf] %s startup: Initialize %ld ms, LoadSettings %ld ms", m.Name(),
                      (long)initialize_ms, (long)load_settings_ms);
         ReorderModules(vec);
-        return true; // Added successfully
+        return true;
     }
 
     void UpdateEnabledWidgetVectors(ToolboxModule* m, bool added)
@@ -526,7 +522,6 @@ namespace {
 
         if (Message == WM_RBUTTONUP) {
             if (right_mouse_down && !mouse_moved_whilst_right_clicking && !io.WantCaptureMouse) {
-                // Tell imgui that the mouse cursor is in its original clicked position - GW messes with the cursor in-game
                 SendMessage(hWnd, WM_GW_RBUTTONCLICK, 0, right_click_lparam);
             }
             mouse_moved_whilst_right_clicking = false;
@@ -542,6 +537,9 @@ namespace {
         }
 
         GWToolbox::Instance().right_mouse_down = right_mouse_down;
+        if (Message == WM_SETFOCUS) {
+            resync_modifier_keys = true;
+        }
 
         // === Send events to ImGui ===
 
@@ -555,7 +553,6 @@ namespace {
             case WM_NCMOUSELEAVE:
                 if (GetCapture() == nullptr && ImGui::IsMouseDown(ImGuiMouseButton_Left)) SetCapture(hWnd);
                 break;
-            // Send button up mouse events to everything, to avoid being stuck on mouse-down
             case WM_INPUT: {
                 if (right_mouse_down && !mouse_moved_whilst_right_clicking && GET_RAWINPUT_CODE_WPARAM(wParam) == RIM_INPUT && lParam) {
                     BYTE lpb[128];
@@ -564,7 +561,6 @@ namespace {
 
                     const RAWINPUT* raw = (RAWINPUT*)lpb;
                     if ((raw->data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0 && raw->data.mouse.lLastX && raw->data.mouse.lLastY) {
-                        // If its a relative mouse move, process the action
                         mouse_moved_whilst_right_clicking = true;
                     }
                 }
@@ -601,7 +597,7 @@ namespace {
             case WM_KEYUP:
             case WM_SYSKEYUP:
                 if (io.WantCaptureKeyboard || io.WantTextInput) {
-                    break; // make sure key up events are passed through to gw, already handled in imgui
+                    break;
                 }
             case WM_KEYDOWN:
             case WM_SYSKEYDOWN:
@@ -615,10 +611,9 @@ namespace {
             case WM_MBUTTONDBLCLK:
             case WM_MBUTTONUP:
                 if (io.WantCaptureKeyboard || io.WantTextInput) {
-                    return true; // if imgui wants them, send just to imgui (above)
+                    return true;
                 }
 
-                // send input to chat commands for camera movement
                 if (CameraUnlockModule::Instance().WndProc(Message, wParam, lParam)) {
                     return true;
                 }
@@ -640,7 +635,6 @@ namespace {
                 // ImGui doesn't need this, it reads the viewport size directly
                 break;
             default:
-                // Custom messages registered via RegisterWindowMessage
                 if (Message >= 0x8000 && Message <= 0xFFFF) {
                     for (const auto m : tb.GetAllModules()) {
                         m->WndProc(Message, wParam, lParam);
@@ -664,19 +658,16 @@ namespace {
     bool event_handler_attached = false;
 
     RAWINPUTDEVICE rid[2];
-    // RegisterRawInputDevices to be able to receive WM_INPUT via WndProc
     bool RegisterRawInputs(bool enable = true)
     {
         if (!gw_window_handle) return false;
 
-        // Mouse
         rid[0].usUsagePage = 0x01;
         rid[0].usUsage = 0x02;
         rid[0].dwFlags = enable ? RIDEV_INPUTSINK : RIDEV_REMOVE;
         rid[0].hwndTarget = enable ? gw_window_handle : nullptr;
 
 
-        // Keyboard
         rid[1].usUsagePage = 0x01;
         rid[1].usUsage = 0x06;
         rid[1].dwFlags = enable ? RIDEV_INPUTSINK : RIDEV_REMOVE;
@@ -946,7 +937,6 @@ SettingsDoc* GWToolbox::GetSettingsDoc(bool fresh)
     auto tmp = new SettingsDoc();
     tmp->LoadFolder(modules_path);
     if (tmp->Empty()) {
-        // One-time seed: pre-split installs kept all sections in a single GWToolbox.json
         auto seed_path = Resources::GetSettingFile(GWTOOLBOX_JSON_FILENAME);
         std::error_code ec;
         if (!std::filesystem::exists(seed_path, ec)) {
@@ -1058,8 +1048,6 @@ void GWToolbox::Update(GW::HookStatus*)
         last_tick_count = GetTickCount();
     }
 
-    // @Enhancement:
-    // Improve precision with QueryPerformanceCounter
     const auto tick = GetTickCount();
     const auto delta = tick - last_tick_count;
     const auto delta_f = static_cast<float>(delta) / 1000.f;
@@ -1092,7 +1080,7 @@ void GWToolbox::Update(GW::HookStatus*)
             m->Update(delta_f);
             QueryPerformanceCounter(&t1);
             m->last_update_time_us_ = QpcToMicroseconds(t1.QuadPart - t0.QuadPart);
-            if (m->last_update_time_us_ > 60000) Log::Log("[hitch] %s::Update took %lld us", m->Name(), (long long)m->last_update_time_us_); // [perf-diag]
+            if (m->last_update_time_us_ > 60000) Log::Log("[hitch] %s::Update took %lld us", m->Name(), (long long)m->last_update_time_us_);
         }
         else {
             m->Update(delta_f);
@@ -1158,8 +1146,6 @@ void GWToolbox::Draw(IDirect3DDevice9* device)
     can_render_toolbox = CanRenderToolbox();
     if (!can_render_toolbox) return;
 
-    // Once-per-frame tick for the shared in-world compositor (installs its hook lazily, resets the
-    // per-frame draw guard) so any module that registered an under-UI draw runs this frame.
     GameWorldCompositor::BeginFrame();
     PropSurface::BeginFrame();
 
@@ -1176,19 +1162,25 @@ void GWToolbox::Draw(IDirect3DDevice9* device)
 
     ImGui::NewFrame();
 
-    // Key up/down events don't get passed to gw window when out of focus, but we need the following to be correct,
-    // or things like alt-tab make imgui think that alt is still down.
+    // A focus change can lose a key message, so ask Windows only then or while ImGui believes a modifier is down.
     auto& io = ImGui::GetIO();
-    io.AddKeyEvent(ImGuiKey_LeftCtrl, (GetKeyState(VK_LCONTROL) & 0x8000) != 0);
-    io.AddKeyEvent(ImGuiKey_LeftShift, (GetKeyState(VK_LSHIFT) & 0x8000) != 0);
-    io.AddKeyEvent(ImGuiKey_LeftAlt, (GetKeyState(VK_LMENU) & 0x8000) != 0);
-    io.AddKeyEvent(ImGuiKey_RightCtrl, (GetKeyState(VK_RCONTROL) & 0x8000) != 0);
-    io.AddKeyEvent(ImGuiKey_RightShift, (GetKeyState(VK_RSHIFT) & 0x8000) != 0);
-    io.AddKeyEvent(ImGuiKey_RightAlt, (GetKeyState(VK_RMENU) & 0x8000) != 0);
-
-    io.AddKeyEvent(ImGuiMod_Ctrl, (GetKeyState(VK_CONTROL) & 0x8000) != 0);
-    io.AddKeyEvent(ImGuiMod_Shift, (GetKeyState(VK_SHIFT) & 0x8000) != 0);
-    io.AddKeyEvent(ImGuiMod_Alt, (GetKeyState(VK_MENU) & 0x8000) != 0);
+    constexpr std::pair<ImGuiKey, int> modifier_keys[] = {
+        {ImGuiKey_LeftCtrl, VK_LCONTROL},
+        {ImGuiKey_LeftShift, VK_LSHIFT},
+        {ImGuiKey_LeftAlt, VK_LMENU},
+        {ImGuiKey_RightCtrl, VK_RCONTROL},
+        {ImGuiKey_RightShift, VK_RSHIFT},
+        {ImGuiKey_RightAlt, VK_RMENU},
+        {ImGuiMod_Ctrl, VK_CONTROL},
+        {ImGuiMod_Shift, VK_SHIFT},
+        {ImGuiMod_Alt, VK_MENU},
+    };
+    if (resync_modifier_keys || std::ranges::any_of(modifier_keys, [](const auto& key) { return ImGui::IsKeyDown(key.first); })) {
+        resync_modifier_keys = false;
+        for (const auto& [key, virtual_key] : modifier_keys) {
+            io.AddKeyEvent(key, (GetKeyState(virtual_key) & 0x8000) != 0);
+        }
+    }
 
     if (GW::UI::GetIsUIDrawn()) {
         ToolboxUIElement::UpdateCachedFrameStates();
@@ -1207,16 +1199,15 @@ void GWToolbox::Draw(IDirect3DDevice9* device)
                 uielement->Draw(device);
                 QueryPerformanceCounter(&t1);
                 uielement->last_draw_time_us_ = QpcToMicroseconds(t1.QuadPart - t0.QuadPart);
-                if (uielement->last_draw_time_us_ > 60000) Log::Log("[hitch] %s::Draw took %lld us", uielement->Name(), (long long)uielement->last_draw_time_us_); // [perf-diag]
+                if (uielement->last_draw_time_us_ > 60000) Log::Log("[hitch] %s::Draw took %lld us", uielement->Name(), (long long)uielement->last_draw_time_us_);
             }
             else {
                 uielement->Draw(device);
             }
         }
 
-        // Non-UI modules have no window but may still paint an overlay this frame (e.g. Texmod's recording banner).
         for (size_t i = 0; i < other_modules_enabled.size(); i++) {
-            if (profiling_enabled) { // [perf-diag]
+            if (profiling_enabled) {
                 const auto draw_timer = TIMER_INIT();
                 other_modules_enabled[i]->Draw(device);
                 const auto draw_ms = TIMER_DIFF(draw_timer);
@@ -1252,15 +1243,13 @@ void GWToolbox::DrawInitialising(IDirect3DDevice9* device)
 
     if (!imgui_inifile.bytes) imgui_inifile = GetImguiIniPath();
 
-    // Attach WndProc in the render loop to make sure the window is loaded and ready
     ASSERT(AttachWndProcHandler());
-    // Attach imgui if not already done so
     ASSERT(AttachImgui(device));
 
     if (!FontLoader::FontsLoaded()) {
-        Resources::Instance().Update(0.f); // necessary, because this won't be called in
+        Resources::Instance().Update(0.f);
         Resources::DxUpdate(device);
-        return; // GWToolbox::Update() until fonts are initialised
+        return;
     }
 
     gwtoolbox_state = GWToolboxState::Initialised;
@@ -1277,8 +1266,6 @@ void GWToolbox::UpdateInitialising(float)
     Resources::EnsureFolderExists(Resources::GetPath(L"location logs"));
     Resources::EnsureFolderExists(Resources::GetSettingsFolderPath());
 
-    // if the file does not exist we'll load module settings once downloaded, but we need the file open
-    // in order to read defaults
     const auto ini = OpenSettingsFile();
 
     Log::Log("Creating Modules\n");
@@ -1336,7 +1323,6 @@ void GWToolbox::UpdateTerminating(float delta_f, bool panicking)
 void GWToolbox::DrawTerminating(IDirect3DDevice9*)
 {
     ASSERT(gwtoolbox_state == GWToolboxState::DrawTerminating);
-    // Save settings on the draw loop otherwise theme won't be saved
     SaveSettings();
     ASSERT(DetachImgui());
     gwtoolbox_state = GWToolboxState::Terminating;
