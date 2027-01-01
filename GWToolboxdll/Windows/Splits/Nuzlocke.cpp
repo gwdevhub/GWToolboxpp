@@ -111,7 +111,6 @@ void NuzlockeState::Update(const bool last_was_explorable)
             const auto [it, inserted] = heroes.try_emplace(h.hero_id);
             if (inserted) it->second.profession = hero_info->primary;
         }
-        // Henches no owner: party slots, leader controls.
         if (GW::PartyMgr::GetIsLeader()) {
             for (const auto& hm : party->henchmen) {
                 live_agents.insert(hm.agent_id);
@@ -150,7 +149,7 @@ void NuzlockeState::Update(const bool last_was_explorable)
             const auto* living = agent ? agent->GetAsAgentLiving() : nullptr;
             if (!living) continue;
             if (!living->GetIsDead()) {
-                dead_agents.erase(agent_id); // rezzed: next death count
+                dead_agents.erase(agent_id);
                 continue;
             }
             if (dead_agents.contains(agent_id)) continue;
@@ -168,7 +167,7 @@ void NuzlockeState::Update(const bool last_was_explorable)
             const auto* living = agent ? agent->GetAsAgentLiving() : nullptr;
             if (!living || !living->IsPlayer()) return;
             if (!living->GetIsDead()) {
-                dead_agents.erase(agent_id); // rezzed: next death count
+                dead_agents.erase(agent_id);
                 return;
             }
             if (dead_agents.contains(agent_id)) return;

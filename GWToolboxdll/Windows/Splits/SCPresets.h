@@ -8,7 +8,6 @@
 #include <Windows/Splits/GoalList.h>
 
 #include <cstdint>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -31,7 +30,7 @@ namespace SCPresets {
         const char* label;
         const EliteCheckpoint* checkpoints;
         size_t count;
-        GW::Constants::MapID map_id; // on header: ApplyTimerPolicy autostart/autofail
+        GW::Constants::MapID map_id;
     };
 
     extern const EliteCheckpoint kFow[11];
@@ -53,13 +52,12 @@ namespace SCPresets {
 
     GoalEntry BuildCheckpointGoal(const EliteCheckpoint& c, GW::Constants::MapID area_map_id);
 
-    // Each level done on next level MapEnter; last on DungeonReward.
     GoalList BuildDungeonPresetList(const Dungeon& dungeon);
 
     GoalList BuildEliteAreaPresetList(const EliteArea& area);
 
     // Check every level, so level 2+ resolve.
-    std::optional<GoalList> BuildPresetForMap(GW::Constants::MapID map_id);
+    bool BuildPresetForMap(GW::Constants::MapID map_id, GoalList* out);
 
     // -1 = Mallyx (not DoA), else 0-3 (Foundry, City, Veil, Gloom).
     int DetectDoAStartingZone(GW::Vec2f spawn);

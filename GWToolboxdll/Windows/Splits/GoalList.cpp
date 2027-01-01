@@ -148,7 +148,6 @@ void GoalList::ResetRunState()
 
 void GoalList::RenumberDuplicateLabels()
 {
-    // Strip old " (N)" first so renumber start clean.
     auto strip_suffix = [](const std::string& label) -> std::string {
         const size_t open = label.rfind(" (");
         if (open == std::string::npos || label.back() != ')') return label;

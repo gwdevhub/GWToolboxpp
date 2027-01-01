@@ -14,7 +14,6 @@ public:
     void Attach(GoalList* list);
     void Detach();
 
-    // Returns goals fired this tick. Ordered types block later goals; unordered never block.
     // is_explorable must come with just_entered_map, not GetInstanceType() poll (lag one frame, miss tick).
     int Update(const GoalClock& clock, GW::Constants::MapID current_map, bool just_entered_map, bool came_from_explorable, bool is_explorable, int player_level, float delta);
 
@@ -46,7 +45,6 @@ public:
 private:
     void FireGoal(int index, const GoalClock& clock);
     void StampSplit(GoalEntry& g, const GoalClock& clock) const;
-    // Poll once/sec: CompletionWindow scan not free.
     void CheckPendingMissionBonus(float delta);
     // Live complete events flaky some maps. Poll, only while in goal map.
     void CheckPendingCompletions(float delta, GW::Constants::MapID current_map);

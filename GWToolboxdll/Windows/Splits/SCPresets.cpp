@@ -179,7 +179,7 @@ namespace SCPresets {
         GoalEntry hdr;
         hdr.is_header = true;
         hdr.label = list.name;
-        hdr.trigger.map_id = dungeon.levels[0]; // ApplyTimerPolicy autostart/autofail
+        hdr.trigger.map_id = dungeon.levels[0];
         list.goals.push_back(std::move(hdr));
 
         for (size_t i = 0; i < dungeon.level_count; ++i) {
@@ -216,7 +216,7 @@ namespace SCPresets {
         GoalEntry hdr;
         hdr.is_header = true;
         hdr.label = area.label;
-        hdr.trigger.map_id = area.map_id; // ApplyTimerPolicy autostart/autofail
+        hdr.trigger.map_id = area.map_id;
         list.goals.push_back(std::move(hdr));
 
         for (size_t i = 0; i < area.count; ++i) {
@@ -235,21 +235,25 @@ namespace SCPresets {
         return nullptr;
     }
 
-    std::optional<GoalList> BuildPresetForMap(GW::Constants::MapID map_id)
+    bool BuildPresetForMap(const GW::Constants::MapID map_id, GoalList* out)
     {
-        if (const Dungeon* dungeon = FindDungeon(map_id)) return BuildDungeonPresetList(*dungeon);
-        for (const auto& area : kEliteAreas) {
-            if (area.map_id == map_id) return BuildEliteAreaPresetList(area);
+        if (const Dungeon* dungeon = FindDungeon(map_id)) {
+            *out = BuildDungeonPresetList(*dungeon);
+            return true;
         }
-        for (const auto level : kToPKLevels) {
-            if (level == map_id) return BuildToPKPresetList();
+        if (const auto area = std::ranges::find(kEliteAreas, map_id, &EliteArea::map_id); area != std::end(kEliteAreas)) {
+            *out = BuildEliteAreaPresetList(*area);
+            return true;
         }
-        return std::nullopt;
+        if (std::ranges::contains(kToPKLevels, map_id)) {
+            *out = BuildToPKPresetList();
+            return true;
+        }
+        return false;
     }
 
     // From OT's DoA_ObjId/DoorID + AddDoAObjectiveSet. Own start per row: zone order rotate, relay would misdate starts.
     namespace {
-        // DoACompleteZone param1 (OT's DoA_ObjId).
         constexpr uint32_t kDoAFoundry = 0x273F;
         constexpr uint32_t kDoAVeil = 0x2740;
         constexpr uint32_t kDoAGloom = 0x2741;
@@ -407,7 +411,7 @@ namespace SCPresets {
         for (const auto& zone : kDoAZones) {
             GoalEntry zone_hdr;
             zone_hdr.is_header = true;
-            zone_hdr.indent = 1; // child of root, so collapse root hide all
+            zone_hdr.indent = 1;
             zone_hdr.label = zone.label;
             zone_hdr.trigger.map_id = GW::Constants::MapID::Domain_of_Anguish;
             list.goals.push_back(std::move(zone_hdr));
@@ -453,7 +457,7 @@ namespace SCPresets {
         GoalEntry hdr;
         hdr.is_header = true;
         hdr.label = list.name;
-        hdr.trigger.map_id = kToPKLevels[0]; // ApplyTimerPolicy autostart
+        hdr.trigger.map_id = kToPKLevels[0];
         list.goals.push_back(std::move(hdr));
 
         for (size_t i = 0; i < 4; ++i) {
@@ -462,7 +466,7 @@ namespace SCPresets {
             g.indent = 1;
             g.trigger.type = T::CountdownStart;
             g.trigger.param1 = static_cast<uint32_t>(kToPKLevels[i]);
-            g.trigger.map_id = kToPKLevels[i]; // auto-fail rezone check
+            g.trigger.map_id = kToPKLevels[i];
             g.start_trigger = GoalTrigger{};
             // Entry map shared with non-ToPK outpost; rest only reached mid-run.
             g.start_trigger->type = (i == 0) ? T::EnterExplorable : T::MapEnter;

@@ -39,7 +39,6 @@ namespace RunHistoryJson {
         std::optional<std::string> character_name;
         std::optional<std::vector<SerializedRunGoal>> goals;
         std::optional<double> total_paused;
-        // Starting zone for rotating areas (DoA), so zone times can later be split by run order.
         std::optional<std::string> start_zone;
     };
 } // namespace RunHistoryJson
@@ -67,7 +66,6 @@ namespace {
                 else if (g.status == "Started")
                     rg.status = GoalStatus::Started;
                 rr.total_game = std::max(rr.total_game, g.game_time);
-                // splits[] is saved in the same loop as goals[], so indices line up.
                 if (i < run.splits.size()) {
                     rg.start_real_time = run.splits[i].start_real_time;
                     rg.start_game_time = run.splits[i].start_game_time;
@@ -102,7 +100,6 @@ namespace {
         return total;
     }
 
-    // Shared by Load() and ProtectedRunIndices() so both agree which run hold what.
     struct BestScan {
         std::optional<size_t> pb_real_idx, pb_game_idx;
         double pb_real_total = std::numeric_limits<double>::infinity();
@@ -191,7 +188,6 @@ void RunHistory::Load(const std::filesystem::path& runs_path, const int goal_cou
 
     const BestScan scan = ScanBests(runs, goal_count);
 
-    // Both found together: any finished run is a candidate for each.
     if (scan.pb_real_idx && scan.pb_game_idx) {
         const SerializedRun& real_run = runs[*scan.pb_real_idx];
         const SerializedRun& game_run = runs[*scan.pb_game_idx];

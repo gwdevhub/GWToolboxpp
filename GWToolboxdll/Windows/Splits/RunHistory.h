@@ -32,7 +32,6 @@ struct RecentRun {
     int attempt_number = 0;
 };
 
-// One comparison mode's per-goal times; grouped so real/game/start can't be mixed across modes.
 struct ComparisonSplits {
     std::vector<double> real;
     std::vector<double> game;
@@ -50,7 +49,6 @@ public:
     [[nodiscard]] const ComparisonSplits& Comparison(SplitsProfile::ComparisonMode mode) const;
 
     [[nodiscard]] const std::vector<RecentRun>& RecentRuns() const { return recent_runs_; }
-    // Bumped on every load, so cached attempt views know their comparisons are stale.
     [[nodiscard]] int Generation() const { return generation_; }
     // Real and game PBs can be different runs, like LiveSplit's per-timing-method PB. 0 = no PB.
     [[nodiscard]] int PBAttemptNumber(const bool game) const { return game ? pb_game_attempt_number_ : pb_real_attempt_number_; }

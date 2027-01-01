@@ -8,7 +8,6 @@ public:
     void Pause();
     void Reset();
 
-    // offset: the instance's age when the run starts, so RTA counts from the loading screen.
     void StartReal(double offset);
     void SetRealPaused(bool paused);
 

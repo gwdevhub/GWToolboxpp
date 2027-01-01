@@ -114,7 +114,6 @@ void GoalEngine::CheckPendingCompletions(const float delta, const GW::Constants:
         if (g.is_header || g.status == GoalStatus::Completed) continue;
         // Only in goal map: bits are historical, old beaten mission would insta-done.
         if (g.trigger.map_id != current_map) continue;
-        // Bonus stay on own arm-then-poll.
         if (g.trigger.type == GoalTrigger::Type::MissionComplete) {
             if (TrustedCompletionCheck(i, char_context->player_name, g.trigger)) NotifyMissionComplete(g.trigger.map_id);
         }
@@ -203,7 +202,6 @@ int GoalEngine::Update(const GoalClock& clock, GW::Constants::MapID current_map,
         }
     };
 
-    // Shared by both wrong-turn checks so they not drift.
     auto is_map_enter = [](GoalTrigger::Type type) -> bool {
         return type == GoalTrigger::Type::EnterExplorable || type == GoalTrigger::Type::EnterOutpost;
     };
@@ -236,7 +234,6 @@ int GoalEngine::Update(const GoalClock& clock, GW::Constants::MapID current_map,
         return false;
     };
 
-    // Same trigger on two goals (hub MapEnter): only arm earliest per tick.
     auto triggers_equal = [](const GoalTrigger& a, const GoalTrigger& b) {
         return a.type == b.type && a.map_id == b.map_id && a.param1 == b.param1 && a.param2 == b.param2 && a.level == b.level && a.title_id == b.title_id && a.hard_mode == b.hard_mode && a.pattern == b.pattern;
     };

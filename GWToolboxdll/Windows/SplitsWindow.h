@@ -7,7 +7,6 @@
 
 #include <array>
 #include <filesystem>
-#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -53,7 +52,6 @@ public:
     void ResetRun();
     void TriggerManualSplit();
     void SwitchProfile(int idx);
-    // Last session's paused run, offered in this profile until resumed, discarded or replaced by a new run. nullptr = none.
     [[nodiscard]] const char* PausedRunName() const;
     [[nodiscard]] double PausedRunTime() const;
     void ResumePausedRun();
@@ -76,7 +74,6 @@ public:
 
     [[nodiscard]] const GoalClock& Clock() const;
     [[nodiscard]] GoalList* List();
-    // Auto-reset profiles: the finished run as it looked at its end, shown until the next attempt starts. nullptr otherwise.
     [[nodiscard]] const GoalList* LastRunList() const;
     [[nodiscard]] const GoalClock& LastRunClock() const;
     [[nodiscard]] const ComparisonSplits& LastRunComparison() const;
@@ -112,50 +109,4 @@ public:
     void DrawNuzlockeSection();
     [[nodiscard]] bool NuzlockePointsEnabled() const;
     [[nodiscard]] int NuzlockeTotalPoints() const;
-
-private:
-    // Bound through the Hotkeys window's Send Chat action, like /pcons.
-    static void CHAT_CMD_FUNC(CmdSplits);
-
-    [[nodiscard]] bool NuzlockeDeathTrackerEnabled() const;
-    [[nodiscard]] std::filesystem::path ActiveSplitsFolder() const;
-    [[nodiscard]] std::filesystem::path ActiveRunsFolder() const;
-    [[nodiscard]] std::filesystem::path RunHistoryFilePath() const;
-    [[nodiscard]] int ActiveGoalCount() const;
-    [[nodiscard]] int CompletedGoalCount() const;
-
-    void SaveResumeState();
-    void DeleteResumeState();
-    void SaveCompletedRun();
-    void FailRun();
-    void SaveRunToHistory(bool failed);
-    void LoadPB(bool refresh_comparisons = true);
-    void UpdateReferenceIfPB();
-    void ResetRunFlags();
-    // ResetRun minus LiveSplit, Nuzlocke and the held finished run: after a finish those stay until the next attempt.
-    void ClearRun();
-    // by_hand: the Start button, so RTA counts from the press rather than the instance's creation.
-    void BeginRun(bool by_hand);
-    // Order matter: Attach setup (starts_immediately) need list filled.
-    void ReplaceActiveList(const std::function<void()>& populate);
-    void LoadProfileLastList();
-
-    // Kept apart from GoalEngine switch on purpose: firing and clock policy separate.
-    void ApplyTimerPolicy(bool just_entered_map);
-    // Never mid-run. Swaps to the entered area's list; a list for the same area is kept. DoA first: rotation not map-driven.
-    void ApplySCAutoLoadPreset(bool just_entered_map);
-    void StartDoAZone();
-    [[nodiscard]] bool InDoAHub() const;
-    // A Running attempt only begins in the route's first area: elsewhere a step would start a run that fails on a wrong turn.
-    [[nodiscard]] bool AtRouteStart() const;
-    // Skip unless list has MobKill: full agent walk not free.
-    void RefreshMobNameCache();
-
-    void SendLiveSplit(const char* command);
-    // Per frame, acts only when enabled/port differ from what was last applied, so a busy port isn't retried every frame.
-    void ApplyLiveSplitSettings();
-    // One split per newly completed goal, so LiveSplit never falls behind (manual splits, several goals in one tick).
-    void SyncLiveSplitSplits();
-    // LiveSplit ignores splits while paused; tracked so a sync can briefly resume around them.
-    void SetLiveSplitPaused(bool paused);
 };

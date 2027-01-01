@@ -149,7 +149,6 @@ namespace {
     GoalClock run_clock;
     GoalEngine engine;
     GoalList active_list;
-    SplitsGoalListWindow ui;
     RunHistory run_history;
     NuzlockeState nuzlocke;
     WebSocketServer livesplit;
@@ -167,7 +166,6 @@ namespace {
     std::vector<std::pair<std::string, std::wstring>> cached_saved_lists;
     std::wstring cached_saved_lists_folder;
     bool cached_saved_lists_dirty = true;
-    // Anchor cache: not re-read file each rebuild.
     std::unordered_map<std::wstring, GW::Constants::MapID> saved_list_anchor_cache;
     std::unordered_map<GW::Constants::MapID, std::vector<std::pair<std::string, std::wstring>>> cached_saved_lists_by_area;
     bool cached_saved_lists_by_area_dirty = true;
@@ -290,7 +288,6 @@ namespace {
             std::ranges::stable_sort(pb_order, {}, [&](const size_t i) {
                 return pb_start[i];
             });
-            // Zones this run has reached, in the order reached; the rest keep the PB run's order.
             std::vector<size_t> run_order = pb_order;
             std::ranges::stable_sort(run_order, {}, [&](const size_t i) {
                 return zones[i].run_start;
@@ -315,6 +312,440 @@ namespace {
         reorder(out.real, out.start_real);
         reorder(out.game, out.start_game);
         return out;
+    }
+
+    void CHAT_CMD_FUNC(CmdSplits)
+    {
+        const std::wstring arg = argc > 1 ? TextUtils::ToLower(argv[1]) : L"";
+        auto& splits = SplitsWindow::Instance();
+        if (arg == L"start")
+            splits.StartRun();
+        else if (arg == L"split")
+            splits.TriggerManualSplit();
+        else if (arg == L"reset")
+            splits.ResetRun();
+        else
+            Log::Error("Usage: /splits start|split|reset (start also pauses/unpauses)");
+    }
+
+    bool NuzlockeDeathTrackerEnabled()
+    {
+        return nuzlocke.settings.death_tracker_enabled && active_profile_idx == kProfileManual;
+    }
+
+    std::filesystem::path ActiveSplitsFolder()
+    {
+        return splits_folder / kProfileFolderNames[static_cast<size_t>(active_profile_idx)];
+    }
+
+    std::filesystem::path ActiveRunsFolder()
+    {
+        return runs_folder / kProfileFolderNames[static_cast<size_t>(active_profile_idx)];
+    }
+
+    std::filesystem::path RunHistoryFilePath()
+    {
+        std::wstring safe_name = GoalList::FileStem(active_list.name);
+        std::ranges::replace(safe_name, L' ', L'_'); // history files always used underscores
+        // Defaults\ split so preset and same-name user list not share history.
+        const auto folder = active_list.is_preset ? ActiveRunsFolder() / L"Defaults" : ActiveRunsFolder();
+        return folder / (safe_name + L".json");
+    }
+
+    int ActiveGoalCount()
+    {
+        return static_cast<int>(std::ranges::count_if(active_list.goals, [](const GoalEntry& g) {
+            return !g.is_header;
+        }));
+    }
+
+    int CompletedGoalCount()
+    {
+        return static_cast<int>(std::ranges::count_if(active_list.goals, [](const GoalEntry& g) {
+            return !g.is_header && g.status == GoalStatus::Completed;
+        }));
+    }
+
+    // Resume = deliberate pause checkpoint, not crash recovery: after crash, game state can't be trusted.
+    void SaveResumeState()
+    {
+        if (splits_folder.empty() || !manually_paused || active_list.name.empty()) return;
+
+        SerializedResume j;
+        j.list_name = active_list.name;
+        j.real_time = run_clock.RealTime();
+        j.game_time = run_clock.GameTime();
+        j.total_paused = total_paused_real;
+        j.start_unix = run_start_unix;
+        j.char_name = run_char_name;
+
+        j.goals.reserve(active_list.goals.size());
+        for (const auto& g : active_list.goals) {
+            // Save Started too, else partial MobKill count lost.
+            if (g.status != GoalStatus::Completed && g.status != GoalStatus::Started) {
+                j.goals.emplace_back(std::nullopt);
+            }
+            else {
+                SerializedSplit js{g.split.real_time, g.split.game_time, g.split.segment_real, g.split.segment_game, g.start_real_time, g.start_game_time, g.trigger_progress, g.status == GoalStatus::Completed ? "Completed" : "Started"};
+                j.goals.push_back(std::move(js));
+            }
+        }
+
+        if (!Resources::WriteFile(splits_folder / L"resume.json", glz::write<glz::opts{.prettify = true}>(j).value_or(std::string{}))) Log::Error("Splits: failed to write resume.json");
+    }
+
+    void DeleteResumeState()
+    {
+        // Last session's paused run waits for its own Resume or Discard: list and profile changes leave it alone.
+        if (pending_resume || splits_folder.empty()) return;
+        std::error_code ec;
+        std::filesystem::remove(splits_folder / L"resume.json", ec);
+    }
+
+    void SaveRunToHistory(bool failed)
+    {
+        if (runs_folder.empty() || active_list.name.empty()) return;
+        const bool doa_list = SCPresets::AnchorMapId(active_list) == GW::Constants::MapID::Domain_of_Anguish;
+        run_history.Save(RunHistoryFilePath(), active_list, failed, run_clock.RealTime(), run_start_unix, run_char_name, total_paused_real, doa_list ? SCPresets::DoAZoneName(doa_start_zone) : "");
+    }
+
+    void LoadPB(const bool refresh_comparisons = true)
+    {
+        const bool has_file = !runs_folder.empty() && !active_list.name.empty();
+        run_history.Load(has_file ? RunHistoryFilePath() : std::filesystem::path{}, has_file ? ActiveGoalCount() : 0, refresh_comparisons);
+    }
+
+    void UpdateReferenceIfPB()
+    {
+        // Reference splits are real time, so they follow the real PB.
+        const double pb_total = run_history.PBTotal(/*game=*/false);
+        const auto& pb_splits = run_history.Comparison(SplitsProfile::ComparisonMode::PB).real;
+        if (std::isnan(pb_total) || pb_splits.empty()) return;
+
+        double ref_total = std::numeric_limits<double>::infinity();
+        if (active_list.reference.has_value() && !active_list.reference->splits.empty()) ref_total = active_list.reference->splits.back();
+
+        if (pb_total >= ref_total) return;
+
+        GoalReference& ref = active_list.reference.emplace();
+        ref.splits = pb_splits;
+
+        SplitsWindow::Instance().SaveActiveList(/*clear_preset=*/false);
+    }
+
+    void SaveCompletedRun()
+    {
+        run_complete = true;
+        run_clock.Pause();
+        SaveRunToHistory(/*failed=*/false);
+        LoadPB(/*refresh_comparisons=*/false);
+        UpdateReferenceIfPB();
+        DeleteResumeState();
+        if (profiles[active_profile_idx].auto_send_age) GW::Chat::SendChat('/', L"age");
+    }
+
+    void SendLiveSplit(const char* command)
+    {
+        livesplit.Broadcast(settings.livesplit_format == LiveSplitFormat::LiveSplitOneJSON ? std::format("{{\"command\": \"{}\"}}", command) : command);
+    }
+
+    void FailRun()
+    {
+        // RealTime()>0 too: Running auto-pause can fire earlier same tick.
+        if (run_complete || run_failed || (!run_clock.IsRunning() && run_clock.RealTime() <= 0.0)) return;
+        engine.FailRun(run_clock);
+        run_clock.Pause();
+        run_failed = true;
+        SendLiveSplit("reset");
+        SaveRunToHistory(/*failed=*/true);
+        // PB-only reload, same as SaveCompletedRun: refreshes Recent Runs without folding this run into Avg/SoB yet.
+        LoadPB(/*refresh_comparisons=*/false);
+        DeleteResumeState();
+    }
+
+    void ResetRunFlags()
+    {
+        run_complete = false;
+        run_failed = false;
+        running_awaiting_movement = false;
+        town_paused = false;
+        pending_skill_id = 0;
+        in_mission_queue = false;
+        manually_paused = false;
+        manual_pause_accum = 0.0;
+        total_paused_real = 0.0;
+        livesplit_splits_sent = 0;
+        livesplit_paused = false;
+        livesplit_resync_pending = false;
+        title_start_points = -1;
+        pending_map_enter = false;
+        pending_came_from_explorable = false;
+    }
+
+    // ResetRun minus LiveSplit, Nuzlocke and the held finished run: after a finish those stay until the next attempt.
+    void ClearRun()
+    {
+        DeleteResumeState();
+        ResetRunFlags();
+        engine.Reset();
+        run_clock.Reset();
+        // last_map kept: no fake MapEnter on reset.
+        LoadPB();
+    }
+
+    // by_hand: the Start button, so RTA counts from the press rather than the instance's creation.
+    void BeginRun(const bool by_hand)
+    {
+        if (pending_resume) SplitsWindow::Instance().DiscardPausedRun();
+        if (last_run && NuzlockeDeathTrackerEnabled()) nuzlocke.ResetProgress();
+        last_run.reset();
+        run_char_name.clear();
+        if (const wchar_t* wname = GW::PlayerMgr::GetPlayerName()) run_char_name = TextUtils::WStringToString(wname);
+        run_start_unix = static_cast<int64_t>(time(nullptr));
+        SendLiveSplit("reset");
+        SendLiveSplit("start");
+        livesplit_splits_sent = 0;
+        livesplit_paused = false;
+        run_clock.Start();
+        // An automatic start counts from the instance's creation (the run is the area, even when its first objective comes after walking to an NPC);
+        // pressing Start counts from the press.
+        const bool from_instance_start = !by_hand && GW::Map::GetInstanceType() == GW::Constants::InstanceType::Explorable && instance_timer_valid;
+        run_clock.StartReal(from_instance_start ? GW::Map::GetInstanceTime() / 1000.0 : 0.0);
+    }
+
+    // Order matter: Attach setup (starts_immediately) need list filled.
+    void ReplaceActiveList(const std::function<void()>& populate)
+    {
+        last_run.reset();
+        engine.Detach();
+        populate();
+        engine.Attach(&active_list);
+        LoadPB();
+    }
+
+    void LoadProfileLastList()
+    {
+        // No DeleteResumeState: at startup a resume prompt may still be pending.
+        ReplaceActiveList([&] {
+            active_list = GoalList{};
+            const std::string& name = profiles[active_profile_idx].last_list_name;
+            if (name.empty() || splits_folder.empty()) return;
+            const auto path = ActiveSplitsFolder() / (GoalList::FileStem(name) + L".json");
+            if (std::filesystem::exists(path)) active_list.LoadFromFile(path);
+        });
+    }
+
+    // Kept apart from GoalEngine switch on purpose: firing and clock policy separate.
+    void ApplyTimerPolicy(const bool just_entered_map)
+    {
+        const bool party_defeated = pending_party_defeated;
+        pending_party_defeated = false;
+        if (party_defeated && profiles[active_profile_idx].stop_on_party_defeated && run_clock.IsRunning()) FailRun();
+
+        // Always drained so flag not go stale when setting off.
+        if (engine.ConsumeIncompleteRezone() && profiles[active_profile_idx].auto_fail_on_rezone && (run_clock.IsRunning() || run_clock.RealTime() > 0.0)) FailRun();
+
+        const bool is_running = profiles[active_profile_idx].sequential_route;
+
+        // RealTime()>0 too: same auto-pause race as FailRun.
+        if (engine.ConsumeWrongMapEntered() && is_running && (run_clock.IsRunning() || run_clock.RealTime() > 0.0)) FailRun();
+
+        // Start on first sign of attempt, not completion. Separate from GoalEngine on purpose.
+        // New trigger with start->done gap need rule here too.
+        if (!is_running && !run_clock.IsRunning() && !run_complete && !run_failed && !manually_paused && !town_paused) {
+            bool should_start = false;
+            // Elite checkpoints have no map_id: use header's.
+            GW::Constants::MapID owning_header_map = GW::Constants::MapID::None;
+            for (const auto& g : active_list.goals) {
+                if (g.is_header) {
+                    owning_header_map = g.trigger.map_id;
+                    continue;
+                }
+                if (g.status == GoalStatus::Started || g.status == GoalStatus::Completed) {
+                    should_start = true;
+                }
+                else {
+                    // Dispatch on type first so kill/title on map-entry tick still checked.
+                    using TT = GoalTrigger::Type;
+                    const auto tt = g.trigger.type;
+                    if (tt == TT::MissionComplete || tt == TT::MissionBonus || tt == TT::VanquishComplete || tt == TT::DungeonReward) {
+                        // last_was_explorable not polled type: poll lag one frame at transition. Also skip outpost entry.
+                        if (just_entered_map && last_was_explorable && last_map == g.trigger.map_id) should_start = true;
+                    }
+                    else if (owning_header_map != GW::Constants::MapID::None) {
+                        if (just_entered_map && last_was_explorable && last_map == owning_header_map) should_start = true;
+                    }
+                    else if (tt == TT::ReachTitleRank) {
+                        // Points above armed baseline, not any points. Null = 0 points, unless loading (no data).
+                        const GW::Title* title = GW::PlayerMgr::GetTitleTrack(g.trigger.title_id);
+                        const bool readable = title || GW::Map::GetInstanceType() != GW::Constants::InstanceType::Loading;
+                        const int64_t points = title ? title->current_points : 0;
+                        if (readable) {
+                            if (title_start_points < 0)
+                                title_start_points = points;
+                            else if (points > title_start_points)
+                                should_start = true;
+                        }
+                    }
+                    else if (tt == TT::MobKill) {
+                        if (g.trigger_progress > 0) should_start = true;
+                    }
+                }
+                break;
+            }
+            if (should_start) BeginRun(/*by_hand=*/false);
+        }
+    }
+
+    // Never mid-run. Swaps to the entered area's list; a list for the same area is kept. DoA first: rotation not map-driven.
+    void ApplySCAutoLoadPreset(const bool just_entered_map)
+    {
+        if (active_profile_idx != kProfileSC) return;
+
+        // DoA: file_id 219215 (same as OT), rotation from spawn.
+        if (pending_doa_file_id == 219215) {
+            const GW::Vec2f spawn = pending_doa_spawn;
+            pending_doa_file_id = 0;
+            const int starting_zone = SCPresets::DetectDoAStartingZone(spawn);
+            if (starting_zone == -1) return;
+            // Any DoA list (incl. renamed variants) already fits every rotation; only a different area's list is swapped.
+            if (SCPresets::AnchorMapId(active_list) != GW::Constants::MapID::Domain_of_Anguish && !run_clock.IsRunning()) SplitsWindow::Instance().SetActiveList(SCPresets::BuildDoAPresetList(), /*keep_preset=*/true);
+            doa_start_zone = starting_zone;
+            doa_zone_start_pending = true;
+            return;
+        }
+
+        // Explorable only: ToPK's entry map id is also a town (The_Underworld_PvP).
+        if (!just_entered_map || !last_was_explorable || run_clock.IsRunning()) return;
+
+        GoalList preset;
+        if (!SCPresets::BuildPresetForMap(last_map, &preset)) return;
+
+        // By anchor map_id: renamed list for same dungeon still counts.
+        if (SCPresets::AnchorMapId(preset) != GW::Constants::MapID::None && SCPresets::AnchorMapId(active_list) == SCPresets::AnchorMapId(preset)) return;
+
+        SplitsWindow::Instance().SetActiveList(std::move(preset), /*keep_preset=*/true);
+    }
+
+    void StartDoAZone()
+    {
+        if (!doa_zone_start_pending) return;
+        doa_zone_start_pending = false;
+        // A run already past its first objective is mid-clear, not a fresh entry.
+        if (CompletedGoalCount() > 0) return;
+        const int first = SCPresets::DoAZoneFirstGoal(active_list, doa_start_zone);
+        if (first < 0) return;
+        // Entrance DoorClose can fire before we know the rotation, so the starting zone is started here instead.
+        GoalEntry& g = active_list.goals[static_cast<size_t>(first)];
+        if (g.status == GoalStatus::NotStarted) {
+            g.status = GoalStatus::Started;
+            g.start_real_time = run_clock.RealTime();
+            g.start_game_time = run_clock.GameTime();
+        }
+        engine.ForceStarted();
+    }
+
+    bool InDoAHub()
+    {
+        if (!run_clock.IsRunning() || SCPresets::AnchorMapId(active_list) != GW::Constants::MapID::Domain_of_Anguish) return false;
+        bool any_done = false, any_left = false;
+        for (size_t i = 0; i < active_list.goals.size(); ++i) {
+            if (!active_list.goals[i].is_header) continue;
+            int total = 0, completed = 0;
+            bool started = false;
+            for (size_t j = i + 1; j < active_list.goals.size() && !active_list.goals[j].is_header; ++j) {
+                const auto status = active_list.goals[j].status;
+                ++total;
+                if (status == GoalStatus::Completed) ++completed;
+                if (status == GoalStatus::Started) started = true;
+            }
+            if (total == 0) continue;
+            if (started || (completed > 0 && completed < total)) return false;
+            if (completed == total)
+                any_done = true;
+            else
+                any_left = true;
+        }
+        return any_done && any_left;
+    }
+
+    // A Running attempt only begins in the route's first area: elsewhere a step would start a run that fails on a wrong turn.
+    bool AtRouteStart()
+    {
+        const auto first = std::ranges::find_if(active_list.goals, [](const GoalEntry& g) {
+            return !g.is_header;
+        });
+        if (first == active_list.goals.end() || !first->start_trigger || first->start_trigger->type != GoalTrigger::Type::EnterExplorable) return true;
+        return first->start_trigger->map_id == last_map;
+    }
+
+    // Skip unless list has MobKill: full agent walk not free.
+    void RefreshMobNameCache()
+    {
+        const bool has_mobkill_goal = std::ranges::any_of(active_list.goals, [](const GoalEntry& g) {
+            return g.trigger.type == GoalTrigger::Type::MobKill;
+        });
+        if (!has_mobkill_goal) return;
+
+        const GW::AgentArray* agents = GW::Agents::GetAgentArray();
+        if (!agents) return;
+        for (const auto* agent : *agents) {
+            const GW::AgentLiving* living = agent ? agent->GetAsAgentLiving() : nullptr;
+            if (!living || living->IsPlayer()) continue; // not Allegiance::Enemy, matches MobKill
+
+            if (living->GetIsAlive()) {
+                if (mob_name_cache.contains(living->agent_id)) continue;
+                auto entry = std::make_unique<GuiUtils::EncString>();
+                entry->reset(GW::Agents::GetAgentEncName(living->agent_id));
+                mob_name_cache[living->agent_id] = std::move(entry);
+                continue;
+            }
+
+            // Dead now, seen alive before: fire once, drop. Never seen alive = skip.
+            const auto it = mob_name_cache.find(living->agent_id);
+            if (it == mob_name_cache.end()) continue;
+            const std::wstring* name = it->second ? &it->second->wstring() : nullptr;
+            engine.NotifyEvent(GoalTrigger::Type::MobKill, living->player_number, 0, name ? name->c_str() : nullptr, name ? name->size() : 0);
+            mob_name_cache.erase(it);
+        }
+    }
+
+    // Per frame, acts only when enabled/port differ from what was last applied, so a busy port isn't retried every frame.
+    void ApplyLiveSplitSettings()
+    {
+        const auto& s = settings;
+        if (s.livesplit_enabled == livesplit_applied_enabled && s.livesplit_port == livesplit_applied_port) return;
+        livesplit_applied_enabled = s.livesplit_enabled;
+        livesplit_applied_port = s.livesplit_port;
+        if (s.livesplit_enabled)
+            RestartLiveSplit();
+        else
+            livesplit.Stop();
+    }
+
+    // LiveSplit ignores splits while paused; tracked so a sync can briefly resume around them.
+    void SetLiveSplitPaused(const bool paused)
+    {
+        if (paused == livesplit_paused) return;
+        livesplit_paused = paused;
+        SendLiveSplit(paused ? "pause" : "resume");
+    }
+
+    // One split per newly completed goal, so LiveSplit never falls behind (manual splits, several goals in one tick).
+    void SyncLiveSplitSplits()
+    {
+        // Before the run starts there's nothing to split; BeginRun zeroes the count, so a goal from the start tick still goes out next frame.
+        if (!run_clock.IsRunning() && run_clock.RealTime() <= 0.0) return;
+        const int completed = CompletedGoalCount();
+        if (completed <= livesplit_splits_sent) {
+            livesplit_splits_sent = completed;
+            return;
+        }
+        const bool was_paused = livesplit_paused;
+        SetLiveSplitPaused(false);
+        for (; livesplit_splits_sent < completed; ++livesplit_splits_sent)
+            SendLiveSplit("split");
+        SetLiveSplitPaused(was_paused);
     }
 } // namespace
 
@@ -439,18 +870,9 @@ std::vector<RecentRun> SplitsWindow::LoadFullRunHistory() const
     return run_history.LoadFull(RunHistoryFilePath());
 }
 
-bool SplitsWindow::NuzlockeDeathTrackerEnabled() const
-{
-    return nuzlocke.settings.death_tracker_enabled && active_profile_idx == kProfileManual;
-}
 bool SplitsWindow::NuzlockePointsEnabled() const
 {
     return nuzlocke.settings.points_enabled && active_profile_idx == kProfileManual;
-}
-
-void SplitsWindow::SendLiveSplit(const char* command)
-{
-    livesplit.Broadcast(settings.livesplit_format == LiveSplitFormat::LiveSplitOneJSON ? std::format("{{\"command\": \"{}\"}}", command) : command);
 }
 
 // =============================================================================
@@ -678,9 +1100,6 @@ void SplitsWindow::Initialize()
     });
 }
 
-
-
-
 void SplitsWindow::Terminate()
 {
     GW::UI::RemoveUIMessageCallback(&ui_hooks);
@@ -690,9 +1109,6 @@ void SplitsWindow::Terminate()
     engine.Detach();
     ToolboxWindow::Terminate();
 }
-
-
-
 
 // =============================================================================
 // SETTINGS
@@ -739,7 +1155,6 @@ void SplitsWindow::LoadSettings(SettingsDoc& doc, ToolboxIni* legacy)
     pending_resume_profile = active_profile_idx;
 }
 
-
 void SplitsWindow::SaveSettings(SettingsDoc& doc)
 {
     doc.SetStruct(Name(), settings);
@@ -751,7 +1166,6 @@ void SplitsWindow::SaveSettings(SettingsDoc& doc)
 
     ToolboxWindow::SaveSettings(doc);
 }
-
 
 // =============================================================================
 // GOAL LIST & SAVED-LIST MANAGEMENT
@@ -782,17 +1196,6 @@ void SplitsWindow::SaveActiveList(bool clear_preset)
     saved_list_anchor_cache[path] = SCPresets::AnchorMapId(active_list);
 }
 
-
-void SplitsWindow::ReplaceActiveList(const std::function<void()>& populate)
-{
-    last_run.reset();
-    engine.Detach();
-    populate();
-    engine.Attach(&active_list);
-    LoadPB();
-}
-
-
 void SplitsWindow::LoadActiveList(const std::wstring& path)
 {
     DeleteResumeState();
@@ -802,7 +1205,6 @@ void SplitsWindow::LoadActiveList(const std::wstring& path)
     run_clock.Reset();
     ResetRunFlags();
 }
-
 
 void SplitsWindow::SetActiveList(GoalList list, const bool keep_preset)
 {
@@ -815,7 +1217,6 @@ void SplitsWindow::SetActiveList(GoalList list, const bool keep_preset)
     run_clock.Reset();
     ResetRunFlags();
 }
-
 
 const std::vector<std::pair<std::string, std::wstring>>& SplitsWindow::GetSavedLists() const
 {
@@ -830,7 +1231,6 @@ const std::vector<std::pair<std::string, std::wstring>>& SplitsWindow::GetSavedL
     }
     return cached_saved_lists;
 }
-
 
 const std::unordered_map<GW::Constants::MapID, std::vector<std::pair<std::string, std::wstring>>>& SplitsWindow::GetSavedListsByArea() const
 {
@@ -851,51 +1251,9 @@ const std::unordered_map<GW::Constants::MapID, std::vector<std::pair<std::string
     return cached_saved_lists_by_area;
 }
 
-
-std::filesystem::path SplitsWindow::RunHistoryFilePath() const
-{
-    std::wstring safe_name = GoalList::FileStem(active_list.name);
-    std::ranges::replace(safe_name, L' ', L'_'); // history files always used underscores
-    // Defaults\ split so preset and same-name user list not share history.
-    const auto folder = active_list.is_preset ? ActiveRunsFolder() / L"Defaults" : ActiveRunsFolder();
-    return folder / (safe_name + L".json");
-}
-
-
-std::filesystem::path SplitsWindow::ActiveSplitsFolder() const
-{
-    return splits_folder / kProfileFolderNames[static_cast<size_t>(active_profile_idx)];
-}
-
-std::filesystem::path SplitsWindow::ActiveRunsFolder() const
-{
-    return runs_folder / kProfileFolderNames[static_cast<size_t>(active_profile_idx)];
-}
-
-
 // =============================================================================
 // PB / COMPARISON / RUN HISTORY
 // =============================================================================
-
-int SplitsWindow::ActiveGoalCount() const
-{
-    return static_cast<int>(std::ranges::count_if(active_list.goals, [](const GoalEntry& g) {
-        return !g.is_header;
-    }));
-}
-
-int SplitsWindow::CompletedGoalCount() const
-{
-    return static_cast<int>(std::ranges::count_if(active_list.goals, [](const GoalEntry& g) {
-        return !g.is_header && g.status == GoalStatus::Completed;
-    }));
-}
-
-void SplitsWindow::LoadPB(bool refresh_comparisons)
-{
-    const bool has_file = !runs_folder.empty() && !active_list.name.empty();
-    run_history.Load(has_file ? RunHistoryFilePath() : std::filesystem::path{}, has_file ? ActiveGoalCount() : 0, refresh_comparisons);
-}
 
 void SplitsWindow::DeleteRunsFromHistory(const std::vector<int>& attempt_numbers)
 {
@@ -909,101 +1267,9 @@ void SplitsWindow::ClearRunHistory()
     run_history.Clear(RunHistoryFilePath(), ActiveGoalCount());
 }
 
-
-void SplitsWindow::UpdateReferenceIfPB()
-{
-    // Reference splits are real time, so they follow the real PB.
-    const double pb_total = run_history.PBTotal(/*game=*/false);
-    const auto& pb_splits = run_history.Comparison(SplitsProfile::ComparisonMode::PB).real;
-    if (std::isnan(pb_total) || pb_splits.empty()) return;
-
-    double ref_total = std::numeric_limits<double>::infinity();
-    if (active_list.reference.has_value() && !active_list.reference->splits.empty()) ref_total = active_list.reference->splits.back();
-
-    if (pb_total >= ref_total) return;
-
-    GoalReference& ref = active_list.reference.emplace();
-    ref.splits = pb_splits;
-
-    SaveActiveList(/*clear_preset=*/false);
-}
-
-
-void SplitsWindow::SaveCompletedRun()
-{
-    run_complete = true;
-    run_clock.Pause();
-    SaveRunToHistory(/*failed=*/false);
-    LoadPB(/*refresh_comparisons=*/false);
-    UpdateReferenceIfPB();
-    DeleteResumeState();
-    if (ActiveProfile().auto_send_age) GW::Chat::SendChat('/', L"age");
-}
-
-
-void SplitsWindow::FailRun()
-{
-    // RealTime()>0 too: Running auto-pause can fire earlier same tick.
-    if (run_complete || run_failed || (!run_clock.IsRunning() && run_clock.RealTime() <= 0.0)) return;
-    engine.FailRun(run_clock);
-    run_clock.Pause();
-    run_failed = true;
-    SendLiveSplit("reset");
-    SaveRunToHistory(/*failed=*/true);
-    // PB-only reload, same as SaveCompletedRun: refreshes Recent Runs without folding this run into Avg/SoB yet.
-    LoadPB(/*refresh_comparisons=*/false);
-    DeleteResumeState();
-}
-
-
-void SplitsWindow::SaveRunToHistory(bool failed)
-{
-    if (runs_folder.empty() || active_list.name.empty()) return;
-    const bool doa_list = SCPresets::AnchorMapId(active_list) == GW::Constants::MapID::Domain_of_Anguish;
-    run_history.Save(RunHistoryFilePath(), active_list, failed, run_clock.RealTime(), run_start_unix, run_char_name, total_paused_real, doa_list ? SCPresets::DoAZoneName(doa_start_zone) : "");
-}
-
-
 // =============================================================================
 // PAUSE / RESUME
 // =============================================================================
-
-// Resume = deliberate pause checkpoint, not crash recovery: after crash, game state can't be trusted.
-void SplitsWindow::SaveResumeState()
-{
-    if (splits_folder.empty() || !manually_paused || active_list.name.empty()) return;
-
-    SerializedResume j;
-    j.list_name = active_list.name;
-    j.real_time = run_clock.RealTime();
-    j.game_time = run_clock.GameTime();
-    j.total_paused = total_paused_real;
-    j.start_unix = run_start_unix;
-    j.char_name = run_char_name;
-
-    j.goals.reserve(active_list.goals.size());
-    for (const auto& g : active_list.goals) {
-        // Save Started too, else partial MobKill count lost.
-        if (g.status != GoalStatus::Completed && g.status != GoalStatus::Started) {
-            j.goals.emplace_back(std::nullopt);
-        }
-        else {
-            SerializedSplit js{g.split.real_time, g.split.game_time, g.split.segment_real, g.split.segment_game, g.start_real_time, g.start_game_time, g.trigger_progress, g.status == GoalStatus::Completed ? "Completed" : "Started"};
-            j.goals.push_back(std::move(js));
-        }
-    }
-
-    if (!Resources::WriteFile(splits_folder / L"resume.json", glz::write<glz::opts{.prettify = true}>(j).value_or(std::string{}))) Log::Error("Splits: failed to write resume.json");
-}
-
-void SplitsWindow::DeleteResumeState()
-{
-    // Last session's paused run waits for its own Resume or Discard: list and profile changes leave it alone.
-    if (pending_resume || splits_folder.empty()) return;
-    std::error_code ec;
-    std::filesystem::remove(splits_folder / L"resume.json", ec);
-}
-
 
 const char* SplitsWindow::PausedRunName() const
 {
@@ -1086,46 +1352,6 @@ void SplitsWindow::ResumePausedRun()
 // RUN LIFECYCLE CONTROLS
 // =============================================================================
 
-void SplitsWindow::ResetRunFlags()
-{
-    run_complete = false;
-    run_failed = false;
-    running_awaiting_movement = false;
-    town_paused = false;
-    pending_skill_id = 0;
-    in_mission_queue = false;
-    manually_paused = false;
-    manual_pause_accum = 0.0;
-    total_paused_real = 0.0;
-    livesplit_splits_sent = 0;
-    livesplit_paused = false;
-    livesplit_resync_pending = false;
-    title_start_points = -1;
-    pending_map_enter = false;
-    pending_came_from_explorable = false;
-}
-
-
-void SplitsWindow::BeginRun(const bool by_hand)
-{
-    if (pending_resume) DiscardPausedRun();
-    if (last_run && NuzlockeDeathTrackerEnabled()) nuzlocke.ResetProgress();
-    last_run.reset();
-    run_char_name.clear();
-    if (const wchar_t* wname = GW::PlayerMgr::GetPlayerName()) run_char_name = TextUtils::WStringToString(wname);
-    run_start_unix = static_cast<int64_t>(time(nullptr));
-    SendLiveSplit("reset");
-    SendLiveSplit("start");
-    livesplit_splits_sent = 0;
-    livesplit_paused = false;
-    run_clock.Start();
-    // An automatic start counts from the instance's creation (the run is the area, even when its first objective comes after walking to an NPC);
-    // pressing Start counts from the press.
-    const bool from_instance_start = !by_hand && GW::Map::GetInstanceType() == GW::Constants::InstanceType::Explorable && instance_timer_valid;
-    run_clock.StartReal(from_instance_start ? GW::Map::GetInstanceTime() / 1000.0 : 0.0);
-}
-
-
 void SplitsWindow::StartRun()
 {
     if (run_clock.IsRunning()) {
@@ -1181,30 +1407,6 @@ void SplitsWindow::ResetRun()
     if (NuzlockeDeathTrackerEnabled()) nuzlocke.ResetProgress();
 }
 
-void SplitsWindow::ClearRun()
-{
-    DeleteResumeState();
-    ResetRunFlags();
-    engine.Reset();
-    run_clock.Reset();
-    // last_map kept: no fake MapEnter on reset.
-    LoadPB();
-}
-
-void CHAT_CMD_FUNC(SplitsWindow::CmdSplits)
-{
-    const std::wstring arg = argc > 1 ? TextUtils::ToLower(argv[1]) : L"";
-    auto& splits = Instance();
-    if (arg == L"start")
-        splits.StartRun();
-    else if (arg == L"split")
-        splits.TriggerManualSplit();
-    else if (arg == L"reset")
-        splits.ResetRun();
-    else
-        Log::Error("Usage: /splits start|split|reset (start also pauses/unpauses)");
-}
-
 const char* SplitsWindow::StartDisabledReason() const
 {
     if (manually_paused) return nullptr;
@@ -1245,19 +1447,6 @@ void SplitsWindow::SwitchProfile(int idx)
     run_clock.Reset();
     LoadProfileLastList();
 }
-
-void SplitsWindow::LoadProfileLastList()
-{
-    // No DeleteResumeState: at startup a resume prompt may still be pending.
-    ReplaceActiveList([&] {
-        active_list = GoalList{};
-        const std::string& name = ActiveProfile().last_list_name;
-        if (name.empty() || splits_folder.empty()) return;
-        const auto path = ActiveSplitsFolder() / (GoalList::FileStem(name) + L".json");
-        if (std::filesystem::exists(path)) active_list.LoadFromFile(path);
-    });
-}
-
 
 // =============================================================================
 // TICK LOOP & TIMER POLICY
@@ -1363,216 +1552,6 @@ void SplitsWindow::Update(float delta)
     }
 }
 
-
-void SplitsWindow::ApplyTimerPolicy(const bool just_entered_map)
-{
-    const bool party_defeated = pending_party_defeated;
-    pending_party_defeated = false;
-    if (party_defeated && ActiveProfile().stop_on_party_defeated && run_clock.IsRunning()) FailRun();
-
-    // Always drained so flag not go stale when setting off.
-    if (engine.ConsumeIncompleteRezone() && ActiveProfile().auto_fail_on_rezone && (run_clock.IsRunning() || run_clock.RealTime() > 0.0)) FailRun();
-
-    const bool is_running = ActiveProfile().sequential_route;
-
-    // RealTime()>0 too: same auto-pause race as FailRun.
-    if (engine.ConsumeWrongMapEntered() && is_running && (run_clock.IsRunning() || run_clock.RealTime() > 0.0)) FailRun();
-
-
-    // Start on first sign of attempt, not completion. Separate from GoalEngine on purpose.
-    // New trigger with start->done gap need rule here too.
-    if (!is_running && !run_clock.IsRunning() && !run_complete && !run_failed && !manually_paused && !town_paused) {
-        bool should_start = false;
-        // Elite checkpoints have no map_id: use header's.
-        GW::Constants::MapID owning_header_map = GW::Constants::MapID::None;
-        for (const auto& g : active_list.goals) {
-            if (g.is_header) {
-                owning_header_map = g.trigger.map_id;
-                continue;
-            }
-            if (g.status == GoalStatus::Started || g.status == GoalStatus::Completed) {
-                should_start = true;
-            }
-            else {
-                // Dispatch on type first so kill/title on map-entry tick still checked.
-                using TT = GoalTrigger::Type;
-                const auto tt = g.trigger.type;
-                if (tt == TT::MissionComplete || tt == TT::MissionBonus || tt == TT::VanquishComplete || tt == TT::DungeonReward) {
-                    // last_was_explorable not polled type: poll lag one frame at transition. Also skip outpost entry.
-                    if (just_entered_map && last_was_explorable && last_map == g.trigger.map_id) should_start = true;
-                }
-                else if (owning_header_map != GW::Constants::MapID::None) {
-                    if (just_entered_map && last_was_explorable && last_map == owning_header_map) should_start = true;
-                }
-                else if (tt == TT::ReachTitleRank) {
-                    // Points above armed baseline, not any points. Null = 0 points, unless loading (no data).
-                    const GW::Title* title = GW::PlayerMgr::GetTitleTrack(g.trigger.title_id);
-                    const bool readable = title || GW::Map::GetInstanceType() != GW::Constants::InstanceType::Loading;
-                    const int64_t points = title ? title->current_points : 0;
-                    if (readable) {
-                        if (title_start_points < 0)
-                            title_start_points = points;
-                        else if (points > title_start_points)
-                            should_start = true;
-                    }
-                }
-                else if (tt == TT::MobKill) {
-                    if (g.trigger_progress > 0) should_start = true;
-                }
-            }
-            break;
-        }
-        if (should_start) BeginRun(/*by_hand=*/false);
-    }
-}
-
-
-void SplitsWindow::RefreshMobNameCache()
-{
-    const bool has_mobkill_goal = std::ranges::any_of(active_list.goals, [](const GoalEntry& g) {
-        return g.trigger.type == GoalTrigger::Type::MobKill;
-    });
-    if (!has_mobkill_goal) return;
-
-    const GW::AgentArray* agents = GW::Agents::GetAgentArray();
-    if (!agents) return;
-    for (const auto* agent : *agents) {
-        const GW::AgentLiving* living = agent ? agent->GetAsAgentLiving() : nullptr;
-        if (!living || living->IsPlayer()) continue; // not Allegiance::Enemy, matches MobKill
-
-        if (living->GetIsAlive()) {
-            if (mob_name_cache.contains(living->agent_id)) continue;
-            auto entry = std::make_unique<GuiUtils::EncString>();
-            entry->reset(GW::Agents::GetAgentEncName(living->agent_id));
-            mob_name_cache[living->agent_id] = std::move(entry);
-            continue;
-        }
-
-        // Dead now, seen alive before: fire once, drop. Never seen alive = skip.
-        const auto it = mob_name_cache.find(living->agent_id);
-        if (it == mob_name_cache.end()) continue;
-        const std::wstring* name = it->second ? &it->second->wstring() : nullptr;
-        engine.NotifyEvent(GoalTrigger::Type::MobKill, living->player_number, 0, name ? name->c_str() : nullptr, name ? name->size() : 0);
-        mob_name_cache.erase(it);
-    }
-}
-
-bool SplitsWindow::AtRouteStart() const
-{
-    const auto first = std::ranges::find_if(active_list.goals, [](const GoalEntry& g) {
-        return !g.is_header;
-    });
-    if (first == active_list.goals.end() || !first->start_trigger || first->start_trigger->type != GoalTrigger::Type::EnterExplorable) return true;
-    return first->start_trigger->map_id == last_map;
-}
-
-bool SplitsWindow::InDoAHub() const
-{
-    if (!run_clock.IsRunning() || SCPresets::AnchorMapId(active_list) != GW::Constants::MapID::Domain_of_Anguish) return false;
-    bool any_done = false, any_left = false;
-    for (size_t i = 0; i < active_list.goals.size(); ++i) {
-        if (!active_list.goals[i].is_header) continue;
-        int total = 0, completed = 0;
-        bool started = false;
-        for (size_t j = i + 1; j < active_list.goals.size() && !active_list.goals[j].is_header; ++j) {
-            const auto status = active_list.goals[j].status;
-            ++total;
-            if (status == GoalStatus::Completed) ++completed;
-            if (status == GoalStatus::Started) started = true;
-        }
-        if (total == 0) continue;
-        if (started || (completed > 0 && completed < total)) return false;
-        if (completed == total)
-            any_done = true;
-        else
-            any_left = true;
-    }
-    return any_done && any_left;
-}
-
-void SplitsWindow::ApplyLiveSplitSettings()
-{
-    const auto& s = settings;
-    if (s.livesplit_enabled == livesplit_applied_enabled && s.livesplit_port == livesplit_applied_port) return;
-    livesplit_applied_enabled = s.livesplit_enabled;
-    livesplit_applied_port = s.livesplit_port;
-    if (s.livesplit_enabled)
-        RestartLiveSplit();
-    else
-        livesplit.Stop();
-}
-
-void SplitsWindow::SetLiveSplitPaused(const bool paused)
-{
-    if (paused == livesplit_paused) return;
-    livesplit_paused = paused;
-    SendLiveSplit(paused ? "pause" : "resume");
-}
-
-void SplitsWindow::SyncLiveSplitSplits()
-{
-    // Before the run starts there's nothing to split; BeginRun zeroes the count, so a goal from the start tick still goes out next frame.
-    if (!run_clock.IsRunning() && run_clock.RealTime() <= 0.0) return;
-    const int completed = CompletedGoalCount();
-    if (completed <= livesplit_splits_sent) {
-        livesplit_splits_sent = completed;
-        return;
-    }
-    const bool was_paused = livesplit_paused;
-    SetLiveSplitPaused(false);
-    for (; livesplit_splits_sent < completed; ++livesplit_splits_sent)
-        SendLiveSplit("split");
-    SetLiveSplitPaused(was_paused);
-}
-
-void SplitsWindow::StartDoAZone()
-{
-    if (!doa_zone_start_pending) return;
-    doa_zone_start_pending = false;
-    // A run already past its first objective is mid-clear, not a fresh entry.
-    if (CompletedGoalCount() > 0) return;
-    const int first = SCPresets::DoAZoneFirstGoal(active_list, doa_start_zone);
-    if (first < 0) return;
-    // Entrance DoorClose can fire before we know the rotation, so the starting zone is started here instead.
-    GoalEntry& g = active_list.goals[static_cast<size_t>(first)];
-    if (g.status == GoalStatus::NotStarted) {
-        g.status = GoalStatus::Started;
-        g.start_real_time = run_clock.RealTime();
-        g.start_game_time = run_clock.GameTime();
-    }
-    engine.ForceStarted();
-}
-
-void SplitsWindow::ApplySCAutoLoadPreset(const bool just_entered_map)
-{
-    if (active_profile_idx != kProfileSC) return;
-
-    // DoA: file_id 219215 (same as OT), rotation from spawn.
-    if (pending_doa_file_id == 219215) {
-        const GW::Vec2f spawn = pending_doa_spawn;
-        pending_doa_file_id = 0;
-        const int starting_zone = SCPresets::DetectDoAStartingZone(spawn);
-        if (starting_zone == -1) return;
-        // Any DoA list (incl. renamed variants) already fits every rotation; only a different area's list is swapped.
-        if (SCPresets::AnchorMapId(active_list) != GW::Constants::MapID::Domain_of_Anguish && !run_clock.IsRunning()) SetActiveList(SCPresets::BuildDoAPresetList(), /*keep_preset=*/true);
-        doa_start_zone = starting_zone;
-        doa_zone_start_pending = true;
-        return;
-    }
-
-    // Explorable only: ToPK's entry map id is also a town (The_Underworld_PvP).
-    if (!just_entered_map || !last_was_explorable || run_clock.IsRunning()) return;
-
-    auto preset = SCPresets::BuildPresetForMap(last_map);
-    if (!preset) return;
-
-    // By anchor map_id: renamed list for same dungeon still counts.
-    if (SCPresets::AnchorMapId(*preset) != GW::Constants::MapID::None && SCPresets::AnchorMapId(active_list) == SCPresets::AnchorMapId(*preset)) return;
-
-    SetActiveList(std::move(*preset), /*keep_preset=*/true);
-}
-
-
 // =============================================================================
 // DRAW
 // =============================================================================
@@ -1580,9 +1559,8 @@ void SplitsWindow::ApplySCAutoLoadPreset(const bool just_entered_map)
 void SplitsWindow::Draw(IDirect3DDevice9*)
 {
     if (!visible) return;
-    ui.Draw(*this);
+    SplitsGoalListWindow::Draw(*this);
 }
-
 
 void SplitsWindow::DrawHelp()
 {
@@ -1602,9 +1580,8 @@ void SplitsWindow::DrawHelp()
 
 void SplitsWindow::DrawSettingsInternal()
 {
-    ui.DrawSettings(*this);
+    SplitsGoalListWindow::DrawSettings(*this);
 
-    // Hidden outside Manual, not disabled, so no confusion.
     if (active_profile_idx == kProfileManual) {
         ImGui::Separator();
         ImGui::TextUnformatted("Nuzlocke");
@@ -1668,7 +1645,6 @@ void SplitsWindow::DrawSettingsInternal()
         ImGui::Unindent();
     }
 }
-
 
 void SplitsWindow::DrawNuzlockeSection()
 {
