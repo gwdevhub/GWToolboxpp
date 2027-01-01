@@ -180,7 +180,8 @@ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${SOURCES})
 # Size optimisation zeroes a field with a read-modify-write, which stalls on imgui_impl_dx9's mapped vertex buffer.
 file(GLOB PER_FRAME_SOURCES CONFIGURE_DEPENDS "Widgets/Minimap/*.cpp" "Utils/GameWorldCompositor.cpp" "imgui_impl_dx9.cpp")
 file(GLOB PATHFINDING_SOURCES CONFIGURE_DEPENDS "Windows/Pathfinding/*.cpp")
-list(REMOVE_ITEM SOURCES ${PER_FRAME_SOURCES} ${PATHFINDING_SOURCES})
+file(GLOB EFFECTS_SOURCES CONFIGURE_DEPENDS "Windows/EnvironmentAndLighting/*.cpp")
+list(REMOVE_ITEM SOURCES ${PER_FRAME_SOURCES} ${PATHFINDING_SOURCES} ${EFFECTS_SOURCES})
 # These catch C++ exceptions, so they keep them: the crash handler reports one that escaped, SearchPattern rejects a
 # regex the user typed that doesn't compile, and the prop index drops a snapshot it ran out of memory on. clang won't
 # use the shared precompiled header across that setting.
@@ -352,6 +353,8 @@ function(gwtoolboxdll_add_part NAME)
 endfunction()
 set(SPEED_OPTIMISATION $<$<NOT:$<CONFIG:Debug>>:${GWTB_SPEED_OPTIMISATION}>)
 gwtoolboxdll_add_part(GWToolboxdll_per_frame SOURCES ${PER_FRAME_SOURCES} OPTIONS ${SPEED_OPTIMISATION})
+# Runs on every draw call of the game, so Debug builds optimise it too.
+gwtoolboxdll_add_part(GWToolboxdll_effects SOURCES ${EFFECTS_SOURCES} OPTIONS ${GWTB_SPEED_OPTIMISATION})
 # Building the path graphs recovers from running out of memory by catching std::bad_alloc, so the whole of
 # pathfinding keeps exceptions: every frame between the allocation and the catch needs unwind tables.
 gwtoolboxdll_add_part(GWToolboxdll_pathfinding SOURCES ${PATHFINDING_SOURCES} OPTIONS ${SPEED_OPTIMISATION} ${GWTB_EXCEPTIONS})

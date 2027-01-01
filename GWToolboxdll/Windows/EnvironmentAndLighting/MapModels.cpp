@@ -1827,16 +1827,17 @@ namespace EnvironmentAndLighting::MapModels {
         if (used == agent.draws.size()) agent.draws.emplace_back();
         auto& draw = agent.draws[used++];
         draw.submesh = submesh;
-        draw.palette.clear();
+        size_t bones = 0;
+        for (const auto& piece : pieces) bones += piece.part->bones.size();
+        draw.palette.resize(bones * 12);
+        auto bone = draw.palette.data();
         for (const auto& piece : pieces) {
             for (const auto index : piece.part->bones) {
-                const auto at = draw.palette.size();
-                draw.palette.resize(at + 12);
-                const auto bone = draw.palette.data() + at;
                 memcpy(bone, piece.bones[index].rows, sizeof(GW::GrBone::rows));
                 bone[3] += piece.moved.x;
                 bone[7] += piece.moved.y;
                 bone[11] += piece.moved.z;
+                bone += 12;
             }
         }
     }
