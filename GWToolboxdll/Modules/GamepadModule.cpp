@@ -1,5 +1,4 @@
 #include "stdafx.h"
-#include <atomic>
 #include <Xinput.h>
 #include "GamepadModule.h"
 
@@ -13,7 +12,7 @@
 #include <Utils/SettingsDoc.h>
 
 namespace {
-    std::atomic_bool block_controller_input = false;
+    bool block_controller_input = false;
     GW::Vec2f last_gamepad_cursor_pos;
     GW::Vec2f gamepad_cursor_pos_client;
     bool was_in_cursor_mode = false;
@@ -31,7 +30,7 @@ namespace {
     DWORD WINAPI OnXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
         GW::Hook::EnterHook();
         DWORD ret = ERROR_DEVICE_NOT_CONNECTED;
-        if (!block_controller_input.load(std::memory_order_relaxed) && GW::MemoryMgr::GetGWWindowHandle() == GetActiveWindow()) {
+        if (!block_controller_input && GW::MemoryMgr::GetGWWindowHandle() == GetActiveWindow()) {
             ret = XInputGetState_Ret(dwUserIndex, pState);
         }
         GW::Hook::LeaveHook();
@@ -90,28 +89,24 @@ namespace {
 void GamepadModule::LoadSettings(SettingsDoc& doc, ToolboxIni* legacy)
 {
     ToolboxModule::LoadSettings(doc, legacy);
-    auto block = false;
-    doc.Get(Name(), VAR_NAME(block_controller_input), block);
-    block_controller_input.store(block, std::memory_order_relaxed);
+    block_controller_input = false;
+    doc.Get(Name(), VAR_NAME(block_controller_input), block_controller_input);
 }
 
 void GamepadModule::SaveSettings(SettingsDoc& doc)
 {
     ToolboxModule::SaveSettings(doc);
-    doc.Set(Name(), VAR_NAME(block_controller_input), block_controller_input.load(std::memory_order_relaxed));
+    doc.Set(Name(), VAR_NAME(block_controller_input), block_controller_input);
 }
 
 void GamepadModule::DrawSettingsInternal()
 {
-    auto block = block_controller_input.load(std::memory_order_relaxed);
-    if (ImGui::CheckboxWithHelp("Block controller input", &block, "Ignore controller input even when Guild Wars has focus.")) {
-        block_controller_input.store(block, std::memory_order_relaxed);
-    }
+    ImGui::CheckboxWithHelp("Block controller input", &block_controller_input, "Ignore controller input even when Guild Wars has focus.");
 }
 
 void GamepadModule::SignalTerminate()
 {
-    block_controller_input.store(false, std::memory_order_relaxed);
+    block_controller_input = false;
 }
 
 void GamepadModule::Update(float delta)
@@ -123,12 +118,11 @@ void GamepadModule::Update(float delta)
         return;
     }
     static XINPUT_GAMEPAD prev_state;
-    const auto controller_input_blocked = block_controller_input.load(std::memory_order_relaxed);
-    if (controller_input_blocked || !GetGamepadCursorPos(&gamepad_cursor_pos_client)) {
+    if (block_controller_input || !GetGamepadCursorPos(&gamepad_cursor_pos_client)) {
         if (was_in_cursor_mode && ImGui::ShowingContextMenu()) {
             ImGui::SetContextMenu(noop_true);
         }
-        if (controller_input_blocked) {
+        if (block_controller_input) {
             prev_state = {};
         }
         XINPUT_GAMEPAD_A_HELD = 0;
