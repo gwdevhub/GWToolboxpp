@@ -2,11 +2,6 @@
 
 #include <ToolboxModule.h>
 
-struct _XINPUT_GAMEPAD;
-namespace GW {
-    struct Vec2f;
-}
-
 class GamepadModule : public ToolboxModule {
     GamepadModule() = default;
     ~GamepadModule() override = default;
@@ -19,13 +14,13 @@ public:
     }
 
     [[nodiscard]] const char* Name() const override { return "Gamepad Module"; }
+    [[nodiscard]] const char* SettingsName() const override { return "Game Settings"; }
     [[nodiscard]] const char* Description() const override { return "Enables gamepad interaction with toolbox"; }
     [[nodiscard]] const char* Icon() const override { return ICON_FA_GAMEPAD; }
-    bool HasSettings() override { return false; }
 
+    void LoadSettings(SettingsDoc& doc, ToolboxIni* legacy) override;
+    void SaveSettings(SettingsDoc& doc) override;
+    void DrawSettingsInternal() override;
+    void SignalTerminate() override;
     void Update(float delta) override;
-    // Get (and combine) the current gamepad state from all available controllers.
-    bool GetGamepadState(_XINPUT_GAMEPAD* gamepad);
-    // Get the gamepad cursor position from GW's UI. Returns true is screen_pos was successfully fetched.
-    bool GetGamepadCursorPos(GW::Vec2f* screen_pos);
 };

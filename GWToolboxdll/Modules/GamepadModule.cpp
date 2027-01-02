@@ -9,9 +9,10 @@
 #include <Module.h>
 #include <ImGuiAddons.h>
 #include <GWCA/Utilities/Hooker.h>
+#include <Utils/SettingsDoc.h>
 
 namespace {
-    // Gamepad cursor position in GW screen coordinates and client coordinates
+    bool block_controller_input = false;
     GW::Vec2f last_gamepad_cursor_pos;
     GW::Vec2f gamepad_cursor_pos_client;
     bool was_in_cursor_mode = false;
@@ -25,18 +26,17 @@ namespace {
     {
         return true;
     }
-    
-    // Qol Fix: Disable gamepad state when gw isn't in focus
+
     DWORD WINAPI OnXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
         GW::Hook::EnterHook();
         DWORD ret = ERROR_DEVICE_NOT_CONNECTED;
-        if (GW::MemoryMgr::GetGWWindowHandle() == GetActiveWindow()) {
+        if (!block_controller_input && GW::MemoryMgr::GetGWWindowHandle() == GetActiveWindow()) {
             ret = XInputGetState_Ret(dwUserIndex, pState);
         }
         GW::Hook::LeaveHook();
         return ret;
     }
-    
+
     void HookXInput() {
         if (XInputGetState_Func) return;
         static clock_t last_attempt = 0;
@@ -48,42 +48,65 @@ namespace {
             GW::Hook::EnableHooks(XInputGetState_Func);
         }
     }
-} // namespace
 
-bool GamepadModule::GetGamepadCursorPos(GW::Vec2f* screen_pos)
-{
-    if (!GW::UI::IsInControllerCursorMode()) return false;
-    const auto root = GW::UI::GetRootFrame();
-    const auto frame = GW::UI::GetChildFrame(root, 0, 0);
-    if (!frame) return false;
-    const auto top_left = frame->position.GetTopLeftOnScreen(root);
-    const auto bottom_right = frame->position.GetBottomRightOnScreen(root);
-    const auto height = bottom_right.y - top_left.y;
-    *screen_pos = {top_left.x, top_left.y + height};
-    return true;
+    bool GetGamepadCursorPos(GW::Vec2f* screen_pos)
+    {
+        if (!GW::UI::IsInControllerCursorMode()) return false;
+        const auto root = GW::UI::GetRootFrame();
+        const auto frame = GW::UI::GetChildFrame(root, 0, 0);
+        if (!frame) return false;
+        const auto top_left = frame->position.GetTopLeftOnScreen(root);
+        const auto bottom_right = frame->position.GetBottomRightOnScreen(root);
+        const auto height = bottom_right.y - top_left.y;
+        *screen_pos = {top_left.x, top_left.y + height};
+        return true;
+    }
+
+    bool GetGamepadState(_XINPUT_GAMEPAD* gamepad)
+    {
+        static XINPUT_STATE state;
+        memset(&state, 0, sizeof(XINPUT_STATE));
+        bool success = false;
+
+        for (DWORD i = 0; i < XUSER_MAX_COUNT; i++) {
+            if (!(XInputGetState_Func && XInputGetState_Func(i, &state) == ERROR_SUCCESS)) continue;
+            if (!success) {
+                memset(gamepad, 0, sizeof(*gamepad));
+                success = true;
+            }
+            gamepad->bLeftTrigger |= state.Gamepad.bLeftTrigger;
+            gamepad->bRightTrigger |= state.Gamepad.bRightTrigger;
+            gamepad->wButtons |= state.Gamepad.wButtons;
+            gamepad->sThumbLX |= state.Gamepad.sThumbLX;
+            gamepad->sThumbLY |= state.Gamepad.sThumbLY;
+            gamepad->sThumbRX |= state.Gamepad.sThumbRX;
+            gamepad->sThumbRY |= state.Gamepad.sThumbRY;
+        }
+        return success;
+    }
 }
 
-bool GamepadModule::GetGamepadState(_XINPUT_GAMEPAD* gamepad)
+void GamepadModule::LoadSettings(SettingsDoc& doc, ToolboxIni* legacy)
 {
-    static XINPUT_STATE state;
-    memset(&state, 0, sizeof(XINPUT_STATE));
-    bool success = false;
+    ToolboxModule::LoadSettings(doc, legacy);
+    block_controller_input = false;
+    doc.Get(Name(), VAR_NAME(block_controller_input), block_controller_input);
+}
 
-    for (DWORD i = 0; i < XUSER_MAX_COUNT; i++) {
-        if (!(XInputGetState_Func && XInputGetState_Func(i, &state) == ERROR_SUCCESS)) continue;
-        if (!success) {
-            memset(gamepad, 0, sizeof(*gamepad));
-            success = true;
-        }
-        gamepad->bLeftTrigger |= state.Gamepad.bLeftTrigger;
-        gamepad->bRightTrigger |= state.Gamepad.bRightTrigger;
-        gamepad->wButtons |= state.Gamepad.wButtons;
-        gamepad->sThumbLX |= state.Gamepad.sThumbLX;
-        gamepad->sThumbLY |= state.Gamepad.sThumbLY;
-        gamepad->sThumbRX |= state.Gamepad.sThumbRX;
-        gamepad->sThumbRY |= state.Gamepad.sThumbRY;
-    }
-    return success;
+void GamepadModule::SaveSettings(SettingsDoc& doc)
+{
+    ToolboxModule::SaveSettings(doc);
+    doc.Set(Name(), VAR_NAME(block_controller_input), block_controller_input);
+}
+
+void GamepadModule::DrawSettingsInternal()
+{
+    ImGui::CheckboxWithHelp("Block controller input", &block_controller_input, "Ignore controller input even when Guild Wars has focus.");
+}
+
+void GamepadModule::SignalTerminate()
+{
+    block_controller_input = false;
 }
 
 void GamepadModule::Update(float delta)
@@ -94,10 +117,13 @@ void GamepadModule::Update(float delta)
     if (!ImGui::GetCurrentContext()) {
         return;
     }
-    if (!GetGamepadCursorPos(&gamepad_cursor_pos_client)) {
+    static XINPUT_GAMEPAD prev_state;
+    if (block_controller_input || !GetGamepadCursorPos(&gamepad_cursor_pos_client)) {
         if (was_in_cursor_mode && ImGui::ShowingContextMenu()) {
-            // Close current popup menu if we're in gamepad mode and didn't get cursor position
             ImGui::SetContextMenu(noop_true);
+        }
+        if (block_controller_input) {
+            prev_state = {};
         }
         XINPUT_GAMEPAD_A_HELD = 0;
         was_in_cursor_mode = false;
@@ -112,7 +138,6 @@ void GamepadModule::Update(float delta)
     last_gamepad_cursor_pos = gamepad_cursor_pos_client;
 
     if (cursor_moved) {
-        // Cursor moved whilst pressing; cancel button hold.
         XINPUT_GAMEPAD_A_HELD = 0;
     }
     if (XINPUT_GAMEPAD_A_HELD && TIMER_DIFF(XINPUT_GAMEPAD_A_HELD) > 500) {
@@ -123,7 +148,6 @@ void GamepadModule::Update(float delta)
     }
 
     static XINPUT_GAMEPAD state;
-    static XINPUT_GAMEPAD prev_state;
     if (GetGamepadState(&state)) {
         const auto current_buttons_held = state.wButtons;
         const auto prev_buttons_held = prev_state.wButtons;
@@ -135,7 +159,6 @@ void GamepadModule::Update(float delta)
                     }
                 }
                 else if (XINPUT_GAMEPAD_A_HELD != 0) {
-                    // A button released, and hold timer not cancelled.
                     const LPARAM mouse_lparam = MAKELPARAM(static_cast<int>(gamepad_cursor_pos_client.x), static_cast<int>(gamepad_cursor_pos_client.y));
                     auto hwnd = GW::MemoryMgr::GetGWWindowHandle();
                     SendMessage(hwnd, WM_LBUTTONDOWN, 0, mouse_lparam);
