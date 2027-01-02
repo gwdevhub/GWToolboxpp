@@ -14,6 +14,7 @@ public:
     }
 
     [[nodiscard]] const char* Name() const override { return "Gamepad Module"; }
+    [[nodiscard]] const char* SettingsName() const override { return "Game Settings"; }
     [[nodiscard]] const char* Description() const override { return "Enables gamepad interaction with toolbox"; }
     [[nodiscard]] const char* Icon() const override { return ICON_FA_GAMEPAD; }
 
